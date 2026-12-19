@@ -8,6 +8,12 @@ something. Two billing modes: hosted credits (proxied through our Worker)
 and bring-your-own-key (browser → provider directly, we see nothing). A third
 mode, `mock`, runs a scripted provider for development and E2E.
 
+Two ways to use it. **Automations** are saved, repeatable instructions with
+their own sites, schedule and run history (the code still calls them `Task`).
+**General** is a conversation: the user types instructions, the agent works
+across every site they've approved, with no step limit, and can ask a
+question back.
+
 **Read first:** `Instructions/browser-agent-extension-spec.md` (v0.3.1) is
 the design spec — architecture, guardrails, billing, build order. It is
 authoritative **except where "Where the code departs from the spec" below
@@ -23,21 +29,32 @@ entrypoints/            WXT entrypoints (one per surface)
   background.ts         service worker — THIN ROUTER, holds no state (spec §2.1).
                         Also BYOK key add/test/delete and the dev-only __devCommand hook
   offscreen/            offscreen document — hosts the agent loops, one per run (§2.2)
-  sidepanel/            run viewer: ledger, kill switch, confirm gates (no idle state)
-  tasks/                task library, launcher, compose/edit (full tab; action-icon target)
-  options/              settings, 8 sections incl. Keys and per-run full ledger (full tab)
+  sidepanel/            run viewer: ledger, kill switch, confirm gates (no idle state);
+                        for a General conversation, also the text box to continue it
+  tasks/                full tab, action-icon target, hash-routed (#automation/<id>[/run/<runId>],
+                        #compose[/<id>], #compose-from/<runId>/<stepId>). App.tsx: General
+                        section + automation cards + compose/edit; General.tsx: start box and
+                        recent conversations; AutomationDetail.tsx: one automation's run history
+  options/              settings, 8 sections incl. Keys; Runs lists every run and links to
+                        the automation's history page (full tab)
   onboarding/           6-step first-run flow incl. device-code hosted path
 src/
-  agent/                loop.ts (THE AGENT LOOP), cdp.ts (SW proxy client),
-                        perceive.ts, act.ts, verify.ts, guardrails.ts, escalation.ts
-  background/           run-controller.ts, scheduler.ts, offscreen.ts
+  agent/                loop.ts (THE AGENT LOOP, automations and conversations), cdp.ts (SW proxy
+                        client), perceive.ts, act.ts, verify.ts, guardrails.ts, escalation.ts,
+                        general.ts (stand-in Task for a conversation)
+  background/           run-controller.ts (start/resume/stop, startGeneral/sendInstruction),
+                        scheduler.ts, offscreen.ts
   llm/                  router.ts (OpenAI + hosted providers), resolve.ts (llm.mode → provider),
                         entitlement.ts, prompts.ts, redact.ts, schemas.ts (zod), providers/mock.ts
   memory/               db.ts (Dexie: runs, steps, gates, tasks, pageMemory, audit,
-                        keys, settings, meter), fingerprint.ts
-  shared/               types.ts, messages.ts (the command contract), meter.ts, crypto.ts
+                        keys, settings, meter), fingerprint.ts, paths.ts (remembered path ↔ automation)
+  shared/               types.ts, messages.ts (the command contract), meter.ts, crypto.ts,
+                        origins.ts (site allowlist matching), concurrency.ts (3-run cap, site
+                        locks, refusal text), run-stats.ts (outcome/cost labels, history summary)
   ui/                   tokens.css (verbatim copy — single source of truth),
-                        shared.ts (liveQuery hooks, billing display, formatters)
+                        shared.ts (liveQuery hooks, billing display, formatters),
+                        Ledger.tsx (the one step list), segments.ts (fold by instruction),
+                        panel.ts (open/watch the side panel from a click)
 backend/                SEPARATE PACKAGE — hono app (hosted tier, spec §8)
   src/                  app.ts (routes), auth.ts, store.ts (Store interface + MemoryStore),
                         meter.ts, ratelimit.ts, dev.ts (Node server), index.ts (Worker entry)
@@ -63,7 +80,17 @@ when you make another one.
 | §7.1 model pinned | `DEFAULT_MODEL` (`gpt-5.6-luna`) is a config default (§7.6). BYOK users can edit the model id and reasoning effort (`off` omits the parameter, for models that reject it). Hosted pins both server-side from `/config`. |
 | Max steps 25 (UI spec Guardrails + Compose) | Default 50, editable in Guardrails; Compose inherits the saved profile. |
 | One site per task; same-origin refusal (§3.4) | `Run.origins: string[]` — Compose takes "Start on" plus "Also allowed" origins; concurrency refuses on **any** origin overlap. |
-| UI spec navigation | Additions: ⚙ in the Tasks header → Options, and "← Tasks" in Options, so Settings is reachable with no active run. The action icon focuses an open Tasks tab rather than opening another. |
+| UI spec navigation | Additions: ⚙ beside the General heading → Options, and "← General and automations" in Options, so Settings is reachable with no active run. The action icon focuses an open Tasks tab rather than opening another. |
+| "Task" (UI spec, throughout) | **Automation** in all UI copy; toolbar title "Open General and Automations". The code keeps `Task`, `db.tasks`, `taskId` and `tasks.html`, so no stored data was converted. |
+| Compose is the only free-text input; the side panel is a viewer (UI spec) | **General conversations** (`Run.kind: 'general'`). Started from the box at the top of the Tasks tab and continued from a text box in the side panel. Each message is an `instruction` step row that the loop picks up before its next model call, so the user can change course mid-run. |
+| Every run has a task with sites, a step cap and a credit cap | A conversation has no task (`taskId: ''`; `general.ts` builds a stand-in). Sites: a snapshot of every approved site (`approvedOrigins()` over `permissions.getAll()`, minus the provider and Worker hosts), refreshed on each new instruction. No step limit (`maxSteps: 0`). The Guardrails credit cap applies per instruction. Read only is off by default. Confirm gates and read-only enforcement are unchanged. |
+| Run states (§3) | New `paused:input`: the agent asked a question with the new `ask` action (`{action:'ask', question, options?}`). It holds no slot and no site lock, and the debugger is detached until the answer. Automations treat `ask` as stuck. New step kinds: `instruction` ("you" rows) and `question`. |
+| Concurrency locks a run's sites (§3.4) | A conversation locks only the site it is on now (`Run.activeOrigin`); waiting or finished conversations lock nothing. An automation can't start on a site a conversation is using, and a conversation can't navigate onto a site a live automation holds. Rules in `src/shared/concurrency.ts`. |
+| Leaving the allowed sites (§5) | An automation's navigate to a site off its list is a Blocked failure row. A conversation that navigates, or is taken by a click, to an unapproved site parks on the Blocked screen (state `queued`, `error: no-access:<pattern>`) before acting there. |
+| Ledger (UI spec §9) | In a conversation, finished instructions fold to their Done row ("Show steps 01 to 09"); the Done row carries "Save as automation" (`#compose-from/…`). The history page uses a compact one-line-per-step ledger. One component, `src/ui/Ledger.tsx`. |
+| Per-run full ledger in Settings (earlier departure) | Each automation has a history page (`tasks.html#automation/<id>`): setup, remembered path with Forget, four summary figures, a filterable runs table including missed scheduled runs (from `schedule:missed` audit rows), and the selected run's details beside its steps. Settings › Runs links there; a General row opens the conversation in the side panel. |
+| Prompt (§7.5) | Conversations use `GENERAL_SYSTEM_PROMPT` and a "Latest instruction" task line; earlier instructions and their results go into the history message, so the cache order holds. Automation prompts are byte-identical to before. |
+| Run records (§4) | Each run also stores `kind`, `tokens`, `costUsd`, `model`, `effort`, `billing`, `outcome`, `files`, `sitesVisited`, a `guardrails` snapshot, `activeOrigin` and `lastActivityAt`, for every billing mode. Dexie schema v2 indexes `runs.kind`. |
 
 ## Not built yet: the customer side
 
@@ -99,6 +126,13 @@ persists customers today.
 - **`scripting` is requested but unused.** `docs/store/permission-justifications.md`
   justifies it with content-script verification that doesn't exist. Drop the
   permission or correct the justification before submission.
+- **Two per-automation guardrails are stored but not enforced.**
+  `allowNewTabs` and `allowIframes` are saved and snapshotted on each run;
+  nothing acts on them. `allowOffOrigin` is enforced.
+- **An automation that clicks its way off its sites isn't stopped.** Explicit
+  navigations are checked in code; a click that lands elsewhere (a sign-in
+  redirect, an outbound link) is not. Conversations do park on Blocked in that
+  case. Deciding how sign-in redirects should behave comes first.
 - Everything else (strict read-only §5.1, dismiss-overlay routine, Show-me
   picker, Ollama, Gemini verification, iframes, i18n) is tracked in `PROGRESS.md`.
 
@@ -116,13 +150,18 @@ persists customers today.
    numbered menu (§2.4). Validate its output with zod before acting (§2.6).
 5. **Guardrails live in code, never in the prompt.** Read-only blocks input
    primitives (§5.1); confirm gates pause the run for named-dangerous
-   actions (§5.3). Never auto-approve anything.
+   actions (§5.3); the loop checks every navigation against the run's sites
+   (`originAllowed()` in `shared/origins.ts`) before it happens. The prompt
+   may *mention* the sites; it never enforces them. Never auto-approve
+   anything.
 6. **Never log or store prompt content / page text** (§8.4). Redact before
    prompt construction (§5.2). Password fields are excluded at perception.
 7. **Credits are cost-weighted and metered from the real `usage` object**
    (§9.2); server-side debit is one atomic conditional UPDATE (§8.3).
 8. **UI state flows through Dexie liveQuery, not messages.** Messages are
-   commands only (`src/shared/messages.ts` is the contract).
+   commands only (`src/shared/messages.ts` is the contract). A conversation
+   message is a step row too: the loop reads new `instruction` rows from
+   Dexie, it is never handed text over a message.
 9. **Prompt order is load-bearing for caching** (§7.5): system → task →
    history → current page state (always last).
 10. **UI copy and styling follow the UI spec exactly** — tokens.css values,
@@ -133,8 +172,9 @@ persists customers today.
 ```bash
 npm run build            # production build → .output/chrome-mv3
 npm run compile          # tsc --noEmit (must stay clean)
-npm test                 # all 31 unit tests: tests/ + backend/src/*.test.ts (vitest)
-node scripts/run-e2e.mjs all      # 8 scenarios on real Chrome (see below)
+npm test                 # all 82 unit tests: tests/ + backend/src/*.test.ts (vitest)
+node scripts/run-e2e.mjs all      # 10 scenarios on real Chrome, incl. the paid `real` (see below)
+node scripts/run-e2e.mjs default,replay,general   # any comma-separated subset
 node scripts/run-e2e.mjs real     # live OpenAI run (needs .env key; spends on it)
 node scripts/run-e2e.mjs hosted   # full backend flow (spawns local Worker)
 node scripts/sw-console.mjs 30    # stream the SW console of a running dev browser
@@ -152,7 +192,12 @@ managed Chrome with the extension). Commands reach the extension over CDP
 `chrome.runtime.sendMessage` (which wakes the SW). Reports come from the
 offscreen loop host (alive by definition when the loop does something).
 Scenarios are scripted via task-title prefixes in `providers/mock.ts`
-(`[stuck]`, `[gate]`, `[type]`, `[escalate]`).
+(`[stuck]`, `[gate]`, `[type]`, `[escalate]`, `[offsite]`). Conversations
+are scripted by the instruction (`generalPlan()`): a URL in it is opened,
+`[ask]` asks a question, `[offsite]` tries an unapproved site. The `general`
+scenario is its own step-by-step flow (`runGeneral()`) using the dev
+commands `generalStart` / `generalSend`, and prints the last report when a
+check fails.
 
 - **It waits on readiness, not time:** CDP endpoint (150s), an extension
   target (60s), backend `/health` (90s, failing fast if the process exits).
@@ -162,7 +207,10 @@ Scenarios are scripted via task-title prefixes in `providers/mock.ts`
   wiring — the unused-BYOK-key and panel-never-opens bugs (`106fd7c`) both
   passed it.
 - `replay` only passes after `default` in the same session (no persistent
-  profile), so run it via `all`.
+  profile), so run it via `all` or `default,replay`. The two share a fixed
+  automation id (`e2e-download-invoices`) because remembered paths are keyed
+  by id; `replay` also renames it, which checks that a rename keeps the path.
+  The dev `start` command otherwise creates a fresh automation every time.
 
 ## Environment gotchas (hard-won, verified on Chrome 152 stable)
 
@@ -204,8 +252,13 @@ Scenarios are scripted via task-title prefixes in `providers/mock.ts`
 ## Current state
 
 Extension: milestones 1–8 built and E2E-verified on the local harness, with
-the per-milestone open items in `PROGRESS.md` (the 🟡 rows). Backend: the
+the per-milestone open items in `PROGRESS.md` (the 🟡 rows). On top of the
+spec: General conversations and per-automation run history (see the table
+above). Their UI has been checked by compile and unit tests and the engine by
+E2E; the UI itself still needs a pass by hand. Backend: the
 hosted flow works end to end against the in-memory store; the customer side
 above is unbuilt. M9 prep done; submission is blocked on the vertical
 (§14 Q1), name and icon (Q2), billing policy (Q7), accounts, and the
-prompt-injection review (Q8).
+prompt-injection review (Q8), which now has to cover General: a
+conversation reads pages on every approved site with no step limit, so a
+hostile page has more room to steer it.

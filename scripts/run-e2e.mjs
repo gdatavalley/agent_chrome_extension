@@ -4,11 +4,17 @@
 // the extension's reports from the offscreen loop host.
 //
 //   default   read-write task completes: dismiss → click → paginate → done
-//   stuck     [stuck] task hands off at tier 5 → stopped:stuck
+//   replay    the same automation again, renamed → remembered path, 0 credits
+//             (needs `default` first in the same session)
+//   stuck    [stuck] task hands off at tier 5 → stopped:stuck
 //   gate      [gate] task parks on a confirm gate → approved → completes
 //   readonly  [type] task in read-only mode → typing blocked → stuck
+//   offsite   [offsite] automation tries to leave its sites → blocked in code
+//   general   a conversation: start → done → ask (paused:input) → an
+//             automation runs meanwhile → answer → done → off-list site parks
 //
-// Usage: node scripts/run-e2e.mjs [scenario|all]
+// Usage: node scripts/run-e2e.mjs [scenario|a,b,c|all]   ("all" includes the
+// paid `real` scenario; list the others to skip it)
 import { spawn } from 'node:child_process';
 import { existsSync, rmSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -30,13 +36,15 @@ const CDP = `http://127.0.0.1:${CDP_PORT}`;
 
 const SCENARIOS = {
   default: {
-    command: { kind: 'start', task: { title: 'Download invoices', site: `${HARNESS}/spike.html`, readOnly: false } },
+    command: { kind: 'start', task: { id: 'e2e-download-invoices', title: 'Download invoices', site: `${HARNESS}/spike.html`, readOnly: false } },
     expect: (r) => r.run.state === 'complete' && r.run.creditsUsed > 0 && r.steps.some((s) => s.verb === 'Done'),
   },
   // Runs after "default" in the same browser session: the second run of the
-  // same task replays the remembered path (tier 1) with zero model calls.
+  // same automation replays the remembered path (tier 1) with zero model
+  // calls. Paths are keyed by automation id, so the rename in between must
+  // not lose it.
   replay: {
-    command: { kind: 'start', task: { title: 'Download invoices', site: `${HARNESS}/spike.html`, readOnly: false } },
+    command: { kind: 'start', task: { id: 'e2e-download-invoices', title: 'Download all invoices', site: `${HARNESS}/spike.html`, readOnly: false } },
     expect: (r) =>
       r.run.state === 'complete' &&
       r.run.creditsUsed === 0 &&
@@ -66,6 +74,18 @@ const SCENARIOS = {
       r.run.state === 'stopped:stuck' &&
       r.steps.some((s) => s.kind === 'failure' && /read-only/.test(s.note ?? '')),
   },
+  // The site allowlist is enforced in code (§5.2): the mock's first answer
+  // navigates to example.com, which isn't one of the automation's sites. It
+  // must be refused as a Blocked row and the page must never be visited.
+  offsite: {
+    command: { kind: 'start', mode: 'mock', task: { title: '[offsite] Download invoices', site: `${HARNESS}/spike.html`, readOnly: false } },
+    expect: (r) =>
+      ['complete', 'stopped:stuck'].includes(r.run.state) &&
+      r.steps.some((s) => s.kind === 'failure' && s.verb === 'Blocked' && /example\.com/.test(s.target ?? '')) &&
+      !(r.run.sitesVisited ?? []).some((o) => o.includes('example.com')),
+  },
+  // Marker — the conversation flow is bespoke (runGeneral), not declarative.
+  general: { command: { kind: 'stopAll' }, expect: () => true },
   // Real-model run against the OpenAI API (BYOK via WXT_OPENAI_API_KEY in
   // .env). Nondeterministic by nature: pass if the loop completes or hands
   // off cleanly, having spent real credits through the real usage path.
@@ -274,6 +294,77 @@ async function runScenario(name) {
   return false;
 }
 
+// ---------------------------------------------------------- general flow ---
+// A conversation end to end, on the mock provider: start → it opens the test
+// page and finishes → a second instruction asks a question (paused:input,
+// holding no slot, so an automation on the same site can run meanwhile) →
+// the answer finishes it → an off-list site parks it on Blocked.
+async function runGeneral() {
+  const check = (label, ok, detail = '') => {
+    console.log(`[e2e] general: ${label}: ${ok ? 'ok' : `FAILED ${detail}`}`);
+    if (!ok && existsSync(RESULTS)) {
+      console.log(`[e2e] general: last report ${readFileSync(RESULTS, 'utf8').slice(0, 3000)}`);
+    }
+    return ok;
+  };
+  const isGeneral = (r) => r.run.kind === 'general';
+  const count = (r, kind) => r.steps.filter((s) => s.kind === kind).length;
+  let pass = true;
+  try {
+    // 1. First instruction: navigates from the blank tab to the test page.
+    if (existsSync(RESULTS)) rmSync(RESULTS);
+    await pushCommand({ kind: 'generalStart', mode: 'mock', readOnly: false, instruction: `go to ${HARNESS}/spike.html and download invoices` });
+    const first = await waitForReport((r) => isGeneral(r) && r.run.state === 'complete', 90_000, true);
+    pass = check('first instruction completes', !!first) && pass;
+    if (!first) return false;
+    pass = check('no step limit', first.run.maxSteps === 0, `maxSteps=${first.run.maxSteps}`) && pass;
+    pass = check('opened the test page', first.steps.some((s) => s.verb === 'Navigated') &&
+      (first.run.sitesVisited ?? []).some((o) => o.includes('localhost:8899')), JSON.stringify(first.run.sitesVisited)) && pass;
+    pass = check('instruction and Done rows', count(first, 'instruction') === 1 && first.steps.some((s) => s.verb === 'Done' && s.n > 0)) && pass;
+
+    // 2. Second instruction asks a question and waits.
+    rmSync(RESULTS);
+    await pushCommand({ kind: 'generalSend', runId: first.run.id, text: '[ask] use the right vendor' });
+    const asked = await waitForReport((r) => isGeneral(r) && r.run.state === 'paused:input', 90_000, true);
+    pass = check('asks and waits (paused:input)', !!asked) && pass;
+    if (!asked) return false;
+    const q = asked.steps.find((s) => s.kind === 'question');
+    pass = check('question row with options', !!q && (q.options ?? []).length === 2, JSON.stringify(q)) && pass;
+
+    // 3. While it waits, an automation on the same site can run: the
+    //    conversation holds no slot and locks no site.
+    rmSync(RESULTS);
+    await pushCommand({ kind: 'start', mode: 'mock', task: { title: 'Download invoices', site: `${HARNESS}/spike.html`, readOnly: false } });
+    const auto = await waitForReport((r) => r.run.kind === 'automation' && ['complete', 'stopped:stuck'].includes(r.run.state), 90_000, true);
+    pass = check('automation runs meanwhile on the same site', auto?.run.state === 'complete', auto?.run.state) && pass;
+
+    // 4. The answer carries the conversation on to Done.
+    rmSync(RESULTS);
+    await pushCommand({ kind: 'generalSend', runId: first.run.id, text: 'Northgate' });
+    const answered = await waitForReport((r) => isGeneral(r) && r.run.state === 'complete' && count(r, 'instruction') === 3, 90_000, true);
+    pass = check('the answer finishes it', !!answered) && pass;
+    if (answered) {
+      pass = check('step numbers carry on', answered.run.stepCount > first.run.stepCount,
+        `${first.run.stepCount} → ${answered.run.stepCount}`) && pass;
+    }
+
+    // 5. A site that isn't approved parks it on Blocked instead of opening it.
+    rmSync(RESULTS);
+    await pushCommand({ kind: 'generalSend', runId: first.run.id, text: '[offsite] look elsewhere' });
+    const blocked = await waitForReport((r) => isGeneral(r) && String(r.run.error ?? '').startsWith('no-access:'), 90_000, true);
+    pass = check('unapproved site parks on Blocked', blocked?.run.state === 'queued' &&
+      /example\.com/.test(blocked.run.error ?? ''), blocked?.run.error) && pass;
+    pass = check('and never opens it', !!blocked && !(blocked.run.sitesVisited ?? []).some((o) => o.includes('example.com'))) && pass;
+  } catch (err) {
+    console.error('[e2e] general scenario error:', String(err));
+    pass = false;
+  } finally {
+    await pushCommand({ kind: 'stopAll' }).catch(() => {});
+  }
+  console.log(`[e2e] scenario "general": ${pass ? 'PASS' : 'FAIL'}`);
+  return pass;
+}
+
 // ---------------------------------------------------------- hosted flow ---
 // Full M6 path against the local backend: device-code sign-in → hosted proxy
 // run → exact debit → out-of-credits → top-up → resume → complete.
@@ -392,10 +483,14 @@ try {
   stopWatching = await watchConsoles();
   await sleep(4000); // SW + first paint settle
 
-  const names = SCENARIO === 'all' ? Object.keys(SCENARIOS) : [SCENARIO];
+  // "all", one name, or a comma-separated list run in one browser session
+  // (replay needs default before it; "all" includes the paid `real`).
+  const names = SCENARIO === 'all' ? Object.keys(SCENARIOS) : SCENARIO.split(',').map((s) => s.trim()).filter(Boolean);
   for (const name of names) {
     if (name === 'hosted') {
       allPass = (await runHosted()) && allPass;
+    } else if (name === 'general') {
+      allPass = (await runGeneral()) && allPass;
     } else {
       allPass = (await runScenario(name)) && allPass;
     }

@@ -32,6 +32,15 @@ export class AgentDB extends Dexie {
       settings: 'key',
       meter: 'id',
     });
+    // v2: general conversations. Index runs by kind and mark every existing
+    // run as an automation, the only kind there was.
+    this.version(2)
+      .stores({ runs: 'id, taskId, state, startedAt, kind' })
+      .upgrade((tx) =>
+        tx.table('runs').toCollection().modify((r: Run) => {
+          if (!r.kind) r.kind = 'automation';
+        }),
+      );
   }
 }
 

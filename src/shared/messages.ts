@@ -10,10 +10,14 @@ export type Request =
   | { type: 'run:stop'; runId: string }
   | { type: 'run:stopAll' }
   | { type: 'run:resume'; runId: string }
+  | { type: 'run:delete'; runId: string }
+  | { type: 'general:start'; instruction: string; readOnly: boolean }
+  | { type: 'general:send'; runId: string; text: string }
   | { type: 'run:show-me'; runId: string }
   | { type: 'gate:resolve'; gateId: string; approved: boolean }
   | { type: 'task:save'; task: Task }
   | { type: 'task:delete'; taskId: string }
+  | { type: 'memory:forget'; taskId: string }
   | { type: 'permissions:request'; origin: string }
   | { type: 'permissions:revoke'; origin: string }
   | { type: 'keys:add'; provider: LLMProviderId; key: string; billingEnabledConfirmed?: boolean }
@@ -21,7 +25,18 @@ export type Request =
   | { type: 'keys:delete'; keyId: string }
   | { type: 'panel:watch'; runId: string }
   | { type: 'loop:exited'; runId: string }
-  | { type: 'dev:command'; command: { kind: string; task?: Record<string, unknown>; mode?: 'mock' | 'byok' | 'hosted' } }
+  | {
+      type: 'dev:command';
+      command: {
+        kind: string;
+        task?: Record<string, unknown>;
+        mode?: 'mock' | 'byok' | 'hosted';
+        instruction?: string; // generalStart
+        readOnly?: boolean; // generalStart
+        runId?: string; // generalSend (default: the latest conversation)
+        text?: string; // generalSend
+      };
+    }
   | { type: 'dev:report'; payload: unknown };
 
 export type Response<T = unknown> =

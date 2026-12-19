@@ -70,6 +70,11 @@
 
 /* ---------- 2. BASE ---------- */
 
+/* Lets Chrome draw native control parts (number arrows, select lists,
+   checkboxes, scrollbars) and default field text in the matching scheme;
+   without it they render light-mode black on the dark page. */
+:root { color-scheme: light dark; }
+
 *, *::before, *::after { box-sizing: border-box; }
 
 body {
@@ -185,10 +190,11 @@ body {
 .input::placeholder, .textarea::placeholder { color: var(--ink-35); }
 
 /* Toggle. ALWAYS paired with a text label stating current state —
-   a monochrome toggle alone is ambiguous. */
+   a monochrome toggle alone is ambiguous. The off track is filled with
+   --rule, not --paper, so it stays visible against the page in dark mode. */
 .toggle {
   width: 26px; height: 15px; border-radius: 8px; flex: none;
-  border: 1px solid var(--rule); background: var(--paper);
+  border: 1px solid var(--rule); background: var(--rule);
   display: inline-flex; align-items: center; justify-content: flex-start;
   padding: 0 2px; cursor: pointer;
 }
@@ -200,6 +206,10 @@ body {
   border: 1px solid var(--rule); border-radius: var(--r-ctrl);
   padding: 3px var(--space-2);
   font-family: var(--font-data); font-size: var(--fs-meta);
+}
+.stepper input {
+  width: 48px; padding: 0; border: none; background: none;
+  font: inherit; color: var(--ink);
 }
 
 .setting-row {

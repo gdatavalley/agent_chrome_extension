@@ -32,7 +32,7 @@ export default defineConfig({
     ],
     host_permissions: isDev ? ['http://localhost/*', 'https://api.openai.com/*'] : [],
     optional_host_permissions: ['https://*/*', 'http://localhost/*'],
-    action: { default_title: 'Open tasks' },
+    action: { default_title: 'Open General and Automations' },
     options_ui: { page: 'options.html', open_in_tab: true },
     commands: {
       'halt-agent': {

@@ -2,11 +2,12 @@
 // registry, tab + debugger attach, concurrency bounds (§3.4), badge sync,
 // gate detach timers, and onDetach → paused:detached mapping (§3.5).
 // Holds no durable state — runs live in Dexie; this is orchestration only.
-import { db } from '../memory/db';
+import { db, getSetting } from '../memory/db';
 import { ensureOffscreen } from './offscreen';
-import { isPaused, isTerminal, type DetachReason, type Run, type Task } from '../shared/types';
+import { refusalFor } from '../shared/concurrency';
+import { approvedOrigins, taskOrigins } from '../shared/origins';
+import { isPaused, isTerminal, type DetachReason, type Run } from '../shared/types';
 
-const MAX_CONCURRENT = 3; // §3.4 hard cap
 const GATE_DETACH_ALARM = 'gate-detach:'; // §3.4: detach after 3 min on a gate
 
 const attachedRuns = new Map<number, string>(); // tabId → runId (ephemeral)
@@ -33,27 +34,22 @@ export async function sendToOffscreen(msg: Record<string, unknown>, attempts = 6
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
-// Every origin a task is allowed to touch: where it starts, plus any extras
-// the user listed (§5.2 domain allowlist per session).
-export function taskOrigins(task: Task): string[] {
-  const start = new URL(task.site).origin;
-  return [...new Set([start, ...(task.extraSites ?? [])])];
+// §3.4 checks, shared by every path that puts a run on a tab. Two runs sharing
+// a cookie jar make each other's element index stale.
+export async function capacityError(origins: string[], exceptRunId?: string): Promise<string | null> {
+  return refusalFor(origins, await db.runs.toArray(), exceptRunId);
 }
 
-export async function startRun(taskId: string): Promise<{ runId?: string; error?: string }> {
+export async function startRun(
+  taskId: string,
+  opts: { scheduled?: boolean; readOnly?: boolean } = {},
+): Promise<{ runId?: string; error?: string }> {
   const task = await db.tasks.get(taskId);
-  if (!task) return { error: 'Task not found' };
+  if (!task) return { error: 'Automation not found' };
 
-  const active = (await db.runs.toArray()).filter((r) => !isTerminal(r.state) && r.state !== 'queued');
-  if (active.length >= MAX_CONCURRENT) {
-    return { error: `Already ${MAX_CONCURRENT} runs in progress — wait for one to finish.` };
-  }
   const origins = taskOrigins(task);
-  // §3.4: two runs sharing a cookie jar make each other's element index stale.
-  // Refuse if ANY allowed origin overlaps an active run's.
-  if (active.some((r) => r.origins.some((o) => origins.includes(o)))) {
-    return { error: 'A run is already active on this site — one per site at a time.' };
-  }
+  const refusal = await capacityError(origins);
+  if (refusal) return { error: refusal };
 
   // Runtime per-site grants (§6.1): no grant → the run parks as blocked and
   // the panel's Blocked screen (UI §9.7) offers Grant access. Park on the first
@@ -67,17 +63,19 @@ export async function startRun(taskId: string): Promise<{ runId?: string; error?
 
   const run: Run = {
     id: crypto.randomUUID(),
+    kind: 'automation',
     taskId,
     taskTitle: task.title,
     state: 'queued',
     origins,
-    readOnly: task.readOnly,
+    readOnly: opts.readOnly ?? task.readOnly,
     maxSteps: task.maxSteps,
     stepCount: 0,
     creditsUsed: 0,
     tier: 2,
-    scheduled: false,
+    scheduled: opts.scheduled ?? false,
     startedAt: Date.now(),
+    lastActivityAt: Date.now(),
     ...(hasAccess ? {} : { error: `no-access:${missing[0]}/*` }),
   };
   await db.runs.put(run);
@@ -100,6 +98,158 @@ export async function startRun(taskId: string): Promise<{ runId?: string; error?
   await refreshBadge();
   return { runId: run.id };
 }
+
+// ------------------------------------------------- general conversations ---
+
+// The sites a conversation may use: every granted host permission except
+// model providers and the hosted Worker. Taken fresh at each start and each
+// new instruction, so a site granted in between is usable straight away.
+async function approvedSiteSnapshot(): Promise<string[]> {
+  const { origins = [] } = await chrome.permissions.getAll();
+  const worker = await getSetting<string>('backend.workerUrl', 'http://localhost:8787');
+  return approvedOrigins(origins, worker);
+}
+
+async function addInstruction(runId: string, text: string): Promise<void> {
+  await db.steps.add({
+    runId, n: 0, ts: Date.now(), tier: 2,
+    kind: 'instruction', verb: 'You', note: text,
+  });
+  await db.runs.update(runId, { lastActivityAt: Date.now() });
+}
+
+// A tab the conversation can drive: its own if still open, else a new one on
+// the site it was last on.
+async function ensureConversationTab(run: Run): Promise<number> {
+  const alive = run.tabId != null && (await chrome.tabs.get(run.tabId).catch(() => null)) != null;
+  if (alive) return run.tabId!;
+  const tab = await chrome.tabs.create({ url: run.activeOrigin ?? 'about:blank', active: true });
+  if (tab.id == null) throw new Error('Could not open a tab for the conversation');
+  return tab.id;
+}
+
+export async function startGeneral(
+  instruction: string,
+  readOnly: boolean,
+): Promise<{ runId?: string; error?: string }> {
+  const text = instruction.trim();
+  if (!text) return { error: 'Tell the agent what to do first.' };
+  const refusal = refusalFor([], await db.runs.toArray());
+  if (refusal) return { error: refusal };
+
+  const now = Date.now();
+  const run: Run = {
+    id: crypto.randomUUID(),
+    kind: 'general',
+    taskId: '',
+    taskTitle: text,
+    state: 'queued',
+    origins: await approvedSiteSnapshot(),
+    readOnly,
+    maxSteps: 0,
+    stepCount: 0,
+    creditsUsed: 0,
+    tier: 2,
+    scheduled: false,
+    startedAt: now,
+    lastActivityAt: now,
+  };
+  await db.runs.put(run);
+  await addInstruction(run.id, text);
+  await db.audit.add({ ts: now, runId: run.id, type: 'general:start', summary: text.slice(0, 200) });
+
+  // A blank tab: the agent opens whichever approved site the instruction needs.
+  const tab = await chrome.tabs.create({ url: 'about:blank', active: true });
+  if (tab.id == null) return { error: 'Could not open a tab for the conversation' };
+  await db.runs.update(run.id, { tabId: tab.id });
+  await attachDebugger(tab.id, run.id);
+  await ensureOffscreen();
+  await sendToOffscreen({ type: 'loop:start', runId: run.id });
+  await refreshBadge();
+  return { runId: run.id };
+}
+
+// The run is working (or waiting at a gate) and will read the instruction
+// before its next step.
+function loopIsLive(run: Run): boolean {
+  return run.state === 'queued' && !run.error?.startsWith('no-access:')
+    || run.state === 'planning' || run.state === 'running' || run.state === 'paused:gate';
+}
+
+export async function sendInstruction(runId: string, text: string): Promise<{ error?: string }> {
+  const run = await db.runs.get(runId);
+  if (!run || run.kind !== 'general') return { error: 'Conversation not found' };
+  const instruction = text.trim();
+  if (!instruction) return { error: 'Type an instruction first.' };
+
+  if (loopIsLive(run)) {
+    await addInstruction(runId, instruction);
+    return {};
+  }
+  // Paused for a reason of its own (tab detached, credits, sign-in): note the
+  // instruction and take the usual resume path, which re-checks that reason.
+  if (run.state === 'paused:detached' || run.state === 'paused:credits' || run.state === 'paused:auth') {
+    await addInstruction(runId, instruction);
+    return resumeRun(runId);
+  }
+  // Finished, stopped, waiting on an answer, or parked on Blocked (a new
+  // instruction can route around the site it was blocked on): carry on.
+  // It needs a slot again, and its current site must be free.
+  const refusal = refusalFor(run.activeOrigin ? [run.activeOrigin] : [], await db.runs.toArray(), runId);
+  if (refusal) return { error: refusal };
+  await addInstruction(runId, instruction);
+  return continueConversation(run);
+}
+
+async function continueConversation(run: Run): Promise<{ error?: string }> {
+  const tabId = await ensureConversationTab(run);
+  await db.runs.update(run.id, {
+    tabId,
+    state: 'running',
+    origins: await approvedSiteSnapshot(),
+    endedAt: undefined,
+    error: undefined,
+    detachReason: undefined,
+  });
+  await attachDebugger(tabId, run.id);
+  await ensureOffscreen();
+  await sendToOffscreen({ type: 'run:resume-loop', runId: run.id });
+  await refreshBadge();
+  return {};
+}
+
+// After the user grants the site a conversation was blocked on.
+async function resumeBlockedConversation(run: Run): Promise<{ error?: string }> {
+  const pattern = run.error!.slice('no-access:'.length);
+  if (!(await chrome.permissions.contains({ origins: [pattern] }))) {
+    return { error: 'Access not granted yet' };
+  }
+  const refusal = refusalFor(run.activeOrigin ? [run.activeOrigin] : [], await db.runs.toArray(), run.id);
+  if (refusal) return { error: refusal };
+  return continueConversation(run);
+}
+
+// A conversation is deleted with its steps; automations go via task:delete.
+export async function deleteConversation(runId: string): Promise<void> {
+  const run = await db.runs.get(runId);
+  if (!run || run.kind !== 'general') return;
+  if (!isTerminal(run.state)) await stopRun(runId);
+  await db.transaction('rw', db.runs, db.steps, db.gates, async () => {
+    await db.steps.where('runId').equals(runId).delete();
+    await db.gates.where('runId').equals(runId).delete();
+    await db.runs.delete(runId);
+  });
+  await refreshBadge();
+}
+
+// An instruction written while the loop was finishing can land after its last
+// check. The loop then exits with that instruction unread — pick it up here.
+async function hasUnreadInstruction(runId: string): Promise<boolean> {
+  const last = await db.steps.where('runId').equals(runId).last();
+  return last?.kind === 'instruction';
+}
+
+// ------------------------------------------------------------- shared ---
 
 export async function stopRun(runId: string): Promise<void> {
   await chrome.runtime.sendMessage({ type: 'run:abort', runId }).catch(() => {});
@@ -124,9 +274,12 @@ export async function resumeRun(runId: string): Promise<{ error?: string }> {
   // Blocked runs (UI §9.7): parked as queued + no-access error. The Blocked
   // screen's Grant access resolves the permission, then resumes — now we can
   // actually open the tab and start the loop.
+  if (run.error?.startsWith('no-access:') && run.kind === 'general') {
+    return resumeBlockedConversation(run);
+  }
   if (run.error?.startsWith('no-access:')) {
     const task = await db.tasks.get(run.taskId);
-    if (!task) return { error: 'Task not found' };
+    if (!task) return { error: 'Automation not found' };
     // Re-check every allowed origin; park again on the next one still missing.
     for (const origin of taskOrigins(task)) {
       const granted = await chrome.permissions.contains({ origins: [permissionPattern(origin)] });
@@ -136,6 +289,9 @@ export async function resumeRun(runId: string): Promise<{ error?: string }> {
         return { error: 'Access not granted yet' };
       }
     }
+    // A parked run holds no slot, so the §3.4 checks apply as for a new run.
+    const refusal = await capacityError(run.origins, runId);
+    if (refusal) return { error: refusal };
     const tab = await chrome.tabs.create({ url: task.site, active: true });
     if (tab.id == null) return { error: 'Could not open a tab for the run' };
     await db.runs.update(runId, { tabId: tab.id, error: undefined, state: 'queued' });
@@ -149,13 +305,16 @@ export async function resumeRun(runId: string): Promise<{ error?: string }> {
   if (!isPaused(run.state)) return { error: 'Nothing to resume' };
 
   if (run.state === 'paused:gate') return { error: 'Resolve the approval first' };
+  if (run.state === 'paused:input') return { error: 'Answer the question to carry on' };
 
   // Re-establish a controllable tab (§9.8: target_closed → reopen first).
   if (run.state === 'paused:detached') {
     const tabAlive = run.tabId != null && (await chrome.tabs.get(run.tabId).catch(() => null)) != null;
     if (!tabAlive) {
-      const task = await db.tasks.get(run.taskId);
-      const tab = await chrome.tabs.create({ url: task?.site ?? 'about:blank', active: true });
+      const site = run.kind === 'general'
+        ? run.activeOrigin
+        : (await db.tasks.get(run.taskId))?.site;
+      const tab = await chrome.tabs.create({ url: site ?? 'about:blank', active: true });
       run.tabId = tab.id;
     }
     await db.runs.update(runId, { tabId: run.tabId, state: 'running', detachReason: undefined });
@@ -235,8 +394,23 @@ export async function onDebuggerDetach(tabId: number, reason: DetachReason): Pro
 }
 
 export async function onLoopExited(runId: string): Promise<void> {
+  const before = await db.runs.get(runId);
+  // A newer loop already owns this run (a conversation was continued while
+  // its previous loop wound down) — its debugger must stay attached.
+  if (before && before.state !== 'paused:gate' && loopIsLive(before)) {
+    await refreshBadge();
+    return;
+  }
   await detachForRun(runId);
   await armGateDetachTimer();
+  const run = await db.runs.get(runId);
+  const carryOn = run?.kind === 'general'
+    && (run.state === 'complete' || run.state === 'stopped:stuck' || run.state === 'paused:input')
+    && (await hasUnreadInstruction(runId));
+  if (carryOn && run && !refusalFor(run.activeOrigin ? [run.activeOrigin] : [], await db.runs.toArray(), runId)) {
+    await continueConversation(run);
+    return;
+  }
   await refreshBadge();
 }
 
@@ -274,15 +448,16 @@ export async function refreshBadge(): Promise<void> {
   const live = runs.filter((r) => !isTerminal(r.state));
   const gated = live.filter((r) => r.state === 'paused:gate').length;
   const detached = live.filter((r) => r.state === 'paused:detached').length;
+  const asking = live.filter((r) => r.state === 'paused:input').length;
   const missed = tasks.filter((t) => t.missedReason).length;
   const running = live.filter((r) => r.state === 'running' || r.state === 'planning' || r.state === 'queued').length;
 
   // UI spec §4.2: count when running, ! on alarm-red when a gate waits,
-  // ? for stuck/detached/missed.
+  // ? for stuck/detached/missed and for a conversation waiting on an answer.
   if (gated > 0) {
     await chrome.action.setBadgeText({ text: '!' });
     await chrome.action.setBadgeBackgroundColor({ color: '#C8102E' });
-  } else if (detached > 0 || missed > 0) {
+  } else if (detached > 0 || missed > 0 || asking > 0) {
     await chrome.action.setBadgeText({ text: '?' });
     await chrome.action.setBadgeBackgroundColor({ color: '#000000' });
   } else if (running > 0) {

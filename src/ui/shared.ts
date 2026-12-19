@@ -49,6 +49,34 @@ export function duration(startedAt: number, endedAt?: number): string {
   return m === 0 ? `${sec}s` : `${m}m ${String(sec).padStart(2, '0')}s`;
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// "19 Dec" — the run history's date voice.
+export function dayMonth(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
+const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+// "Today 14:02", "Yesterday 18:05", "16 Dec 09:12".
+export function shortWhen(ts: number, now = Date.now()): string {
+  const d = new Date(ts);
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const t0 = startOfToday.getTime();
+  if (ts >= t0) return `Today ${hhmm(d)}`;
+  if (ts >= t0 - 86_400_000) return `Yesterday ${hhmm(d)}`;
+  return `${dayMonth(ts)} ${hhmm(d)}`;
+}
+
+// "11:40" today, "16 Dec" otherwise — for a card's one-line summary.
+export function compactWhen(ts: number, now = Date.now()): string {
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  return ts >= startOfToday.getTime() ? hhmm(new Date(ts)) : dayMonth(ts);
+}
+
 export function clockTime(ts: number): string {
   const d = new Date(ts);
   return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');

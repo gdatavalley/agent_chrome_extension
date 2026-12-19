@@ -1,0 +1,128 @@
+// How a run reads in the run history: its outcome label, its cost in the unit
+// the user pays in, and the summary figures across an automation's runs.
+// Pure — the Tasks tab, Settings › Runs and the tests all share one wording.
+import { isTerminal, type Gate, type Run, type Step } from './types';
+
+// The loop writes this when the step cap stops a run (loop.ts).
+export const STEP_LIMIT_PREFIX = 'Stopped after ';
+export const CREDIT_CAP_NOTE = 'Hit the per-run credit cap.';
+
+// A completed run that never escalated past tier 1 replayed a remembered path
+// end to end — zero model calls.
+export function wasReplayed(run: Run): boolean {
+  return run.state === 'complete' && run.tier === 1;
+}
+
+export function outcomeLabel(run: Run): string {
+  switch (run.state) {
+    case 'complete': return wasReplayed(run) ? 'Completed, replayed' : 'Completed';
+    case 'stopped:stuck': return 'Stopped, stuck';
+    case 'stopped:user': return 'Stopped by you';
+    case 'stopped:cap':
+      if (run.error?.startsWith(STEP_LIMIT_PREFIX)) return 'Hit the step limit';
+      if (run.error === CREDIT_CAP_NOTE) return 'Hit the credit cap';
+      return 'Stopped, error';
+    case 'paused:gate': return 'Waiting for approval';
+    case 'paused:detached': return 'Paused, tab detached';
+    case 'paused:credits': return 'Paused, out of credits';
+    case 'paused:auth': return 'Paused, sign-in needed';
+    case 'paused:input': return 'Waiting on you';
+    case 'queued':
+      return run.error?.startsWith('no-access:') ? 'Blocked, needs site access' : 'Starting';
+    default: return 'Working';
+  }
+}
+
+export function isLive(run: Run): boolean {
+  return !isTerminal(run.state) && run.state !== 'paused:input';
+}
+
+export function formatTokens(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+export function formatUsd(usd: number): string {
+  if (usd === 0) return '$0';
+  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  return `$${usd.toFixed(2)}`;
+}
+
+// Cost in the unit the user pays in for that run: credits on hosted, tokens and
+// dollars on their own key. Mock runs cost nothing real, so they say so.
+export function costLabel(run: Run): string {
+  const tokens = run.tokens ?? 0;
+  switch (run.billing) {
+    case 'hosted': return `${run.creditsUsed.toLocaleString('en-US')} credits`;
+    case 'byok': return `${formatTokens(tokens)} tokens · ${formatUsd(run.costUsd ?? 0)}`;
+    case 'mock': return `${formatTokens(tokens)} tokens · mock`;
+    default:
+      // Runs recorded before billing was stored on the run.
+      return run.creditsUsed > 0 ? `${run.creditsUsed.toLocaleString('en-US')} credits` : '—';
+  }
+}
+
+export function stepsLabel(run: Run): string {
+  return run.maxSteps > 0 ? `${run.stepCount} of ${run.maxSteps}` : String(run.stepCount);
+}
+
+function median(values: number[]): number | undefined {
+  if (values.length === 0) return undefined;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+export interface RunSummary {
+  total: number;
+  finished: number;
+  completed: number;
+  medianDurationMs?: number; // completed runs only
+  medianCredits?: number;
+  medianUsd?: number;
+  medianTokens?: number;
+  lastCompletedAt?: number;
+}
+
+// Figures across one automation's runs. Medians come from completed runs only,
+// so one runaway failure doesn't make a cheap automation look expensive.
+export function summarizeRuns(runs: readonly Run[]): RunSummary {
+  const finished = runs.filter((r) => isTerminal(r.state));
+  const completed = finished.filter((r) => r.state === 'complete');
+  return {
+    total: runs.length,
+    finished: finished.length,
+    completed: completed.length,
+    medianDurationMs: median(
+      completed.filter((r) => r.endedAt != null).map((r) => r.endedAt! - r.startedAt),
+    ),
+    medianCredits: median(completed.map((r) => r.creditsUsed)),
+    medianUsd: median(completed.filter((r) => r.costUsd != null).map((r) => r.costUsd!)),
+    medianTokens: median(completed.filter((r) => r.tokens != null).map((r) => r.tokens!)),
+    lastCompletedAt: completed.reduce<number | undefined>(
+      (latest, r) => (r.endedAt != null && (latest == null || r.endedAt > latest) ? r.endedAt : latest),
+      undefined,
+    ),
+  };
+}
+
+export interface StepStats {
+  screenshots: number; // escalations to tier 3
+  retries: number;
+  blocked: number; // read-only or site-allowlist blocks
+  approvalsAsked: number;
+  approvalsGiven: number;
+  approvalsRefused: number;
+}
+
+export function stepStats(steps: readonly Step[], gates: readonly Gate[] = []): StepStats {
+  return {
+    screenshots: steps.filter((s) => s.kind === 'info' && s.verb === 'Escalated to a screenshot').length,
+    retries: steps.filter((s) => s.kind === 'failure' && s.verb === 'Retried').length,
+    blocked: steps.filter((s) => s.kind === 'failure' && s.verb === 'Blocked').length,
+    approvalsAsked: gates.length,
+    approvalsGiven: gates.filter((g) => g.status === 'approved').length,
+    approvalsRefused: gates.filter((g) => g.status === 'stopped').length,
+  };
+}

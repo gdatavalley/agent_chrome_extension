@@ -19,6 +19,13 @@ export const AgentActionSchema = z.discriminatedUnion('action', [
     tried: z.array(z.string().max(200)).max(10),
     help: z.string().max(500),
   }),
+  // General conversations only: pause and ask the user. Automations treat it
+  // as stuck — nobody may be watching a scheduled run to answer.
+  z.object({
+    action: z.literal('ask'),
+    question: z.string().min(1).max(500),
+    options: z.array(z.string().max(200)).max(6).optional(),
+  }),
 ]);
 
 export type AgentAction = z.infer<typeof AgentActionSchema>;

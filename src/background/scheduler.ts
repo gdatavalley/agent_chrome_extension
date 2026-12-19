@@ -43,11 +43,15 @@ export async function handleScheduleAlarm(name: string): Promise<void> {
   const taskId = name.slice(SCHEDULE_ALARM.length).split(':')[0] ?? '';
   const task = await db.tasks.get(taskId);
   if (!task?.schedule) return;
-  // Forced read-only (§5.5) regardless of the task's own setting.
-  await db.tasks.update(taskId, { readOnly: true });
-  const { error } = await startRun(taskId);
+  // Forced read-only (§5.5) for this run only — the automation's own setting
+  // is left as the user saved it for manual runs.
+  const { error } = await startRun(taskId, { scheduled: true, readOnly: true });
   if (error) {
     await notify("Scheduled run couldn't start", `${task.title}: ${error}`);
+    await db.audit.add({
+      ts: Date.now(), taskId, type: 'schedule:missed',
+      summary: error, meta: { scheduledFor: Date.now() },
+    });
   }
 }
 
@@ -62,6 +66,12 @@ export async function detectMissedSchedules(): Promise<number> {
     if (alarm.scheduledTime < now - 60_000) {
       const taskId = alarm.name.slice(SCHEDULE_ALARM.length).split(':')[0] ?? '';
       await db.tasks.update(taskId, { missedReason: 'Chrome closed' });
+      // One audit row per miss, so the run history can list each one in place
+      // of the run that never happened (missedReason only keeps the latest).
+      await db.audit.add({
+        ts: now, taskId, type: 'schedule:missed',
+        summary: 'Chrome closed', meta: { scheduledFor: alarm.scheduledTime },
+      });
       missed += 1;
     }
   }

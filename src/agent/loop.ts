@@ -4,6 +4,7 @@
 // restarts. UI surfaces never talk to the loop directly — they watch Dexie.
 import { db, getSetting } from '../memory/db';
 import { fingerprint } from '../memory/fingerprint';
+import { belongsTo } from '../memory/paths';
 import { cdpExec } from './cdp';
 import { perceive, type IndexedElement, type Perception } from './perceive';
 import { click, typeText, scroll, navigate, isSubmitControl } from './act';
@@ -12,18 +13,17 @@ import { gateFor, readOnlyBlockReason } from './guardrails';
 import { Escalation } from './escalation';
 import { redactText } from '../llm/redact';
 import { creditsFor, usdFor } from '../shared/meter';
-import { DEFAULT_GUARDRAILS, type Gate, type Run, type RunState, type Task } from '../shared/types';
+import { originAllowed, originKey, displayOrigin } from '../shared/origins';
+import { findConflict } from '../shared/concurrency';
+import { CREDIT_CAP_NOTE, STEP_LIMIT_PREFIX } from '../shared/run-stats';
+import {
+  DEFAULT_GUARDRAILS,
+  type BillingTier, type CachedSequence, type Gate, type Run, type RunState, type Step, type Task,
+} from '../shared/types';
 import type { Provider } from '../llm/router';
 import { PausedError } from '../llm/router';
 import type { AgentAction, ModelResult } from '../llm/schemas';
 import type { ModelConfig } from '../shared/types';
-
-interface CachedSequence {
-  taskTitle: string;
-  outcome: string;
-  files?: string[];
-  steps: Array<{ role: string; name: string }>;
-}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -37,6 +37,7 @@ const VERBS: Record<string, string> = {
 export interface LoopDeps {
   provider: Provider;
   model: ModelConfig;
+  mode?: BillingTier; // recorded on the run so its cost reads in the right unit
   // Harness/observability hook — fires on every state transition. Production
   // callers leave it undefined; the offscreen host wires dev reporting.
   onStateChange?: (run: Run) => void;
@@ -50,26 +51,59 @@ export class AgentLoop {
   private aborted = false;
   private detached = false;
   private gateWaiters = new Map<string, (approved: boolean) => void>();
+  // General conversations: instruction rows already acted on, and where the
+  // current instruction's spend started (for its Done row and credit cap).
+  private seenInstructions = new Set<number>();
+  private segmentStart: { credits: number; tokens: number };
 
   private constructor(
     private run: Run,
     private task: Task,
     private deps: LoopDeps,
-  ) {}
+  ) {
+    this.segmentStart = { credits: run.creditsUsed, tokens: run.tokens ?? 0 };
+  }
 
   // Fresh run or resume from checkpoint (§2.2) — history is rebuilt from the
-  // durable step rows so the retry prompt loses nothing.
+  // durable step rows so the retry prompt loses nothing. A conversation's
+  // first instruction is already a row when its loop starts.
   static async start(run: Run, task: Task, deps: LoopDeps): Promise<AgentLoop> {
-    return new AgentLoop(run, task, deps);
+    const loop = new AgentLoop(run, task, deps);
+    if (run.kind === 'general') await loop.rebuildHistory();
+    return loop;
   }
 
   static async resume(run: Run, task: Task, deps: LoopDeps): Promise<AgentLoop> {
     const loop = new AgentLoop(run, task, deps);
-    const rows = await db.steps.where('runId').equals(run.id).sortBy('n');
-    loop.history = rows
-      .filter((s) => s.kind === 'action')
-      .map((s) => `${s.n}. ${s.verb}${s.target ? ` ${s.target}` : ''}${s.note ? ` (${s.note})` : ''}`);
+    await loop.rebuildHistory();
     return loop;
+  }
+
+  private async rebuildHistory(): Promise<void> {
+    if (!this.general) {
+      const rows = await db.steps.where('runId').equals(this.run.id).sortBy('n');
+      this.history = rows
+        .filter((s) => s.kind === 'action')
+        .map((s) => `${s.n}. ${s.verb}${s.target ? ` ${s.target}` : ''}${s.note ? ` (${s.note})` : ''}`);
+      return;
+    }
+    // A conversation's history is everything said and done, in order.
+    const rows = await db.steps.where('runId').equals(this.run.id).sortBy('id');
+    this.history = [];
+    for (const s of rows) {
+      if (s.kind === 'instruction') {
+        if (s.id != null) this.seenInstructions.add(s.id);
+        this.history.push(`You: ${s.note ?? ''}`);
+      } else if (s.kind === 'action') {
+        this.history.push(`${s.n}. ${s.verb}${s.target ? ` ${s.target}` : ''}`);
+      } else if (s.kind === 'system' && s.verb === 'Done') {
+        this.history.push(`Done: ${s.note ?? ''}`);
+      } else if (s.kind === 'question') {
+        this.history.push(`Asked: ${s.note ?? ''}`);
+      } else if (s.kind === 'failure' && s.verb === 'Blocked') {
+        this.history.push(`· Blocked: ${s.note ?? ''}`);
+      }
+    }
   }
 
   abort(): void {
@@ -100,39 +134,59 @@ export class AgentLoop {
     const { run, task } = this;
     if (run.tabId == null) throw new Error('run has no tab');
 
+    const guardrails = await getSetting('guardrails', DEFAULT_GUARDRAILS);
     if (run.state === 'queued' || run.state === 'planning') {
+      // What ran this, under which rules — recorded once, at the start, so the
+      // run history can explain an old run after Settings change.
+      run.model = this.deps.model.model;
+      run.effort = this.deps.model.reasoningEffort;
+      run.billing = this.deps.mode;
+      run.guardrails = {
+        allowNewTabs: task.allowNewTabs,
+        allowOffOrigin: task.allowOffOrigin,
+        allowIframes: task.allowIframes,
+        maxCredits: task.maxCredits ?? guardrails.maxCreditsPerRun,
+      };
       await this.transition('planning');
-      await this.row('info', 'Reading the page…');
+      if (!this.general) await this.row('info', 'Reading the page…');
     }
 
     let perception = await this.perceiveSettled(run.tabId);
-    if (run.stepCount === 0) {
+    if (run.stepCount === 0 && !this.general) {
       await this.row('info', `Found ${perception.elements.length} things to interact with`, {
         note: `${new URL(task.site).host}\n${task.readOnly ? 'read only' : 'can write'} · max ${task.maxSteps} steps${task.allowNewTabs ? '' : '\nno new tabs'}`,
       });
       await this.rememberPageShape(perception);
     }
 
-    const guardrails = await getSetting('guardrails', DEFAULT_GUARDRAILS);
-    if (guardrails.neverSendDomains.some((d) => d && perception.url.includes(d))) {
+    if (this.excluded(perception.url, guardrails.neverSendDomains)) {
       return this.stop('stopped:cap', 'This site is excluded from model content (Settings → Guardrails).');
     }
+    if (await this.parkIfOffList(perception.url)) return;
 
     // Tier 1 (§3.1): replay a remembered path for this exact page shape —
     // zero model calls. Anything breaking falls through to tier 2 with the
-    // partial path visible in the history.
-    if (run.stepCount === 0) {
+    // partial path visible in the history. Conversations have no saved path.
+    if (run.stepCount === 0 && !this.general) {
       this.startFingerprint = fingerprint(perception.url, perception.roleDepths);
       const replayed = await this.tryReplay(perception);
       if (replayed === 'done') return;
     }
 
+    if (run.state !== 'running') await this.transition('running');
+
     while (true) {
       if (this.detached) return; // SW wrote paused:detached; checkpoint is durable
       if (this.aborted) return this.stop('stopped:user');
-      if (run.stepCount >= task.maxSteps) return this.stop('stopped:cap', `Stopped after ${run.stepCount} steps`);
-      if (task.maxCredits != null && run.creditsUsed >= task.maxCredits) {
-        return this.stop('stopped:cap', 'Hit the per-run credit cap.');
+      if (this.general) await this.pickUpInstructions();
+      if (task.maxSteps > 0 && run.stepCount >= task.maxSteps) {
+        return this.stop('stopped:cap', `${STEP_LIMIT_PREFIX}${run.stepCount} steps`);
+      }
+      // A conversation's credit cap applies per instruction, not to its
+      // whole history — otherwise a long conversation would stop for good.
+      const creditCap = run.guardrails?.maxCredits;
+      if (creditCap != null && run.creditsUsed - this.segmentStart.credits >= creditCap) {
+        return this.stop('stopped:cap', CREDIT_CAP_NOTE);
       }
 
       // 1–2. Perceive → prompt (§2.4). Page state goes last (§7.5).
@@ -141,10 +195,34 @@ export class AgentLoop {
 
       const action = result.action;
       this.run.creditsUsed += creditsFor(result.usage, this.deps.model);
+      this.run.tokens = (this.run.tokens ?? 0) + result.usage.prompt_tokens + result.usage.completion_tokens;
+      this.run.costUsd = (this.run.costUsd ?? 0) + usdFor(result.usage, this.deps.model);
       await this.meterUsage(result);
 
-      if (action.action === 'done') return this.complete(action);
+      if (action.action === 'done') {
+        await this.complete(action);
+        // An instruction that arrived while the model was answering the
+        // previous one: carry on instead of ending the conversation.
+        if (this.general && (await this.hasNewInstruction())) {
+          this.run.endedAt = undefined;
+          await this.transition('running');
+          continue;
+        }
+        return;
+      }
       if (action.action === 'stuck') return this.stuck(action);
+      if (action.action === 'ask') {
+        if (!this.general) {
+          return this.stuck({
+            action: 'stuck',
+            reason: action.question,
+            tried: [],
+            help: 'Answer it in the automation description, then run it again.',
+          });
+        }
+        if (await this.hasNewInstruction()) continue; // the user already said more
+        return this.ask(action);
+      }
 
       // 3–4. Resolve the model's index against the CURRENT menu.
       const needsElement = action.action === 'click' || action.action === 'type';
@@ -157,7 +235,27 @@ export class AgentLoop {
         continue;
       }
 
-      // 5. Guardrails, enforced in code (§5.1, §5.3).
+      // 5. Guardrails, enforced in code (§5.1, §5.2, §5.3).
+      if (action.action === 'navigate') {
+        // A conversation asks for an unapproved site instead of refusing it:
+        // it parks on the Blocked screen, where the user can grant it.
+        if (this.general && originKey(action.url) != null && !originAllowed(action.url, run.origins)) {
+          await this.row('failure', 'Blocked', {
+            target: action.url,
+            note: `${displayOrigin(new URL(action.url).origin)} isn't one of your approved sites yet`,
+          });
+          return this.parkBlocked(action.url);
+        }
+        const reason = this.navigationBlockReason(action.url) ?? (await this.siteInUseReason(action.url));
+        if (reason) {
+          await this.row('failure', 'Blocked', { target: action.url, note: reason });
+          this.history.push(`· Blocked: ${reason}`);
+          await this.miss(run, reason, perception);
+          await this.maybeEscalate();
+          if (await this.maybeHandOff(run)) return;
+          continue;
+        }
+      }
       if (run.readOnly) {
         const reason = await readOnlyBlockReason(action, el, (e) =>
           isSubmitControl(run.id, run.tabId!, e),
@@ -214,7 +312,87 @@ export class AgentLoop {
       });
       await this.checkpoint();
       perception = await this.perceiveSettled(run.tabId);
+      // A click can take a conversation somewhere it may not go. Stop before
+      // anything from that page reaches the model.
+      if (this.excluded(perception.url, guardrails.neverSendDomains)) {
+        return this.stop('stopped:cap', 'This site is excluded from model content (Settings → Guardrails).');
+      }
+      if (await this.parkIfOffList(perception.url)) return;
     }
+  }
+
+  // ---------------------------------------------------- general mode ---
+
+  private get general(): boolean {
+    return this.run.kind === 'general';
+  }
+
+  private excluded(url: string, neverSend: string[]): boolean {
+    return neverSend.some((d) => d && url.includes(d));
+  }
+
+  // Instruction rows the loop hasn't acted on yet, oldest first.
+  private async unseenInstructions(): Promise<Step[]> {
+    const rows = await db.steps.where('runId').equals(this.run.id).filter((s) => s.kind === 'instruction').toArray();
+    return rows
+      .filter((s) => s.id != null && !this.seenInstructions.has(s.id))
+      .sort((a, b) => a.id! - b.id!);
+  }
+
+  private async hasNewInstruction(): Promise<boolean> {
+    return (await this.unseenInstructions()).length > 0;
+  }
+
+  // Changing course mid-run: the newest instruction becomes the goal, every
+  // new one goes into the history, and the failure record starts over.
+  private async pickUpInstructions(): Promise<void> {
+    const fresh = await this.unseenInstructions();
+    if (fresh.length === 0) return;
+    for (const s of fresh) {
+      this.seenInstructions.add(s.id!);
+      this.history.push(`You: ${s.note ?? ''}`);
+    }
+    this.task = { ...this.task, title: fresh[fresh.length - 1]!.note ?? this.task.title };
+    this.escalation = new Escalation();
+    this.segmentStart = { credits: this.run.creditsUsed, tokens: this.run.tokens ?? 0 };
+  }
+
+  private async ask(action: Extract<AgentAction, { action: 'ask' }>): Promise<void> {
+    this.run.stepCount += 1;
+    this.history.push(`Asked: ${action.question}`);
+    await this.row('question', 'Asked', { note: action.question, options: action.options });
+    await this.pause('paused:input');
+  }
+
+  // After a click, the tab may be on a site the conversation isn't allowed —
+  // park before doing anything there. Blank pages are fine.
+  private async parkIfOffList(url: string): Promise<boolean> {
+    if (!this.general || originKey(url) == null) return false;
+    if (originAllowed(url, this.run.origins)) return false;
+    await this.row('failure', 'Blocked', {
+      target: url,
+      note: `the page moved to ${displayOrigin(new URL(url).origin)}, which isn't one of your approved sites yet`,
+    });
+    await this.parkBlocked(url);
+    return true;
+  }
+
+  // The Blocked screen (UI §9.7) reads `no-access:<pattern>`: Grant access
+  // asks Chrome for exactly that, then resumes the conversation.
+  private async parkBlocked(url: string): Promise<void> {
+    const u = new URL(url);
+    this.history.push(`· Blocked: ${u.hostname} needs the user's approval first`);
+    this.run.state = 'queued';
+    this.run.error = `no-access:${u.protocol}//${u.hostname}/*`;
+    await this.checkpoint();
+    this.deps.onStateChange?.(this.run);
+  }
+
+  // One live run per site (§3.4) applies to where a conversation goes, too.
+  private async siteInUseReason(url: string): Promise<string | null> {
+    if (!this.general) return null;
+    const clash = findConflict([url], await db.runs.toArray(), this.run.id);
+    return clash ? `${displayOrigin(clash.origin)} is in use by "${clash.run.taskTitle}" right now` : null;
   }
 
   // ------------------------------------------------------------ internals ---
@@ -225,11 +403,40 @@ export class AgentLoop {
   // gets "done" back — reporting success for a page it never saw.
   private async perceiveSettled(tabId: number, attempts = 4): Promise<Perception> {
     let perception = await perceive(this.run.id, tabId);
-    for (let i = 0; i < attempts && perception.elements.length === 0; i++) {
+    // A conversation's tab starts blank on purpose — nothing to wait for.
+    const blankOnPurpose = () => this.general && originKey(perception.url) == null;
+    for (let i = 0; i < attempts && perception.elements.length === 0 && !blankOnPurpose(); i++) {
       await sleep(WAIT_RETRY_MS);
       perception = await perceive(this.run.id, tabId);
     }
+    await this.noteOrigin(perception.url);
     return perception;
+  }
+
+  // Where the run actually went (run history), and the one site a general
+  // conversation locks against automations (shared/concurrency.ts). Written
+  // straight away: the service worker reads activeOrigin for its site checks.
+  private async noteOrigin(url: string): Promise<void> {
+    if (originKey(url) == null) return; // about:blank, chrome:, file: …
+    const origin = new URL(url).origin;
+    const visited = this.run.sitesVisited ?? [];
+    if (this.run.activeOrigin === origin && visited.includes(origin)) return;
+    this.run.activeOrigin = origin;
+    if (!visited.includes(origin)) this.run.sitesVisited = [...visited, origin];
+    await db.runs.update(this.run.id, {
+      activeOrigin: origin,
+      sitesVisited: this.run.sitesVisited,
+    });
+  }
+
+  // §5.2: the allowlist is enforced here, not only stated in the prompt. An
+  // automation may go to its own sites, or anywhere when "Navigate off-origin"
+  // was on when it started. Non-web schemes are never allowed.
+  private navigationBlockReason(url: string): string | null {
+    if (originKey(url) == null) return `${url.split(':')[0]}: addresses are never opened`;
+    if (originAllowed(url, this.run.origins)) return null;
+    if (this.run.guardrails?.allowOffOrigin) return null;
+    return `${displayOrigin(new URL(url).origin)} is not one of this automation's sites`;
   }
 
   private async callModel(perception: Perception): Promise<ModelResult | null> {
@@ -245,6 +452,7 @@ export class AgentLoop {
           readOnly: run.readOnly,
           origins: run.origins,
           maxSteps: task.maxSteps,
+          general: this.general,
           history: this.history,
           failureRecord: this.escalation.failurePrompt(),
           menu: redactText(perception.menu),
@@ -280,7 +488,7 @@ export class AgentLoop {
   private async tryReplay(perception: Perception): Promise<'done' | 'failed' | 'none'> {
     const entry = await db.pageMemory.get(this.startFingerprint);
     if (!entry || entry.ttl < Date.now()) return 'none';
-    const seq = entry.successes.find((s) => s.taskTitle === this.task.title);
+    const seq = entry.successes.find((s) => this.ownsSequence(s));
     if (!seq || seq.steps.length === 0) return 'none';
 
     const { run } = this;
@@ -332,9 +540,11 @@ export class AgentLoop {
     if (this.replayTrail.length === 0 || !this.startFingerprint) return;
     const entry = await db.pageMemory.get(this.startFingerprint);
     if (!entry) return;
-    const successes = entry.successes.filter((s) => s.taskTitle !== this.task.title);
+    const successes = entry.successes.filter((s) => !this.ownsSequence(s));
     successes.push({
+      taskId: this.task.id,
       taskTitle: this.task.title,
+      savedAt: Date.now(),
       outcome: action.outcome,
       files: action.files,
       steps: this.replayTrail,
@@ -344,6 +554,10 @@ export class AgentLoop {
       updatedAt: Date.now(),
       ttl: Date.now() + 30 * 24 * 3600 * 1000,
     });
+  }
+
+  private ownsSequence(s: CachedSequence): boolean {
+    return belongsTo(s, this.task);
   }
 
   private async miss(run: Run, summary: string, _perception: Perception): Promise<void> {
@@ -421,6 +635,19 @@ export class AgentLoop {
 
   private async complete(action: Extract<AgentAction, { action: 'done' }>): Promise<void> {
     this.run.stepCount += 1;
+    this.run.outcome = action.outcome;
+    this.run.files = action.files;
+    if (this.general) {
+      // A conversation's Done answers one instruction; it records what that
+      // instruction cost, and the conversation can carry on afterwards.
+      this.history.push(`Done: ${action.outcome}`);
+      await this.row('system', 'Done', {
+        note: action.outcome,
+        tokens: (this.run.tokens ?? 0) - this.segmentStart.tokens,
+      });
+      await this.stop('complete');
+      return;
+    }
     await this.row('system', 'Done', { note: action.outcome });
     await this.saveSuccesses(action);
     await this.stop('complete');
@@ -470,16 +697,19 @@ export class AgentLoop {
 
   private async checkpoint(): Promise<void> {
     this.run.tier = this.escalation.tier;
+    this.run.lastActivityAt = Date.now();
     await db.runs.put({ ...this.run });
   }
 
   private async row(
-    kind: 'action' | 'failure' | 'info' | 'gate' | 'system',
+    kind: 'action' | 'failure' | 'info' | 'gate' | 'system' | 'question',
     verb: string,
-    extra: { target?: string; ref?: string; note?: string } = {},
+    extra: { target?: string; ref?: string; note?: string; options?: string[]; tokens?: number } = {},
   ): Promise<void> {
-    // Actions already incremented stepCount; failures refer to the upcoming one.
-    const n = kind === 'action' ? this.run.stepCount : kind === 'failure' ? this.run.stepCount + 1 : 0;
+    // Actions, Done and questions already incremented stepCount; failures
+    // refer to the upcoming step; info rows carry no number.
+    const counted = kind === 'action' || kind === 'system' || kind === 'question';
+    const n = counted ? this.run.stepCount : kind === 'failure' ? this.run.stepCount + 1 : 0;
     await db.steps.add({
       runId: this.run.id,
       n,
@@ -490,8 +720,17 @@ export class AgentLoop {
       target: extra.target,
       ref: extra.ref,
       note: extra.note,
+      options: extra.options,
+      tokens: extra.tokens,
     });
-    await db.runs.update(this.run.id, { stepCount: this.run.stepCount, creditsUsed: this.run.creditsUsed });
+    this.run.lastActivityAt = Date.now();
+    await db.runs.update(this.run.id, {
+      stepCount: this.run.stepCount,
+      creditsUsed: this.run.creditsUsed,
+      tokens: this.run.tokens,
+      costUsd: this.run.costUsd,
+      lastActivityAt: this.run.lastActivityAt,
+    });
   }
 
   private async rememberPageShape(perception: Perception): Promise<void> {

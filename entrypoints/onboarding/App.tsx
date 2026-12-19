@@ -268,7 +268,7 @@ function FirstSite({ onNext }: { onNext: () => void }) {
     const pattern = `${origin}/*`;
     const r = await send<{ granted: boolean }>({ type: 'permissions:request', origin: pattern });
     if (r.granted) onNext();
-    else setError('Chrome turned that down. You can grant it later from a task instead.');
+    else setError('Chrome turned that down. You can grant it later from an automation instead.');
   };
 
   return (
@@ -295,7 +295,7 @@ function Handoff() {
     <>
       <h2 className="h2" style={{ margin: '18px 0 18px' }}>Ready</h2>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 12px' }}>
-        Create your first task, then run it whenever you like.
+        Create your first automation, then run it whenever you like.
       </p>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 24px' }}>
         Start with something small and reversible — reading and summarising rather than submitting.
@@ -303,10 +303,10 @@ function Handoff() {
       <button
         className="btn btn--solid" style={{ padding: '0 20px' }}
         onClick={() => {
-          void chrome.tabs.create({ url: chrome.runtime.getURL('tasks.html') });
+          void chrome.tabs.create({ url: chrome.runtime.getURL('tasks.html') + '#compose' });
           window.close();
         }}
-      >Create a task</button>
+      >Create an automation</button>
     </>
   );
 }

@@ -3,6 +3,7 @@
 // work is proxied through the service worker.
 import { db } from '../../src/memory/db';
 import { AgentLoop } from '../../src/agent/loop';
+import { taskForGeneral } from '../../src/agent/general';
 import { resolveLlm } from '../../src/llm/resolve';
 import type { SwEvent } from '../../src/shared/messages';
 
@@ -25,17 +26,37 @@ async function devReport(runId: string): Promise<void> {
   } catch { /* harness server not up */ }
 }
 
-async function startLoop(runId: string, resume: boolean): Promise<void> {
+// One loop per run at a time. A start that arrives while the run's previous
+// loop is still winding down (a conversation answered the instant it asked)
+// waits for it rather than being dropped or driving the tab twice.
+const chains = new Map<string, Promise<void>>();
+
+function startLoop(runId: string, resume: boolean): void {
+  const next = (chains.get(runId) ?? Promise.resolve()).then(() => runLoop(runId, resume)).catch(() => {});
+  chains.set(runId, next);
+  void next.finally(() => {
+    if (chains.get(runId) === next) chains.delete(runId);
+  });
+}
+
+// The service worker sets one of these before every start or resume. Anything
+// else means this start is stale (a duplicate click, a run that has ended).
+function readyToRun(run: { state: string; error?: string }): boolean {
+  if (run.error?.startsWith('no-access:')) return false;
+  return run.state === 'queued' || run.state === 'planning' || run.state === 'running';
+}
+
+async function runLoop(runId: string, resume: boolean): Promise<void> {
   const run = await db.runs.get(runId);
-  if (!run) return;
-  const task = await db.tasks.get(run.taskId);
+  if (!run || !readyToRun(run)) return;
+  const task = run.kind === 'general' ? await taskForGeneral(run) : await db.tasks.get(run.taskId);
   if (!task) return;
   try {
     const llm = await resolveLlm();
     const deps = {
       ...llm,
       onStateChange: (r: typeof run) => {
-        if (r.state === 'paused:gate' || r.state === 'paused:credits' || r.state === 'paused:auth') {
+        if (r.state.startsWith('paused:') || r.error?.startsWith('no-access:')) {
           void devReport(r.id);
         }
       },
@@ -67,10 +88,10 @@ chrome.runtime.onMessage.addListener((msg: SwEvent & { type: string }) => {
   if (!msg || typeof msg !== 'object') return;
   switch (msg.type) {
     case 'loop:start':
-      void startLoop((msg as unknown as { runId: string }).runId, false);
+      startLoop((msg as unknown as { runId: string }).runId, false);
       break;
     case 'run:resume-loop':
-      void startLoop(msg.runId, true);
+      startLoop(msg.runId, true);
       break;
     case 'run:abort':
       loops.get(msg.runId)?.abort();

@@ -2,13 +2,15 @@
 // Durable state lives in Dexie; orchestration lives in src/background/*.
 import { db, getSetting, setSetting } from '../src/memory/db';
 import { encryptText, decryptText } from '../src/shared/crypto';
-import { DEFAULT_MODEL } from '../src/shared/types';
-import type { KeyRecord, LLMProviderId } from '../src/shared/types';
+import { DEFAULT_MODEL, isTerminal } from '../src/shared/types';
+import type { KeyRecord, LLMProviderId, Task } from '../src/shared/types';
+import { belongsTo } from '../src/memory/paths';
 import type { Request, Response } from '../src/shared/messages';
 import type { DetachReason } from '../src/shared/types';
 import {
   startRun, stopRun, stopAllRuns, resumeRun, resolveGate,
   onDebuggerDetach, onLoopExited, handleAlarm, refreshBadge, notify,
+  startGeneral, sendInstruction, deleteConversation,
 } from '../src/background/run-controller';
 import { ensureOffscreen } from '../src/background/offscreen';
 import { syncScheduleAlarms, handleScheduleAlarm, detectMissedSchedules } from '../src/background/scheduler';
@@ -91,6 +93,19 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
       await chrome.storage.session.set({ 'panel.currentRunId': out.runId });
       return out;
     }
+    case 'general:start': {
+      const out = await startGeneral(msg.instruction, msg.readOnly);
+      if (out.error) throw new Error(out.error);
+      // As with run:start, the calling page opened the panel; record what it shows.
+      await chrome.storage.session.set({ 'panel.currentRunId': out.runId });
+      return out;
+    }
+    case 'general:send': {
+      const out = await sendInstruction(msg.runId, msg.text);
+      if (out.error) throw new Error(out.error);
+      return out;
+    }
+    case 'run:delete': return deleteConversation(msg.runId);
     case 'run:stop': return stopRun(msg.runId);
     case 'run:stopAll': return stopAllRuns();
     case 'run:resume': {
@@ -110,10 +125,10 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
     case 'keys:test': return testKey(msg.keyId);
     case 'keys:delete': return db.keys.delete(msg.keyId);
     case 'task:save': return db.tasks.put(msg.task);
-    case 'task:delete': {
-      await db.tasks.delete(msg.taskId);
-      await syncScheduleAlarms();
-      return null;
+    case 'task:delete': return deleteAutomation(msg.taskId);
+    case 'memory:forget': {
+      const task = await db.tasks.get(msg.taskId);
+      return task ? { forgotten: await forgetRememberedPaths(task) } : { forgotten: 0 };
     }
     case 'permissions:request': {
       const granted = await chrome.permissions.request({ origins: [msg.origin] });
@@ -154,6 +169,23 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
         const out = await startRun(task.id);
         if (out.error) throw new Error(out.error);
         return out;
+      }
+      if (cmd.kind === 'generalStart' && cmd.instruction) {
+        if (cmd.mode) {
+          const { setLlmMode } = await import('../src/llm/resolve');
+          await setLlmMode(cmd.mode);
+        }
+        const out = await startGeneral(cmd.instruction, cmd.readOnly ?? false);
+        if (out.error) throw new Error(out.error);
+        return out;
+      }
+      if (cmd.kind === 'generalSend' && cmd.text) {
+        const runId = cmd.runId ?? (await db.runs.where('kind').equals('general').toArray())
+          .sort((a, b) => b.startedAt - a.startedAt)[0]?.id;
+        if (!runId) throw new Error('no conversation to send to');
+        const out = await sendInstruction(runId, cmd.text);
+        if (out.error) throw new Error(out.error);
+        return { runId };
       }
       if (cmd.kind === 'approveGates') {
         const pending = await db.gates.where('status').equals('pending').toArray();
@@ -198,6 +230,40 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
     default:
       throw new Error(`unknown message type: ${(msg as { type: string }).type}`);
   }
+}
+
+// ------------------------------------------------------- automations ---
+
+async function forgetRememberedPaths(task: Pick<Task, 'id' | 'title'>): Promise<number> {
+  let forgotten = 0;
+  await db.transaction('rw', db.pageMemory, async () => {
+    await db.pageMemory.toCollection().modify((entry) => {
+      const kept = entry.successes.filter((s) => !belongsTo(s, task));
+      forgotten += entry.successes.length - kept.length;
+      entry.successes = kept;
+    });
+  });
+  return forgotten;
+}
+
+// The delete confirmation promises the automation's history and remembered
+// path go with it — so they do. Live runs are stopped first so no loop keeps
+// writing steps for a run that no longer exists. The audit log is kept.
+async function deleteAutomation(taskId: string): Promise<null> {
+  const task = await db.tasks.get(taskId);
+  const runs = await db.runs.where('taskId').equals(taskId).toArray();
+  for (const run of runs) if (!isTerminal(run.state)) await stopRun(run.id);
+  const runIds = runs.map((r) => r.id);
+  await db.transaction('rw', db.runs, db.steps, db.gates, db.tasks, async () => {
+    await db.steps.where('runId').anyOf(runIds).delete();
+    await db.gates.where('runId').anyOf(runIds).delete();
+    await db.runs.bulkDelete(runIds);
+    await db.tasks.delete(taskId);
+  });
+  if (task) await forgetRememberedPaths(task);
+  await syncScheduleAlarms();
+  await refreshBadge();
+  return null;
 }
 
 // ---------------------------------------------------------------- keys ---

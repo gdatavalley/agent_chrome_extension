@@ -3,13 +3,16 @@
 // "Your data" is the flagship screen.
 import { useEffect, useState } from 'react';
 import {
-  db, useLiveQuery, useMeter, useRunSteps, useBilling,
-  duration, clockTime, creditHeadline, creditSubline,
+  db, useLiveQuery, useMeter, useBilling,
+  creditHeadline, creditSubline,
 } from '../../src/ui/shared';
+import { watchRun } from '../../src/ui/panel';
 import { send } from '../../src/shared/messages';
+import { costLabel, outcomeLabel } from '../../src/shared/run-stats';
+import { approvedOrigins } from '../../src/shared/origins';
 import {
   DEFAULT_GUARDRAILS, DEFAULT_MODEL, planLabel,
-  type GuardrailDefaults, type KeyRecord, type ModelConfig,
+  type GuardrailDefaults, type KeyRecord, type ModelConfig, type Run,
 } from '../../src/shared/types';
 import { getSetting, setSetting } from '../../src/memory/db';
 import { setLlmMode, type LlmMode } from '../../src/llm/resolve';
@@ -34,7 +37,7 @@ export function App() {
       <a
         href={chrome.runtime.getURL('tasks.html')}
         style={{ color: 'var(--ink-60)', textDecoration: 'none', display: 'inline-block', marginBottom: 18 }}
-      >&larr; Tasks</a>
+      >&larr; General and automations</a>
       <div className="options">
         <div className="nav">
           {SECTIONS.map((s) => (
@@ -60,14 +63,21 @@ export function App() {
   );
 }
 
-// UI §10.1: "Row opens the full ledger." Viewable, never replayable — re-running
-// a task lives in the Tasks tab.
+// UI §10.1: every run, viewable. A row opens the run where it lives: an
+// automation run on its automation's history page, a conversation in the side
+// panel. Re-running lives in the Tasks tab.
 function Runs({ initialRunId }: { initialRunId?: string }) {
   const runs = useLiveQuery(() => db.runs.toArray(), []);
   const tasks = useLiveQuery(() => db.tasks.toArray(), []);
-  const [openId, setOpenId] = useState<string | undefined>(initialRunId);
   const [outcome, setOutcome] = useState<'all' | 'complete' | 'stopped' | 'paused'>('all');
-  const titleFor = (taskId: string) => tasks?.find((t) => t.id === taskId)?.title ?? '(deleted task)';
+  const hasTask = (taskId: string) => tasks?.some((t) => t.id === taskId) ?? false;
+
+  // Old deep links (#runs:<id>, from before run history pages) still land on
+  // the run they named.
+  useEffect(() => {
+    const r = initialRunId ? runs?.find((x) => x.id === initialRunId) : undefined;
+    if (r && r.kind !== 'general' && hasTask(r.taskId)) location.replace(runHref(r));
+  }, [initialRunId, runs, tasks]);
 
   const shown = (runs ?? [])
     .filter((r) => outcome === 'all'
@@ -80,7 +90,7 @@ function Runs({ initialRunId }: { initialRunId?: string }) {
     <>
       <h3 className="h3" style={{ marginBottom: 10 }}>Runs</h3>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 14px' }}>
-        Every run, viewable. Select one to read its full ledger. Re-running a task lives in the Tasks tab.
+        Every automation run and conversation. Select one to read its steps. Re-running an automation lives in the Tasks tab.
       </p>
       <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
         {(['all', 'complete', 'stopped', 'paused'] as const).map((o) => (
@@ -96,74 +106,39 @@ function Runs({ initialRunId }: { initialRunId?: string }) {
           {(runs ?? []).length === 0 ? 'No runs yet. They appear here after the first one.' : 'No runs match that filter.'}
         </p>
       )}
-      {shown.map((r) => (
-        <div key={r.id}>
-          <div
-            className="setting-row"
-            style={{ gap: 12, cursor: 'pointer' }}
-            role="button"
-            tabIndex={0}
-            aria-expanded={openId === r.id}
-            onClick={() => setOpenId(openId === r.id ? undefined : r.id)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                setOpenId(openId === r.id ? undefined : r.id);
-              }
-            }}
-          >
-            <span className="mono meta" aria-hidden>{openId === r.id ? '−' : '+'}</span>
-            <span style={{ flex: 1 }}>{titleFor(r.taskId)}</span>
+      {shown.map((r) => {
+        const general = r.kind === 'general';
+        const orphan = !general && !hasTask(r.taskId);
+        const cells = (
+          <>
+            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {general && <span className="mono meta" style={{ marginRight: 8 }}>General</span>}
+              {orphan ? `${r.taskTitle} (deleted)` : r.taskTitle}
+            </span>
             <span className="mono meta">{new Date(r.startedAt).toLocaleDateString()}</span>
             <span className="mono meta">{r.stepCount} steps</span>
-            <span className="mono meta">{r.creditsUsed} cr</span>
-            <span className="mono meta">{r.state.replace('stopped:', '').replace('paused:', '')}</span>
-          </div>
-          {openId === r.id && <RunLedger runId={r.id} />}
-        </div>
-      ))}
+            <span className="mono meta">{costLabel(r)}</span>
+            <span className="mono meta" style={{ minWidth: 120, textAlign: 'right' }}>{outcomeLabel(r)}</span>
+          </>
+        );
+        if (orphan) return <div key={r.id} className="setting-row" style={{ gap: 12 }}>{cells}</div>;
+        return general ? (
+          <button
+            key={r.id}
+            className="setting-row"
+            style={{ gap: 12, width: '100%', background: 'none', border: 0, borderBottom: '1px solid var(--rule)', font: 'inherit', color: 'inherit', textAlign: 'left', cursor: 'pointer' }}
+            onClick={() => void watchRun(r.id)}
+          >{cells}</button>
+        ) : (
+          <a key={r.id} className="setting-row" href={runHref(r)} style={{ gap: 12, color: 'inherit', textDecoration: 'none' }}>{cells}</a>
+        );
+      })}
     </>
   );
 }
 
-function RunLedger({ runId }: { runId: string }) {
-  const steps = useRunSteps(runId);
-  const run = useLiveQuery(() => db.runs.get(runId), [runId]);
-  if (!steps) return null;
-  if (steps.length === 0) {
-    return <p className="prose" style={{ color: 'var(--ink-60)', padding: '10px 0' }}>This run recorded no steps.</p>;
-  }
-  return (
-    <div style={{ padding: '10px 0 18px' }}>
-      <ul className="ledger">
-        {steps.map((s) => (
-          <li key={s.id} className="step">
-            <div className="step__gutter" />
-            <div className="step__content">
-              {s.n > 0 && (
-                <div className="step__head">
-                  <span>{String(s.n).padStart(2, '0')}</span>
-                  <span>{clockTime(s.ts)} {'·'.repeat(Math.min(Math.max(s.tier - 1, 1), 3))}</span>
-                </div>
-              )}
-              <div className="step__action">
-                {s.kind === 'action' ? <b>{s.verb}</b> : s.verb}
-                {s.target ? ` ${s.target}` : ''}
-              </div>
-              {s.ref && <div className="step__ref">{s.ref}</div>}
-              {s.note && <div className="step__note">{s.note}</div>}
-            </div>
-          </li>
-        ))}
-      </ul>
-      {run && (
-        <div className="mono meta" style={{ color: 'var(--ink-60)', marginTop: 10 }}>
-          {run.stepCount} steps · {duration(run.startedAt, run.endedAt)} · {run.creditsUsed} credits
-          {run.error ? ` · ${run.error}` : ''}
-        </div>
-      )}
-    </div>
-  );
+function runHref(r: Run): string {
+  return chrome.runtime.getURL('tasks.html') + `#automation/${r.taskId}/run/${r.id}`;
 }
 
 function Guardrails() {
@@ -178,7 +153,7 @@ function Guardrails() {
   return (
     <>
       <h3 className="h3" style={{ marginBottom: 10 }}>Guardrails</h3>
-      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>The default profile for new tasks.</p>
+      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>The default profile for new automations.</p>
       <Row label="Read only" value={g.readOnly ? 'on' : 'off'} on={() => void update({ readOnly: !g.readOnly })} onState={g.readOnly} />
       <div className="setting-row">
         <span>Max steps</span>
@@ -190,7 +165,6 @@ function Guardrails() {
               const n = Number(e.target.value);
               if (Number.isFinite(n) && n >= 1 && n <= 200) void update({ maxSteps: n });
             }}
-            style={{ border: 'none', background: 'none', width: 48, font: 'inherit', color: 'inherit' }}
           />
         </span>
       </div>
@@ -217,8 +191,16 @@ function Row({ label, value, on, onState }: { label: string; value: string; on: 
 
 // Sites must mirror chrome.permissions live — re-read on focus (UI §10.1).
 function Sites() {
-  const [origins, setOrigins] = useState<string[]>([]);
-  const refresh = () => void chrome.permissions.getAll().then((p) => setOrigins(p.origins ?? []));
+  const [all, setAll] = useState<string[]>([]);
+  const [worker, setWorker] = useState<string | undefined>();
+  const refresh = () => {
+    void chrome.permissions.getAll().then((p) => setAll(p.origins ?? []));
+    void getSetting<string>('backend.workerUrl', 'http://localhost:8787').then(setWorker);
+  };
+  // Model-provider access is how your own key reaches the API, not a site the
+  // agent works on — it's managed in Keys, and General doesn't count it.
+  const origins = all.filter((p) => approvedOrigins([p], worker).length > 0);
+  const providers = all.filter((p) => !origins.includes(p));
   useEffect(() => {
     refresh();
     window.addEventListener('focus', refresh);
@@ -227,14 +209,21 @@ function Sites() {
   return (
     <>
       <h3 className="h3" style={{ marginBottom: 10 }}>Sites</h3>
-      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>Origins the agent may work on. Revoking takes effect immediately.</p>
-      {origins.length === 0 && <p className="prose" style={{ color: 'var(--ink-60)' }}>Nothing granted yet. The agent asks per site, the first time a task needs it.</p>}
+      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>
+        Sites the agent may work on. Automations use the ones they list; General conversations can use all of them. Revoking takes effect immediately.
+      </p>
+      {origins.length === 0 && <p className="prose" style={{ color: 'var(--ink-60)' }}>Nothing granted yet. The agent asks per site, the first time it needs one.</p>}
       {origins.map((o) => (
         <div key={o} className="setting-row">
           <span className="mono" style={{ fontSize: 12 }}>{o.replace(/^https?:\/\//, '').replace(/\/$/, '')}</span>
           <button className="btn btn--danger" onClick={() => void send({ type: 'permissions:revoke', origin: o }).then(refresh)}>Revoke</button>
         </div>
       ))}
+      {providers.length > 0 && (
+        <p className="meta" style={{ color: 'var(--ink-60)', marginTop: 14 }}>
+          Model provider access ({providers.map((p) => p.replace(/^https?:\/\//, '').replace(/\/\*?$/, '')).join(', ')}) is how your key reaches the API. It&rsquo;s managed in Keys, and the agent never browses it.
+        </p>
+      )}
     </>
   );
 }
@@ -456,7 +445,7 @@ function Telemetry() {
       <label style={{ display: 'flex', gap: 9, alignItems: 'flex-start', cursor: 'pointer' }}>
         <input type="checkbox" checked={on} onChange={(e) => { setOn(e.target.checked); void setSetting('telemetry.optIn', e.target.checked); }} style={{ marginTop: 3 }} />
         <span>
-          Share anonymous usage stats — run counts and credit totals, never page content, task text, or URLs.
+          Share anonymous usage stats — run counts and credit totals, never page content, instructions, or URLs.
         </span>
       </label>
     </div>

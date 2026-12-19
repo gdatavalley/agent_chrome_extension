@@ -9,6 +9,9 @@ export type RunState =
   | 'paused:detached'
   | 'paused:credits'
   | 'paused:auth'
+  // General conversations only: the agent asked a question and the loop has
+  // exited. Holds no concurrency slot and no debugger; an answer resumes it.
+  | 'paused:input'
   | 'stopped:stuck'
   | 'stopped:user'
   | 'stopped:cap';
@@ -38,16 +41,31 @@ export interface Task {
   missedReason?: string; // e.g. "Chrome closed"
 }
 
+// 'automation' runs a saved Task; 'general' is an open-ended conversation with
+// no saved task behind it. Rows written before conversations existed carry no
+// kind and are automations (db.ts version 2 backfills them).
+export type RunKind = 'automation' | 'general';
+
+// The guardrail settings in force when a run started, so an old run still
+// explains itself after the user changes Settings.
+export interface RunGuardrails {
+  allowNewTabs: boolean;
+  allowOffOrigin: boolean;
+  allowIframes: boolean;
+  maxCredits?: number;
+}
+
 export interface Run {
   id: string;
-  taskId: string;
-  taskTitle: string;
+  kind?: RunKind;
+  taskId: string; // general conversations: '' (no saved automation)
+  taskTitle: string; // general conversations: the first instruction
   state: RunState;
   detachReason?: DetachReason;
   tabId?: number;
   origins: string[];
   readOnly: boolean;
-  maxSteps: number;
+  maxSteps: number; // 0 = no step limit (general conversations)
   stepCount: number;
   creditsUsed: number;
   tier: 1 | 2 | 3 | 4;
@@ -55,9 +73,23 @@ export interface Run {
   startedAt: number;
   endedAt?: number;
   error?: string;
+  // Per-run record for the run history (all optional: older rows lack them).
+  tokens?: number; // prompt + completion, every billing mode
+  costUsd?: number; // provider cost at config prices, every billing mode
+  model?: string;
+  effort?: ModelConfig['reasoningEffort'];
+  billing?: BillingTier;
+  outcome?: string; // the "done" sentence
+  files?: string[];
+  sitesVisited?: string[]; // origins actually perceived, in first-visit order
+  guardrails?: RunGuardrails;
+  activeOrigin?: string; // the origin the tab is on now (general locks only this)
+  lastActivityAt?: number;
 }
 
-export type StepKind = 'action' | 'failure' | 'info' | 'gate' | 'system';
+// 'instruction' is the user's own message in a general conversation; 'question'
+// is the agent asking the user something (it pauses the run as paused:input).
+export type StepKind = 'action' | 'failure' | 'info' | 'gate' | 'system' | 'instruction' | 'question';
 
 export interface Step {
   id?: number;
@@ -70,6 +102,8 @@ export interface Step {
   target?: string;
   ref?: string; // ⟨button #12⟩
   note?: string;
+  options?: string[]; // 'question' rows: suggested answers
+  tokens?: number; // general 'Done' rows: tokens this instruction used
 }
 
 export type GateKind =
@@ -97,7 +131,11 @@ export interface CachedActionStep {
 }
 
 export interface CachedSequence {
+  // Keyed by automation id so renaming an automation keeps its remembered
+  // path. Entries saved before this field existed match on taskTitle.
+  taskId?: string;
   taskTitle: string;
+  savedAt?: number;
   outcome: string;
   files?: string[];
   steps: CachedActionStep[];
