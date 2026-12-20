@@ -97,7 +97,7 @@ export function GeneralSection({ runs, status }: { runs: Run[]; status: string }
         <textarea
           id="instruction"
           rows={2}
-          placeholder="Find the two cheapest MacBook Pro 14-inch listings on Marketplace and save them"
+          placeholder="Tell the agent what you need done"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {

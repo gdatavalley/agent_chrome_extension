@@ -341,7 +341,7 @@ function Compose({
         className="textarea"
         style={{ marginBottom: 16 }}
         aria-label="Automation description"
-        placeholder="Download last month's invoices and rename them by vendor"
+        placeholder="Describe what the automation should do. It repeats this every time it runs."
         value={title}
         onChange={(e) => setTitle(e.target.value)}
       />
