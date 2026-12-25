@@ -6,7 +6,11 @@ import { db, getSetting } from '../memory/db';
 import { ensureOffscreen } from './offscreen';
 import { refusalFor } from '../shared/concurrency';
 import { approvedOrigins, taskOrigins } from '../shared/origins';
-import { isPaused, isTerminal, type DetachReason, type Run } from '../shared/types';
+import {
+  conversationLimit, DEFAULT_GUARDRAILS, isPaused, isTerminal,
+  type DetachReason, type PickerDecision, type Run,
+} from '../shared/types';
+import { deleteDatasets } from '../collect/store';
 
 const GATE_DETACH_ALARM = 'gate-detach:'; // §3.4: detach after 3 min on a gate
 
@@ -42,7 +46,7 @@ export async function capacityError(origins: string[], exceptRunId?: string): Pr
 
 export async function startRun(
   taskId: string,
-  opts: { scheduled?: boolean; readOnly?: boolean } = {},
+  opts: { scheduled?: boolean; readOnly?: boolean; setup?: boolean } = {},
 ): Promise<{ runId?: string; error?: string }> {
   const task = await db.tasks.get(taskId);
   if (!task) return { error: 'Automation not found' };
@@ -76,6 +80,9 @@ export async function startRun(
     scheduled: opts.scheduled ?? false,
     startedAt: Date.now(),
     lastActivityAt: Date.now(),
+    // Collect data: the run that learns the columns (Compose's "OK, find the
+    // columns", or "Run and re-learn"). Later runs read with the recipe.
+    ...(opts.setup ? { setup: true } : {}),
     ...(hasAccess ? {} : { error: `no-access:${missing[0]}/*` }),
   };
   await db.runs.put(run);
@@ -110,12 +117,25 @@ async function approvedSiteSnapshot(): Promise<string[]> {
   return approvedOrigins(origins, worker);
 }
 
-async function addInstruction(runId: string, text: string): Promise<void> {
+// collect: the Collect data toggle under the message box, as it was when
+// this instruction was sent.
+async function addInstruction(runId: string, text: string, collect = false): Promise<void> {
   await db.steps.add({
     runId, n: 0, ts: Date.now(), tier: 2,
     kind: 'instruction', verb: 'You', note: text,
+    ...(collect ? { collect: true } : {}),
   });
   await db.runs.update(runId, { lastActivityAt: Date.now() });
+}
+
+// Over its token limit, a conversation is read only: a new one carries on.
+async function archivedReason(run: Run): Promise<string | null> {
+  if (run.archived) return 'This conversation reached its token limit. Start a new one to carry on.';
+  const guardrails = await getSetting('guardrails', DEFAULT_GUARDRAILS);
+  if ((run.tokens ?? 0) >= conversationLimit(guardrails)) {
+    return 'This conversation reached its token limit. Start a new one to carry on.';
+  }
+  return null;
 }
 
 // A tab the conversation can drive: its own if still open, else a new one on
@@ -131,6 +151,7 @@ async function ensureConversationTab(run: Run): Promise<number> {
 export async function startGeneral(
   instruction: string,
   readOnly: boolean,
+  collect = false,
 ): Promise<{ runId?: string; error?: string }> {
   const text = instruction.trim();
   if (!text) return { error: 'Tell the agent what to do first.' };
@@ -153,9 +174,10 @@ export async function startGeneral(
     scheduled: false,
     startedAt: now,
     lastActivityAt: now,
+    ...(collect ? { collect: true } : {}),
   };
   await db.runs.put(run);
-  await addInstruction(run.id, text);
+  await addInstruction(run.id, text, collect);
   await db.audit.add({ ts: now, runId: run.id, type: 'general:start', summary: text.slice(0, 200) });
 
   // A blank tab: the agent opens whichever approved site the instruction needs.
@@ -181,15 +203,18 @@ export async function sendInstruction(runId: string, text: string): Promise<{ er
   if (!run || run.kind !== 'general') return { error: 'Conversation not found' };
   const instruction = text.trim();
   if (!instruction) return { error: 'Type an instruction first.' };
+  const archived = await archivedReason(run);
+  if (archived) return { error: archived };
+  const collect = !!run.collect;
 
   if (loopIsLive(run)) {
-    await addInstruction(runId, instruction);
+    await addInstruction(runId, instruction, collect);
     return {};
   }
   // Paused for a reason of its own (tab detached, credits, sign-in): note the
   // instruction and take the usual resume path, which re-checks that reason.
   if (run.state === 'paused:detached' || run.state === 'paused:credits' || run.state === 'paused:auth') {
-    await addInstruction(runId, instruction);
+    await addInstruction(runId, instruction, collect);
     return resumeRun(runId);
   }
   // Finished, stopped, waiting on an answer, or parked on Blocked (a new
@@ -197,8 +222,56 @@ export async function sendInstruction(runId: string, text: string): Promise<{ er
   // It needs a slot again, and its current site must be free.
   const refusal = refusalFor(run.activeOrigin ? [run.activeOrigin] : [], await db.runs.toArray(), runId);
   if (refusal) return { error: refusal };
-  await addInstruction(runId, instruction);
+  await addInstruction(runId, instruction, collect);
   return continueConversation(run);
+}
+
+// The Collect data toggle under a conversation's message box. It applies to
+// whatever is sent while it's on.
+export async function setConversationCollect(runId: string, on: boolean): Promise<void> {
+  await db.runs.update(runId, { collect: on });
+}
+
+// ---------------------------------------------------------- column picker ---
+
+// The user answered the column picker: record it on the picker's step and
+// let the loop carry on from there.
+export async function decideColumns(runId: string, decision: PickerDecision): Promise<{ error?: string }> {
+  const run = await db.runs.get(runId);
+  if (!run) return { error: 'Run not found' };
+  const rows = await db.steps.where('runId').equals(runId).filter((s) => s.kind === 'columns').toArray();
+  const step = rows.sort((a, b) => a.id! - b.id!).pop();
+  if (!step?.picker || step.picker.handled || step.id == null) return { error: 'The columns were already confirmed' };
+  if (decision.kind === 'confirm' && decision.columns.length === 0) return { error: 'Keep at least one column.' };
+  await db.steps.update(step.id, { picker: { ...step.picker, decision } });
+  if (run.state !== 'paused:input') return {}; // the loop is live and will read it
+  return resumeInput(run);
+}
+
+// A run waiting in paused:input holds no slot and no debugger. Taking it up
+// again needs both, and its tab.
+async function resumeInput(run: Run): Promise<{ error?: string }> {
+  if (run.kind === 'general') {
+    const refusal = refusalFor(run.activeOrigin ? [run.activeOrigin] : [], await db.runs.toArray(), run.id);
+    if (refusal) return { error: refusal };
+    return continueConversation(run);
+  }
+  const refusal = await capacityError(run.origins, run.id);
+  if (refusal) return { error: refusal };
+  let tabId = run.tabId;
+  const alive = tabId != null && (await chrome.tabs.get(tabId).catch(() => null)) != null;
+  if (!alive) {
+    const task = await db.tasks.get(run.taskId);
+    const tab = await chrome.tabs.create({ url: task?.site ?? 'about:blank', active: true });
+    if (tab.id == null) return { error: 'Could not open a tab for the run' };
+    tabId = tab.id;
+  }
+  await db.runs.update(run.id, { tabId, state: 'running' });
+  await attachDebugger(tabId!, run.id);
+  await ensureOffscreen();
+  await sendToOffscreen({ type: 'run:resume-loop', runId: run.id });
+  await refreshBadge();
+  return {};
 }
 
 async function continueConversation(run: Run): Promise<{ error?: string }> {
@@ -229,11 +302,14 @@ async function resumeBlockedConversation(run: Run): Promise<{ error?: string }> 
   return continueConversation(run);
 }
 
-// A conversation is deleted with its steps; automations go via task:delete.
+// A conversation is deleted with its steps and the tables it collected,
+// except tables saved as an automation since; automations go via task:delete.
 export async function deleteConversation(runId: string): Promise<void> {
   const run = await db.runs.get(runId);
   if (!run || run.kind !== 'general') return;
   if (!isTerminal(run.state)) await stopRun(runId);
+  const tables = await db.datasets.where('runId').equals(runId).filter((d) => d.taskId === '').primaryKeys();
+  await deleteDatasets(tables);
   await db.transaction('rw', db.runs, db.steps, db.gates, async () => {
     await db.steps.where('runId').equals(runId).delete();
     await db.gates.where('runId').equals(runId).delete();
@@ -405,6 +481,7 @@ export async function onLoopExited(runId: string): Promise<void> {
   await armGateDetachTimer();
   const run = await db.runs.get(runId);
   const carryOn = run?.kind === 'general'
+    && !run.archived
     && (run.state === 'complete' || run.state === 'stopped:stuck' || run.state === 'paused:input')
     && (await hasUnreadInstruction(runId));
   if (carryOn && run && !refusalFor(run.activeOrigin ? [run.activeOrigin] : [], await db.runs.toArray(), runId)) {

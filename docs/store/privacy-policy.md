@@ -32,12 +32,19 @@ text).
 - **On the user's machine:** task definitions, run history and checkpoints,
   page-structure memory (shape, not content), encrypted API keys, settings,
   credit meter. Viewable, exportable, and deletable in Settings → Your data.
+- **Data the user chose to collect, on the user's machine only:** when the
+  user turns on Collect data for an automation or a General conversation,
+  the items it saves (text, links and small image previews) are stored in
+  the extension's local database. This is page content, and it is kept only
+  because the user asked for it. It is never sent to our servers or
+  analytics. The user can view, export and delete it from the automation's
+  Data tab; deleting the automation deletes it too.
 - **On our servers (hosted mode only):** account email, credit balance, and
   the metadata-only usage ledger described above.
 
 ## What we never do
 
-- We never log prompt content or page text.
+- We never log prompt content or page text on our servers.
 - We never sell data, and never share it except with the model provider that
   processes the task the user asked for.
 - We never read password fields; card and ID-number patterns are redacted
@@ -48,7 +55,8 @@ text).
 ## Data retention and deletion
 
 Account deletion (Settings → Account) removes the account, balance, and
-usage ledger from our servers and all local data from the machine. Credits
+usage ledger from our servers and all local data from the machine, including
+collected data. Credits
 are forfeit on deletion; this is stated in the product before confirmation.
 
 ## Model providers

@@ -10,7 +10,8 @@ const SCHEDULE_ALARM = 'sched:';
 export async function syncScheduleAlarms(): Promise<void> {
   const tasks = await db.tasks.toArray();
   const wanted = new Map<string, { days: number[]; time: string }>();
-  for (const t of tasks) if (t.schedule) wanted.set(t.id, t.schedule);
+  // Drafts (an automation still in Compose) have no schedule yet.
+  for (const t of tasks) if (t.schedule && !t.draft) wanted.set(t.id, t.schedule);
 
   const existing = await chrome.alarms.getAll();
   for (const alarm of existing) {
@@ -42,7 +43,15 @@ function nextOccurrence(day: number, time: string): number {
 export async function handleScheduleAlarm(name: string): Promise<void> {
   const taskId = name.slice(SCHEDULE_ALARM.length).split(':')[0] ?? '';
   const task = await db.tasks.get(taskId);
-  if (!task?.schedule) return;
+  if (!task?.schedule || task.draft) return;
+  // Collect data with no confirmed columns: nobody is there to confirm them.
+  if (task.collect?.enabled && !task.collect.recipe) {
+    await db.audit.add({
+      ts: Date.now(), taskId, type: 'schedule:missed',
+      summary: "The columns aren't confirmed yet", meta: { scheduledFor: Date.now() },
+    });
+    return;
+  }
   // Forced read-only (§5.5) for this run only — the automation's own setting
   // is left as the user saved it for manual runs.
   const { error } = await startRun(taskId, { scheduled: true, readOnly: true });

@@ -1,6 +1,8 @@
-// E2E harness server: serves the fake invoice portal, a one-shot command
-// queue for the extension's dev poller, and a report endpoint.
+// E2E harness server: serves the fake invoice portal, the Collect data feed
+// (/feed.html, with generated images under /img), a one-shot command queue
+// for the extension's dev poller, and a report endpoint.
 import http from 'node:http';
+import zlib from 'node:zlib';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -9,6 +11,52 @@ const dir = dirname(fileURLToPath(import.meta.url));
 const RESULTS = join(dir, '..', 'spike-results.json');
 
 const commands = [];
+
+// --- generated PNGs for the feed: a colour per name, sized by kind ----------
+const CRC = new Int32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c;
+});
+function crc32(buf) {
+  let c = -1;
+  for (const b of buf) c = CRC[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
+}
+function chunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body));
+  return Buffer.concat([len, body, crc]);
+}
+function png(name) {
+  const [w, h] = name.startsWith('avatar') ? [48, 48] : [320, 180];
+  let seed = 0;
+  for (const ch of name) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+  const rgb = [seed & 0xff, (seed >> 8) & 0xff, (seed >> 16) & 0xff];
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = y * (w * 3 + 1) + 1 + x * 3;
+      raw[o] = rgb[0] ^ (x & 0x3f);
+      raw[o + 1] = rgb[1] ^ (y & 0x3f);
+      raw[o + 2] = rgb[2];
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // truecolour
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
 
 function readBody(req) {
   return new Promise((resolve) => {
@@ -19,9 +67,17 @@ function readBody(req) {
 }
 
 const server = http.createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://localhost').pathname;
   if (req.url === '/spike.html') {
     res.setHeader('content-type', 'text/html; charset=utf-8');
     res.end(readFileSync(join(dir, 'spike.html')));
+  } else if (path === '/feed.html') {
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    res.end(readFileSync(join(dir, 'feed.html')));
+  } else if (/^\/img\/[\w-]+\.png$/.test(path)) {
+    res.setHeader('content-type', 'image/png');
+    res.setHeader('cache-control', 'max-age=3600');
+    res.end(png(path.slice(5, -4)));
   } else if (req.url === '/health') {
     res.end('ok');
   } else if (req.url === '/command' && req.method === 'POST') {

@@ -3,7 +3,10 @@
 import { db, getSetting, setSetting } from '../src/memory/db';
 import { encryptText, decryptText } from '../src/shared/crypto';
 import { DEFAULT_MODEL, isTerminal } from '../src/shared/types';
-import type { KeyRecord, LLMProviderId, Task } from '../src/shared/types';
+import type { KeyRecord, LLMProviderId, Task, TaskCollect } from '../src/shared/types';
+import { automationDatasetId, clearDataset, deleteDatasets } from '../src/collect/store';
+import { DEFAULT_COLLECT_LIMITS } from '../src/collect/dedupe';
+import { initialColumns } from '../src/collect/recipe';
 import { belongsTo } from '../src/memory/paths';
 import type { Request, Response } from '../src/shared/messages';
 import type { DetachReason } from '../src/shared/types';
@@ -11,6 +14,7 @@ import {
   startRun, stopRun, stopAllRuns, resumeRun, resolveGate,
   onDebuggerDetach, onLoopExited, handleAlarm, refreshBadge, notify,
   startGeneral, sendInstruction, deleteConversation,
+  decideColumns, setConversationCollect,
 } from '../src/background/run-controller';
 import { ensureOffscreen } from '../src/background/offscreen';
 import { syncScheduleAlarms, handleScheduleAlarm, detectMissedSchedules } from '../src/background/scheduler';
@@ -42,11 +46,13 @@ export default defineBackground(() => {
     if (details.reason === 'install') {
       void chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html') });
     }
+    void cleanupDrafts();
     void refreshBadge();
   });
 
   chrome.runtime.onStartup.addListener(() => {
     void (async () => {
+      await cleanupDrafts();
       await syncScheduleAlarms();
       await detectMissedSchedules();
       await refreshBadge();
@@ -83,7 +89,7 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
       return res ?? {};
     }
     case 'run:start': {
-      const out = await startRun(msg.taskId);
+      const out = await startRun(msg.taskId, { setup: msg.setup });
       if (out.error) throw new Error(out.error);
       // Surface the run in the panel (UI §4.1: the panel opens when a run starts).
       // The OPEN itself happens in the calling page, not here: sidePanel.open()
@@ -94,7 +100,7 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
       return out;
     }
     case 'general:start': {
-      const out = await startGeneral(msg.instruction, msg.readOnly);
+      const out = await startGeneral(msg.instruction, msg.readOnly, msg.collect);
       if (out.error) throw new Error(out.error);
       // As with run:start, the calling page opened the panel; record what it shows.
       await chrome.storage.session.set({ 'panel.currentRunId': out.runId });
@@ -105,6 +111,16 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
       if (out.error) throw new Error(out.error);
       return out;
     }
+    case 'general:collect': return setConversationCollect(msg.runId, msg.on);
+    case 'collect:confirm': return checked(decideColumns(msg.runId, { kind: 'confirm', columns: msg.columns, key: msg.key, maxNew: clampMaxNew(msg.maxNew) }));
+    case 'collect:relabel': {
+      const decision = msg.hint?.trim()
+        ? { kind: 'hint' as const, hint: msg.hint.trim().slice(0, 200) }
+        : { kind: 'next' as const };
+      return checked(decideColumns(msg.runId, decision));
+    }
+    case 'collect:cancel': return cancelColumns(msg.runId);
+    case 'dataset:clear': return clearDataset(msg.datasetId);
     case 'run:delete': return deleteConversation(msg.runId);
     case 'run:stop': return stopRun(msg.runId);
     case 'run:stopAll': return stopAllRuns();
@@ -124,7 +140,9 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
     case 'keys:add': return addKey(msg.provider, msg.key, msg.billingEnabledConfirmed);
     case 'keys:test': return testKey(msg.keyId);
     case 'keys:delete': return db.keys.delete(msg.keyId);
-    case 'task:save': return db.tasks.put(msg.task);
+    case 'task:save': return saveTask(msg.task);
+    case 'task:draft': return saveDraft(msg.task);
+    case 'task:cancelDraft': return cancelDraft(msg.taskId);
     case 'task:delete': return deleteAutomation(msg.taskId);
     case 'memory:forget': {
       const task = await db.tasks.get(msg.taskId);
@@ -170,12 +188,67 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
         if (out.error) throw new Error(out.error);
         return out;
       }
+      if (cmd.kind === 'collectSetup' && cmd.task) {
+        // Compose's "OK, find the columns": a draft, then its setup run.
+        const task = {
+          id: crypto.randomUUID(),
+          allowNewTabs: false, allowOffOrigin: false, allowIframes: true,
+          schedule: null, createdAt: Date.now(), maxSteps: 25,
+          readOnly: true, ...cmd.task,
+        } as Task;
+        if (cmd.mode) {
+          const { setLlmMode } = await import('../src/llm/resolve');
+          await setLlmMode(cmd.mode);
+        }
+        await saveDraft(task);
+        const out = await startRun(task.id, { setup: true });
+        if (out.error) throw new Error(out.error);
+        return { ...out, taskId: task.id };
+      }
+      if (cmd.kind === 'collectConfirm') {
+        // The picker's Confirm, with the columns it starts with ticked.
+        const runs = await db.runs.toArray();
+        const run = cmd.runId ? runs.find((r) => r.id === cmd.runId)
+          : runs.filter((r) => r.state === 'paused:input').sort((a, b) => b.startedAt - a.startedAt)[0];
+        if (!run) throw new Error('no run waiting on the column picker');
+        const step = (await db.steps.where('runId').equals(run.id).filter((s) => s.kind === 'columns').toArray())
+          .sort((a, b) => a.id! - b.id!).pop();
+        if (!step?.picker) throw new Error('no column picker on that run');
+        const cand = step.picker.candidates[step.picker.index]!;
+        const columns = cmd.columns ?? initialColumns(cand, step.picker.labels)
+          .filter((c) => c.keep).map(({ field, name }) => ({ field, name }));
+        await checked(decideColumns(run.id, { kind: 'confirm', columns, key: step.picker.labels?.key }));
+        return { runId: run.id, columns: columns.length };
+      }
+      if (cmd.kind === 'collectRun') {
+        // A later run of a collecting automation: Save, then ▶ (or the schedule).
+        const tasks = await db.tasks.toArray();
+        const task = cmd.taskId ? tasks.find((t) => t.id === cmd.taskId)
+          : tasks.filter((t) => t.collect?.recipe).sort((a, b) => b.createdAt - a.createdAt)[0];
+        if (!task) throw new Error('no collecting automation');
+        if (cmd.task) await db.tasks.update(task.id, cmd.task as Partial<Task>);
+        if (task.draft) await saveTask({ ...task, ...(cmd.task as Partial<Task>), draft: false });
+        const out = await startRun(task.id, { scheduled: !!cmd.readOnly, readOnly: cmd.readOnly });
+        if (out.error) throw new Error(out.error);
+        return out;
+      }
+      if (cmd.kind === 'saveTask' && cmd.task) {
+        // Compose's Save, e.g. "Save as automation" from a conversation's table.
+        await saveTask(cmd.task as unknown as Task);
+        const task = await db.tasks.get(String(cmd.task.id));
+        const table = task?.collect ? await db.datasets.get(task.collect.datasetId) : undefined;
+        return { task, table };
+      }
+      if (cmd.kind === 'setSetting' && cmd.setting) {
+        await setSetting(cmd.setting, cmd.value);
+        return null;
+      }
       if (cmd.kind === 'generalStart' && cmd.instruction) {
         if (cmd.mode) {
           const { setLlmMode } = await import('../src/llm/resolve');
           await setLlmMode(cmd.mode);
         }
-        const out = await startGeneral(cmd.instruction, cmd.readOnly ?? false);
+        const out = await startGeneral(cmd.instruction, cmd.readOnly ?? false, cmd.collect ?? false);
         if (out.error) throw new Error(out.error);
         return out;
       }
@@ -246,13 +319,112 @@ async function forgetRememberedPaths(task: Pick<Task, 'id' | 'title'>): Promise<
   return forgotten;
 }
 
-// The delete confirmation promises the automation's history and remembered
-// path go with it — so they do. Live runs are stopped first so no loop keeps
-// writing steps for a run that no longer exists. The audit log is kept.
+async function checked<T extends { error?: string }>(p: Promise<T>): Promise<T> {
+  const out = await p;
+  if (out.error) throw new Error(out.error);
+  return out;
+}
+
+// Saving from Compose. The setup run owns the recipe — it wrote it when the
+// columns were confirmed — so keep it rather than whatever Compose had loaded.
+// Collect data can only be saved on once its columns are confirmed.
+async function saveTask(task: Task): Promise<null> {
+  const existing = await db.tasks.get(task.id);
+  const was = existing?.collect;
+  let collect: TaskCollect | undefined = task.collect;
+  if (collect) {
+    collect = {
+      ...collect,
+      recipe: was?.recipe ?? collect.recipe,
+      confirmedAt: was?.confirmedAt ?? collect.confirmedAt,
+      ...(was?.attention ? { attention: was.attention } : {}),
+    };
+    // Save as automation from a conversation: adopt the table it collected.
+    if (!collect.recipe) {
+      const table = await db.datasets.get(collect.datasetId);
+      if (table?.recipe && table.taskId === '') {
+        collect = { ...collect, recipe: table.recipe, confirmedAt: Date.now() };
+        await db.datasets.update(table.id, { taskId: task.id, title: task.title });
+      }
+    }
+    if (collect.enabled && !collect.confirmedAt) throw new Error('Confirm the columns first.');
+  } else if (was) {
+    // Switched off: stop collecting, keep what was collected.
+    collect = { ...was, enabled: false };
+  }
+  const { draft: _draft, collect: _collect, ...rest } = task;
+  const next = { ...existing, ...rest, ...(collect ? { collect } : {}) } as Task;
+  // Save is what turns a draft into an automation: the stored record's
+  // draft flag must not survive it, or the automation stays hidden, never
+  // runs on schedule, and is swept with old drafts a day later.
+  delete next.draft;
+  await db.tasks.put(next);
+  await syncScheduleAlarms();
+  return null;
+}
+
+// The picker's "New posts per run, at most": 1 to 500, or the default.
+function clampMaxNew(n: number | undefined): number | undefined {
+  if (n == null || !Number.isFinite(n)) return undefined;
+  return Math.min(500, Math.max(1, Math.round(n)));
+}
+
+// Compose's "OK, find the columns". A new automation becomes a draft; a saved
+// one is updated in place (its setup run needs the site and wording the user
+// has now — Cancel in Edit doesn't undo that).
+async function saveDraft(task: Task): Promise<{ taskId: string }> {
+  const existing = await db.tasks.get(task.id);
+  const collect: TaskCollect = {
+    ...(existing?.collect ?? {}),
+    enabled: true,
+    datasetId: existing?.collect?.datasetId ?? automationDatasetId(task.id),
+    maxNewPerRun: existing?.collect?.maxNewPerRun ?? DEFAULT_COLLECT_LIMITS.maxNew,
+  };
+  if (existing && !existing.draft) {
+    await db.tasks.put({ ...existing, title: task.title, site: task.site, extraSites: task.extraSites, collect });
+  } else {
+    await db.tasks.put({ ...task, draft: true, collect, createdAt: existing?.createdAt ?? Date.now() });
+  }
+  return { taskId: task.id };
+}
+
+// Compose's Cancel, or the picker's "Cancel setup", on a new automation.
+async function cancelDraft(taskId: string): Promise<null> {
+  const task = await db.tasks.get(taskId);
+  if (task?.draft) return deleteAutomation(taskId);
+  const runs = await db.runs.where('taskId').equals(taskId).toArray();
+  for (const run of runs) if (run.setup && !isTerminal(run.state)) await stopRun(run.id);
+  return null;
+}
+
+async function cancelColumns(runId: string): Promise<unknown> {
+  const run = await db.runs.get(runId);
+  if (!run) return null;
+  if (run.kind !== 'general') {
+    const task = await db.tasks.get(run.taskId);
+    if (task?.draft) return deleteAutomation(task.id);
+  }
+  return checked(decideColumns(runId, { kind: 'cancel' }));
+}
+
+// Drafts nobody saved: Compose was closed mid-setup.
+async function cleanupDrafts(): Promise<void> {
+  const dayAgo = Date.now() - 24 * 3600 * 1000;
+  const stale = (await db.tasks.toArray()).filter((t) => t.draft && t.createdAt < dayAgo);
+  for (const t of stale) await deleteAutomation(t.id);
+}
+
+// The delete confirmation promises the automation's history, remembered path
+// and collected data go with it — so they do. Live runs are stopped first so
+// no loop keeps writing steps for a run that no longer exists. The audit log
+// is kept.
 async function deleteAutomation(taskId: string): Promise<null> {
   const task = await db.tasks.get(taskId);
   const runs = await db.runs.where('taskId').equals(taskId).toArray();
   for (const run of runs) if (!isTerminal(run.state)) await stopRun(run.id);
+  const tables = new Set(await db.datasets.where('taskId').equals(taskId).primaryKeys());
+  if (task?.collect?.datasetId) tables.add(task.collect.datasetId);
+  await deleteDatasets([...tables]);
   const runIds = runs.map((r) => r.id);
   await db.transaction('rw', db.runs, db.steps, db.gates, db.tasks, async () => {
     await db.steps.where('runId').anyOf(runIds).delete();

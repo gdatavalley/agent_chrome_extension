@@ -19,9 +19,14 @@ async function devReport(runId: string): Promise<void> {
       db.steps.where('runId').equals(runId).sortBy('n'),
       db.gates.where('runId').equals(runId).toArray(),
     ]);
+    // Collect data: the table the run wrote to, and how many previews it has.
+    const datasetId = run?.collected?.datasetId;
+    const dataset = datasetId ? await db.datasets.get(datasetId) : undefined;
+    const media = datasetId ? await db.media.where('datasetId').equals(datasetId).count() : 0;
+    const task = run?.taskId ? await db.tasks.get(run.taskId) : undefined;
     await fetch('http://localhost:8899/report', {
       method: 'POST',
-      body: JSON.stringify({ run, steps, gates }),
+      body: JSON.stringify({ run, steps, gates, dataset, media, task }),
     });
   } catch { /* harness server not up */ }
 }

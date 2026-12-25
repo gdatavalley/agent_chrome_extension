@@ -11,10 +11,11 @@ import { send } from '../../src/shared/messages';
 import { costLabel, outcomeLabel } from '../../src/shared/run-stats';
 import { approvedOrigins } from '../../src/shared/origins';
 import {
-  DEFAULT_GUARDRAILS, DEFAULT_MODEL, planLabel,
+  DEFAULT_GUARDRAILS, DEFAULT_MODEL, conversationLimit, planLabel,
   type GuardrailDefaults, type KeyRecord, type ModelConfig, type Run,
 } from '../../src/shared/types';
 import { getSetting, setSetting } from '../../src/memory/db';
+import { formatTokens } from '../../src/collect/limit';
 import { setLlmMode, type LlmMode } from '../../src/llm/resolve';
 
 const SECTIONS = ['Runs', 'Guardrails', 'Sites', 'Keys', 'Models', 'Your data', 'Spending', 'Account'] as const;
@@ -153,7 +154,7 @@ function Guardrails() {
   return (
     <>
       <h3 className="h3" style={{ marginBottom: 10 }}>Guardrails</h3>
-      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>The default profile for new automations.</p>
+      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>The default profile for new automations, and the limit for General conversations.</p>
       <Row label="Read only" value={g.readOnly ? 'on' : 'off'} on={() => void update({ readOnly: !g.readOnly })} onState={g.readOnly} />
       <div className="setting-row">
         <span>Max steps</span>
@@ -171,7 +172,34 @@ function Guardrails() {
       <Row label="New tabs" value={g.allowNewTabs ? 'on' : 'off'} on={() => void update({ allowNewTabs: !g.allowNewTabs })} onState={g.allowNewTabs} />
       <Row label="Navigate off-origin" value={g.allowOffOrigin ? 'on' : 'off'} on={() => void update({ allowOffOrigin: !g.allowOffOrigin })} onState={g.allowOffOrigin} />
       <Row label="Enter iframes" value={g.allowIframes ? 'on' : 'off'} on={() => void update({ allowIframes: !g.allowIframes })} onState={g.allowIframes} />
+      <ConversationLimit value={conversationLimit(g)} onChange={(n) => void update({ conversationTokenLimit: n })} />
     </>
+  );
+}
+
+// Every token a conversation sends and receives counts, cached ones too.
+const LIMITS = [100_000, 250_000, 500_000, 1_000_000, 2_000_000];
+
+function ConversationLimit({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  const options = LIMITS.includes(value) ? LIMITS : [...LIMITS, value].sort((a, b) => a - b);
+  return (
+    <div className="setting-row" style={{ alignItems: 'flex-start' }}>
+      <label htmlFor="conversation-limit" style={{ paddingTop: 6 }}>
+        Conversation limit
+        <span className="meta" style={{ display: 'block', color: 'var(--ink-60)', maxWidth: '44ch' }}>
+          A General conversation is archived once it has used this many tokens, and you start a new one. Each step resends the conversation so far, so a long one costs more per step.
+        </span>
+      </label>
+      <select
+        id="conversation-limit"
+        className="input mono"
+        style={{ height: 30, fontSize: 12, width: 'auto', flex: 'none' }}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+      >
+        {options.map((n) => <option key={n} value={n}>{formatTokens(n)} tokens</option>)}
+      </select>
+    </div>
   );
 }
 
@@ -431,6 +459,9 @@ function YourData() {
         <p className="prose" style={{ color: 'var(--ink-60)', margin: 0, maxWidth: '58ch' }}>
           Page text, form values, passwords, and anything matching a card or ID number. Only page structure and the steps that worked.
         </p>
+        <p className="prose" style={{ color: 'var(--ink-60)', margin: '10px 0 0', maxWidth: '58ch' }}>
+          The one exception is what you choose to save with Collect data. Those rows are kept as the page showed them, on this device only, and you can export or delete them from each automation&rsquo;s Data tab.
+        </p>
       </div>
       <Telemetry />
     </>
@@ -522,12 +553,15 @@ function Account() {
       <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 18, marginTop: 18 }}>
         <div className="lead" style={{ fontSize: 13, marginBottom: 8 }}>Delete account</div>
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 14px', maxWidth: '58ch' }}>
-          Deletes your sign-in, runs history, page memory, keys, and credits. Credits are forfeit — that&rsquo;s stated here before you confirm, not after.
+          Deletes your sign-in, runs history, page memory, collected data, keys, and credits. Credits are forfeit — that&rsquo;s stated here before you confirm, not after.
         </p>
         <button className="btn btn--danger" onClick={() => {
           if (confirm('Delete your account and everything on this machine? Credits are forfeit.')) {
             void (async () => {
-              await Promise.all([db.runs.clear(), db.steps.clear(), db.gates.clear(), db.pageMemory.clear(), db.keys.clear(), db.audit.clear()]);
+              await Promise.all([
+                db.runs.clear(), db.steps.clear(), db.gates.clear(), db.pageMemory.clear(), db.keys.clear(), db.audit.clear(),
+                db.datasets.clear(), db.rows.clear(), db.media.clear(),
+              ]);
             })();
           }
         }}>Delete account</button>

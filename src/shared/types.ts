@@ -39,6 +39,147 @@ export interface Task {
   createdAt: number;
   lastRunAt?: number;
   missedReason?: string; // e.g. "Chrome closed"
+  // Saved by Compose before the column-setup run, so that run has a task to
+  // drive. Hidden from the cards list and the scheduler; Save clears it,
+  // Cancel deletes it, and startup removes drafts older than a day.
+  draft?: boolean;
+  collect?: TaskCollect;
+}
+
+// --- Collect data -------------------------------------------------------------
+// The model learns a page once (it names numbered fields the page script
+// found); code reads the page on every later run. Everything collected stays
+// on this device (PROJECT.md, departures from the spec).
+
+export type FieldKind = 'text' | 'link' | 'image' | 'video' | 'date' | 'number';
+export type FieldAttr = 'text' | 'href' | 'src' | 'poster' | 'datetime';
+
+// One field the page script found inside a group of repeating items.
+export interface CandidateField {
+  id: string; // f1…f15, numbered per candidate
+  kind: FieldKind;
+  path: string; // CSS path relative to the item; '' = the item itself
+  attr: FieldAttr;
+  fill: number; // 0–1: share of items where it has a value
+  unique: number; // 0–1: share of those values that are distinct
+  samples: string[]; // up to 3 distinct values, cut to 80 characters
+}
+
+// One group of repeating items on the page, as the page script found it.
+export interface Candidate {
+  itemSelector: string; // built by code, never by the model
+  count: number;
+  fields: CandidateField[];
+}
+
+export interface DetectResult {
+  url: string;
+  title: string;
+  candidates: Candidate[];
+}
+
+// One column of a table: a confirmed name bound to a path in the item.
+export interface RecipeField {
+  id: string; // column id (c1, c2…): stable for the dataset's life
+  name: string;
+  kind: FieldKind;
+  path: string;
+  attr: FieldAttr;
+  // Read but not shown or exported: the key column, when the user unticked
+  // it. Without it a changing count (likes) would make every run look new.
+  hidden?: boolean;
+}
+
+export interface Recipe {
+  itemSelector: string;
+  fields: RecipeField[];
+  keyField: string | null; // column id that identifies an item; null = hash of all values
+  // What a healthy page looked like when the columns were confirmed: later
+  // runs compare against it to notice a site redesign.
+  golden: { count: number; fill: Record<string, number> };
+  pageUrl: string;
+}
+
+export interface TaskCollect {
+  enabled: boolean;
+  datasetId: string;
+  recipe?: Recipe;
+  confirmedAt?: number; // Save is allowed once this is set
+  maxNewPerRun: number;
+  attention?: { reason: string; at: number }; // set when a repair failed
+}
+
+// The model's answer to a label call: which list holds the items, a name for
+// each of its fields, and which field identifies an item.
+export interface LabelAnswer {
+  list: number; // 1-based; 0 = none of these lists holds the items
+  fields: Array<{ field: string; name: string; keep: boolean }>;
+  key?: string | null;
+}
+
+// A column the user kept in the picker: a candidate field and its name.
+export interface PickedColumn {
+  field: string; // candidate field id (f3)
+  name: string;
+}
+
+// What the user did with the column picker. Written onto the 'columns' step
+// by the service worker; the loop reads it when it resumes.
+export type PickerDecision =
+  | { kind: 'confirm'; columns: PickedColumn[]; key?: string | null; maxNew?: number }
+  | { kind: 'next' } // "Try the next match"
+  | { kind: 'hint'; hint: string } // "Add a column"
+  | { kind: 'cancel' };
+
+// A 'columns' step: what the side panel's column picker shows. Stored on the
+// step so a resumed loop (or a reopened panel) can rebuild the picker.
+export interface PickerState {
+  candidates: Candidate[];
+  index: number; // 0-based: the candidate shown
+  labels: LabelAnswer | null;
+  passed: number[]; // 0-based candidates the user moved past
+  pageUrl: string; // where the lists were found
+  hint?: string;
+  reminder?: string; // site whose terms forbid automated collection
+  note?: string; // e.g. "No other list on this page fits"
+  decision?: PickerDecision;
+  handled?: boolean; // the loop has acted on the decision (or moved on)
+}
+
+// A table of collected rows: one per automation, or one per General instruction.
+export interface Dataset {
+  id: string;
+  taskId: string; // '' for a General conversation's table
+  runId: string; // the run that created it
+  title: string;
+  columns: Array<{ id: string; name: string; kind: FieldKind }>;
+  keyField: string | null;
+  rowCount: number;
+  createdAt: number;
+  updatedAt: number;
+  // How the rows were read. A General table keeps it here so "Save as
+  // automation" can carry it over; automations keep theirs on the task too.
+  recipe?: Recipe;
+}
+
+export interface DataRow {
+  id?: number;
+  datasetId: string;
+  key: string; // normalised key value, or a hash of all values
+  values: Record<string, string>; // by column id
+  runId: string;
+  collectedAt: number;
+}
+
+// A small preview of an image or a video's still, kept next to its link.
+export interface MediaRecord {
+  id?: number;
+  datasetId: string;
+  rowKey: string;
+  columnId: string;
+  url: string;
+  preview?: Blob; // 160 px JPEG
+  createdAt: number;
 }
 
 // 'automation' runs a saved Task; 'general' is an open-ended conversation with
@@ -85,11 +226,20 @@ export interface Run {
   guardrails?: RunGuardrails;
   activeOrigin?: string; // the origin the tab is on now (general locks only this)
   lastActivityAt?: number;
+  // Collect data. Automations: setup is the run that learns the columns.
+  // General: collect is the toggle under the message box, right now.
+  setup?: boolean;
+  collect?: boolean;
+  collected?: { found: number; new: number; datasetId: string };
+  // General conversations that reached the token limit. Readable, not sendable.
+  archived?: boolean;
 }
 
 // 'instruction' is the user's own message in a general conversation; 'question'
 // is the agent asking the user something (it pauses the run as paused:input).
-export type StepKind = 'action' | 'failure' | 'info' | 'gate' | 'system' | 'instruction' | 'question';
+// 'columns' is the column picker of Collect data (it pauses the same way).
+export type StepKind =
+  | 'action' | 'failure' | 'info' | 'gate' | 'system' | 'instruction' | 'question' | 'columns';
 
 export interface Step {
   id?: number;
@@ -104,6 +254,13 @@ export interface Step {
   note?: string;
   options?: string[]; // 'question' rows: suggested answers
   tokens?: number; // general 'Done' rows: tokens this instruction used
+  picker?: PickerState; // 'columns' rows
+  collect?: boolean; // 'instruction' rows: Collect data was on when sent
+  // 'instruction' rows: the run's credits and tokens when the loop picked it
+  // up, so a resumed loop (picker, gate, restart) still counts this
+  // instruction's spend and its credit cap from the start.
+  segmentStart?: { credits: number; tokens: number };
+  datasetId?: string; // 'Collected' rows: where the rows went
 }
 
 export type GateKind =
@@ -192,6 +349,17 @@ export interface GuardrailDefaults {
   allowIframes: boolean;
   maxCreditsPerRun?: number;
   neverSendDomains: string[]; // §5.2 Data — content never sent to any model
+  // General conversations are archived once they have used this many tokens
+  // (prompt + completion, cached included). Optional: older saved settings
+  // lack it, so read it through conversationLimit().
+  conversationTokenLimit?: number;
+}
+
+export const DEFAULT_CONVERSATION_TOKEN_LIMIT = 500_000;
+
+export function conversationLimit(g: Partial<GuardrailDefaults> | undefined): number {
+  const v = g?.conversationTokenLimit;
+  return typeof v === 'number' && v > 0 ? v : DEFAULT_CONVERSATION_TOKEN_LIMIT;
 }
 
 export const DEFAULT_GUARDRAILS: GuardrailDefaults = {
@@ -205,6 +373,7 @@ export const DEFAULT_GUARDRAILS: GuardrailDefaults = {
   allowOffOrigin: false,
   allowIframes: true,
   neverSendDomains: [],
+  conversationTokenLimit: DEFAULT_CONVERSATION_TOKEN_LIMIT,
 };
 
 export interface ModelConfig {

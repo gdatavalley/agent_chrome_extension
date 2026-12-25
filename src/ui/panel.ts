@@ -23,8 +23,9 @@ export async function watchRun(runId: string): Promise<void> {
 
 // Start an automation and point the panel at it. Returns the refusal, if any.
 // `runs` (already loaded by the page) lets an obvious refusal skip opening
-// the panel; the service worker re-checks either way.
-export async function startAutomation(task: Task, runs?: readonly Run[]): Promise<string | null> {
+// the panel; the service worker re-checks either way. `setup` runs it to
+// learn the page and choose the columns again (Collect data).
+export async function startAutomation(task: Task, runs?: readonly Run[], opts: { setup?: boolean } = {}): Promise<string | null> {
   if (runs) {
     const refusal = refusalFor(taskOrigins(task), runs);
     if (refusal) return refusal;
@@ -33,7 +34,7 @@ export async function startAutomation(task: Task, runs?: readonly Run[]): Promis
   // attach and the offscreen handshake, which can outlast the activation.
   await openPanel();
   try {
-    const out = await send<{ runId: string }>({ type: 'run:start', taskId: task.id });
+    const out = await send<{ runId: string }>({ type: 'run:start', taskId: task.id, setup: opts.setup });
     await send({ type: 'panel:watch', runId: out.runId });
     return null;
   } catch (err) {

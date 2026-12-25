@@ -1,13 +1,16 @@
 // One automation and every run it has had (approved canvas: "Automation
 // detail with its runs"). Its setup, four summary figures, a runs table that
 // also lists scheduled runs that never happened, and the selected run's
-// details beside its steps. Read-only: re-running starts a new run.
+// details beside its steps. Read-only: re-running starts a new run. An
+// automation that collects data gets Runs | Data tabs (approved canvas:
+// "Automation page, Data tab").
 import { useMemo, useState } from 'react';
 import {
   db, useLiveQuery, useRunSteps,
   dayMonth, duration, scheduleLabel, shortWhen, clockTime,
 } from '../../src/ui/shared';
 import { Ledger } from '../../src/ui/Ledger';
+import { DataTable, useDataset } from '../../src/ui/DataTable';
 import { startAutomation, watchRun } from '../../src/ui/panel';
 import { send } from '../../src/shared/messages';
 import { displayOrigin } from '../../src/shared/origins';
@@ -25,7 +28,9 @@ type TableRow =
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-export function AutomationDetail({ taskId, selectedRunId }: { taskId: string; selectedRunId?: string }) {
+export function AutomationDetail({
+  taskId, selectedRunId, tab = 'runs',
+}: { taskId: string; selectedRunId?: string; tab?: 'runs' | 'data' }) {
   const task = useLiveQuery(() => db.tasks.get(taskId).then((t) => t ?? null), [taskId]);
   const runs = useLiveQuery(
     () => db.runs.where('taskId').equals(taskId).toArray().then((rs) => rs.sort((a, b) => b.startedAt - a.startedAt)),
@@ -41,6 +46,7 @@ export function AutomationDetail({ taskId, selectedRunId }: { taskId: string; se
   );
   const [filter, setFilter] = useState<Filter>('all');
   const [notice, setNotice] = useState<string | null>(null);
+  const table = useDataset(task?.collect?.datasetId);
 
   const rows = useMemo(() => tableRows(runs ?? [], missed ?? [], filter), [runs, missed, filter]);
 
@@ -58,11 +64,13 @@ export function AutomationDetail({ taskId, selectedRunId }: { taskId: string; se
   const selected = runs.find((r) => r.id === selectedRunId) ?? runs[0];
   const summary = summarizeRuns(runs);
 
-  const run = async () => {
+  const run = async (setup?: boolean) => {
     setNotice(null);
-    const refusal = await startAutomation(task, await db.runs.toArray());
+    const refusal = await startAutomation(task, await db.runs.toArray(), { setup });
     if (refusal) setNotice(refusal);
   };
+  const tabs = task.collect != null;
+  const showData = tabs && tab === 'data';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 32 }}>
@@ -80,9 +88,20 @@ export function AutomationDetail({ taskId, selectedRunId }: { taskId: string; se
         {notice && <div className="alert">{notice}</div>}
       </div>
 
-      <Setup task={task} path={path ?? null} />
+      <Setup task={task} path={path ?? null} onRelearn={live ? undefined : () => void run(true)} />
 
-      {runs.length === 0 && (missed ?? []).length === 0 ? (
+      {tabs && (
+        <div role="tablist" aria-label="Automation views" style={{ display: 'flex', gap: 24, borderBottom: '1px solid var(--rule)', marginBottom: -16 }}>
+          <Tab href={`#automation/${task.id}`} selected={!showData} label="Runs" count={String(runs.length)} />
+          <Tab href={`#automation/${task.id}/data`} selected={showData} label="Data" count={`${table?.rowCount ?? 0} ${table?.rowCount === 1 ? 'row' : 'rows'}`} />
+        </div>
+      )}
+
+      {showData ? (
+        table
+          ? <DataTable dataset={table} title={task.title} />
+          : <p className="prose" style={{ color: 'var(--ink-60)', margin: 0 }}>Nothing collected yet. Run it and the table shows up here.</p>
+      ) : runs.length === 0 && (missed ?? []).length === 0 ? (
         <p className="prose" style={{ color: 'var(--ink-60)', margin: 0 }}>
           No runs yet. Run it once and its history shows up here.
         </p>
@@ -106,6 +125,21 @@ export function AutomationDetail({ taskId, selectedRunId }: { taskId: string; se
 
 const backLink: React.CSSProperties = { color: 'var(--ink-60)', textDecoration: 'none', alignSelf: 'flex-start' };
 
+function Tab({ href, selected, label, count }: { href: string; selected: boolean; label: string; count: string }) {
+  return (
+    <a
+      role="tab"
+      aria-selected={selected}
+      href={href}
+      style={{
+        borderBottom: `2px solid ${selected ? 'var(--ink)' : 'transparent'}`, padding: '0 0 9px',
+        color: selected ? 'var(--ink)' : 'var(--ink-60)', textDecoration: 'none',
+        fontSize: 'var(--fs-lead)', fontWeight: 500,
+      }}
+    >{label} <span className="mono" style={{ fontSize: 12 }}>{count}</span></a>
+  );
+}
+
 function tableRows(runs: Run[], missed: AuditEvent[], filter: Filter): TableRow[] {
   const all: TableRow[] = [
     ...runs.map((run): TableRow => ({ kind: 'run', at: run.startedAt, run })),
@@ -126,31 +160,49 @@ function tableRows(runs: Run[], missed: AuditEvent[], filter: Filter): TableRow[
 
 // ------------------------------------------------------------- setup ---
 
-function Setup({ task, path }: { task: Task; path: { savedAt: number; steps: number } | null }) {
+function Setup({
+  task, path, onRelearn,
+}: { task: Task; path: { savedAt: number; steps: number } | null; onRelearn?: () => void }) {
   const extras = task.extraSites ?? [];
   const sched = scheduleLabel(task);
+  const columns = task.collect?.recipe?.fields.filter((f) => !f.hidden).length ?? 0;
+  const pairs: Array<[string, React.ReactNode]> = [
+    ['Starts on', <span className="mono" style={{ fontSize: 12 }}>{displayOrigin(task.site)}</span>],
+    ['Also allowed', extras.length === 0 ? 'None' : <span className="mono" style={{ fontSize: 12 }}>{extras.map(displayOrigin).join(', ')}</span>],
+    ['Read only', task.readOnly ? 'On' : 'Off'],
+    ['Max steps', <span className="mono" style={{ fontSize: 12 }}>{task.maxSteps}</span>],
+    ['Schedule', sched === 'manual' ? 'Manual' : sched],
+  ];
+  if (task.collect) {
+    pairs.push(['Collect data', !task.collect.enabled ? 'Off, rows kept' : (
+      <span style={{ display: 'flex', gap: 12, alignItems: 'baseline', justifyContent: 'flex-end' }}>
+        <span>{columns === 1 ? '1 column' : `${columns} columns`}</span>
+        {onRelearn && (
+          <button
+            style={{ background: 'none', border: 0, padding: 0, color: 'var(--ink)', font: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}
+            title="Run it once to find the items again and confirm the columns"
+            onClick={onRelearn}
+          >Re-learn the page</button>
+        )}
+      </span>
+    )]);
+  }
+  pairs.push(['Remembered path', path ? (
+    <span style={{ display: 'flex', gap: 12, alignItems: 'baseline' }}>
+      <span>From {dayMonth(path.savedAt)}, {clockTime(path.savedAt).slice(0, 5)}</span>
+      <button
+        className="btn--danger"
+        style={{ background: 'none', border: 0, padding: 0, font: 'inherit', cursor: 'pointer' }}
+        title="The next run works the page out again and remembers the new path"
+        onClick={() => void send({ type: 'memory:forget', taskId: task.id })}
+      >Forget</button>
+    </span>
+  ) : 'None yet']);
   return (
     <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', columnGap: 32 }}>
-      <Pair term="Starts on"><span className="mono" style={{ fontSize: 12 }}>{displayOrigin(task.site)}</span></Pair>
-      <Pair term="Also allowed">
-        {extras.length === 0 ? 'None' : <span className="mono" style={{ fontSize: 12 }}>{extras.map(displayOrigin).join(', ')}</span>}
-      </Pair>
-      <Pair term="Read only">{task.readOnly ? 'On' : 'Off'}</Pair>
-      <Pair term="Max steps"><span className="mono" style={{ fontSize: 12 }}>{task.maxSteps}</span></Pair>
-      <Pair term="Schedule" last>{sched === 'manual' ? 'Manual' : sched}</Pair>
-      <Pair term="Remembered path" last>
-        {path ? (
-          <span style={{ display: 'flex', gap: 12, alignItems: 'baseline' }}>
-            <span>From {dayMonth(path.savedAt)}, {clockTime(path.savedAt).slice(0, 5)}</span>
-            <button
-              className="btn--danger"
-              style={{ background: 'none', border: 0, padding: 0, font: 'inherit', cursor: 'pointer' }}
-              title="The next run works the page out again and remembers the new path"
-              onClick={() => void send({ type: 'memory:forget', taskId: task.id })}
-            >Forget</button>
-          </span>
-        ) : 'None yet'}
-      </Pair>
+      {/* The last row closes with a rule; with an odd count, so does the
+          cell above-right of it, which has nothing under it. */}
+      {pairs.map(([term, value], i) => <Pair key={term} term={term} last={i >= pairs.length - 2}>{value}</Pair>)}
     </dl>
   );
 }
@@ -346,7 +398,7 @@ function RunDetails({ run }: { run: Run }) {
               ? <span className="mono" style={{ fontSize: 12 }}>{run.sitesVisited.map(displayOrigin).join(', ')}</span>
               : 'Not recorded'}
           </Detail>
-          <Detail term="How it found its way">{wayText(steps)}</Detail>
+          <Detail term="How it found its way">{wayText(steps, run)}</Detail>
           <Detail term="Retries">{firstOf(steps, 'Retried', stats.retries)}</Detail>
           {stats.blocked > 0 && <Detail term="Blocked">{firstOf(steps, 'Blocked', stats.blocked)}</Detail>}
           <Detail term="Model and billing">{modelText(run)}</Detail>
@@ -379,9 +431,13 @@ function approvalsText(s: ReturnType<typeof stepStats>): string {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-function wayText(steps: Step[]): string {
+function wayText(steps: Step[], run: Run): string {
   const actions = steps.filter((s) => s.kind === 'action');
-  if (actions.length === 0) return 'No steps taken';
+  if (actions.length === 0) {
+    // Collect data: the saved columns matched the start page straight away.
+    if (!run.collected || run.setup) return 'No steps taken';
+    return (run.tokens ?? 0) === 0 ? 'Collected with the saved columns, no model calls' : 'Collected after re-matching the columns';
+  }
   const replayed = actions.filter((s) => s.tier === 1).length;
   const screenshot = actions.filter((s) => s.tier >= 3).length;
   const list = actions.length - replayed - screenshot;

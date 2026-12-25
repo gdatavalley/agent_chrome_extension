@@ -4,8 +4,8 @@
 // these tables via Dexie liveQuery instead of bespoke state sync.
 import Dexie, { type Table } from 'dexie';
 import type {
-  AuditEvent, Gate, KeyRecord, MeterStats, PageMemoryEntry,
-  Run, Step, Task,
+  AuditEvent, DataRow, Dataset, Gate, KeyRecord, MediaRecord, MeterStats,
+  PageMemoryEntry, Run, Step, Task,
 } from '../shared/types';
 
 export class AgentDB extends Dexie {
@@ -18,6 +18,9 @@ export class AgentDB extends Dexie {
   keys!: Table<KeyRecord, string>;
   settings!: Table<{ key: string; value: unknown }, string>;
   meter!: Table<MeterStats, string>;
+  datasets!: Table<Dataset, string>;
+  rows!: Table<DataRow, number>;
+  media!: Table<MediaRecord, number>;
 
   constructor() {
     super('browser-agent');
@@ -41,6 +44,13 @@ export class AgentDB extends Dexie {
           if (!r.kind) r.kind = 'automation';
         }),
       );
+    // v3: Collect data. New tables only; nothing existing changes. A row's key
+    // is unique within its dataset, which is what makes a repeat a no-op.
+    this.version(3).stores({
+      datasets: 'id, taskId, runId, updatedAt',
+      rows: '++id, datasetId, &[datasetId+key], [datasetId+collectedAt], runId',
+      media: '++id, datasetId, [datasetId+rowKey]',
+    });
   }
 }
 

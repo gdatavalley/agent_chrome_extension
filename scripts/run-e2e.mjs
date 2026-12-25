@@ -12,12 +12,20 @@
 //   offsite   [offsite] automation tries to leave its sites → blocked in code
 //   general   a conversation: start → done → ask (paused:input) → an
 //             automation runs meanwhile → answer → done → off-list site parks
+//   collect   Collect data: setup run → column picker → confirm → rows and
+//             previews saved → a later run on ?new=2 saves 2 rows, 0 tokens
+//   general-collect  a conversation collects into a table → Save as automation
+//   limit     a conversation over its token limit is archived; sending more
+//             is refused
+//   shots     not a test: drives the Collect data and limit flows and saves
+//             dark-mode screenshots of the real pages to e2e-shots/ (or
+//             $E2E_SHOTS). Never part of "all".
 //
 // Usage: node scripts/run-e2e.mjs [scenario|a,b,c|all]   ("all" includes the
 // paid `real` scenario; list the others to skip it)
 import { spawn } from 'node:child_process';
-import { existsSync, rmSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, rmSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 
 const RESULTS = resolve('spike-results.json');
@@ -86,6 +94,10 @@ const SCENARIOS = {
   },
   // Marker — the conversation flow is bespoke (runGeneral), not declarative.
   general: { command: { kind: 'stopAll' }, expect: () => true },
+  // Markers — Collect data and the conversation limit are bespoke flows too.
+  collect: { command: { kind: 'stopAll' }, expect: () => true },
+  'general-collect': { command: { kind: 'stopAll' }, expect: () => true },
+  limit: { command: { kind: 'stopAll' }, expect: () => true },
   // Real-model run against the OpenAI API (BYOK via WXT_OPENAI_API_KEY in
   // .env). Nondeterministic by nature: pass if the loop completes or hands
   // off cleanly, having spent real credits through the real usage path.
@@ -365,6 +377,293 @@ async function runGeneral() {
   return pass;
 }
 
+// ---------------------------------------------------------- collect flows ---
+function checker(name) {
+  return (label, ok, detail = '') => {
+    console.log(`[e2e] ${name}: ${label}: ${ok ? 'ok' : `FAILED ${detail}`}`);
+    if (!ok && existsSync(RESULTS)) {
+      console.log(`[e2e] ${name}: last report ${readFileSync(RESULTS, 'utf8').slice(0, 3000)}`);
+    }
+    return ok;
+  };
+}
+const failed = (res) => JSON.stringify(res ?? '').match(/"description":"([^"]*)"/)?.[1] ?? '';
+
+// Collect data on an automation, on the mock provider and the local feed:
+// the setup run finds the posts and asks for the columns → confirming saves
+// the rows (and image previews) → a later run, with 2 new posts at the top,
+// saves exactly those 2 with no model call at all.
+async function runCollect() {
+  const check = checker('collect');
+  let pass = true;
+  try {
+    if (existsSync(RESULTS)) rmSync(RESULTS);
+    await pushCommand({ kind: 'collectSetup', mode: 'mock', task: { title: 'Save the posts from this feed', site: `${HARNESS}/feed.html`, readOnly: true } });
+    const asked = await waitForReport((r) => r.run.setup && r.run.state === 'paused:input', 90_000);
+    pass = check('setup run shows the column picker', !!asked) && pass;
+    if (!asked) return false;
+    const picker = asked.steps.find((s) => s.kind === 'columns')?.picker;
+    const cand = picker?.candidates[picker.index];
+    pass = check('the picker found the posts', cand?.count >= 10 && /post/.test(cand.itemSelector), JSON.stringify(cand ?? null).slice(0, 300)) && pass;
+    pass = check('one label call, no page actions', asked.run.tokens === 3120 && !asked.steps.some((s) => s.kind === 'action'), `tokens=${asked.run.tokens}`) && pass;
+    pass = check('the task is still a draft', asked.task?.draft === true) && pass;
+
+    rmSync(RESULTS);
+    await pushCommand({ kind: 'collectConfirm', runId: asked.run.id });
+    const saved = await waitForReport((r) => r.run.id === asked.run.id && ['complete', 'stopped:stuck', 'stopped:cap'].includes(r.run.state), 120_000);
+    pass = check('confirming collects and completes', saved?.run.state === 'complete', `${saved?.run.state} ${saved?.run.error ?? ''}`) && pass;
+    if (!saved || saved.run.state !== 'complete') return false;
+    const first = saved.run.collected?.new ?? 0;
+    pass = check('saved every post on the feed, scrolling for more', first >= 26 && saved.dataset?.rowCount === first, `new=${first} rows=${saved.dataset?.rowCount}`) && pass;
+    pass = check('Collected row and Done with the table', saved.steps.some((s) => s.verb === 'Collected') &&
+      saved.steps.some((s) => s.verb === 'Done' && s.datasetId === saved.dataset?.id)) && pass;
+    pass = check('the recipe was saved on the automation', !!saved.task?.collect?.recipe && !!saved.task.collect.confirmedAt) && pass;
+    pass = check('image previews were made', saved.media > 0, `media=${saved.media}`) && pass;
+
+    rmSync(RESULTS);
+    await pushCommand({ kind: 'collectRun', taskId: saved.run.taskId, task: { site: `${HARNESS}/feed.html?new=2` } });
+    const later = await waitForReport((r) => r.run.taskId === saved.run.taskId && r.run.id !== saved.run.id &&
+      ['complete', 'stopped:stuck', 'stopped:cap'].includes(r.run.state), 90_000);
+    pass = check('the next run completes', later?.run.state === 'complete', `${later?.run.state} ${later?.run.error ?? ''}`) && pass;
+    if (later) {
+      pass = check('it saves exactly the 2 new posts', later.run.collected?.new === 2 && later.dataset?.rowCount === first + 2,
+        JSON.stringify(later.run.collected)) && pass;
+      pass = check('with no model call', (later.run.tokens ?? 0) === 0 && later.run.creditsUsed === 0, `tokens=${later.run.tokens}`) && pass;
+      pass = check('and says so', later.run.outcome === 'Saved 2 new rows.', later.run.outcome) && pass;
+      pass = check('Save turned the draft into an automation', !!later.task && !later.task.draft, `draft=${later.task?.draft}`) && pass;
+    }
+  } catch (err) {
+    console.error('[e2e] collect scenario error:', String(err));
+    pass = false;
+  } finally {
+    await pushCommand({ kind: 'stopAll' }).catch(() => {});
+  }
+  console.log(`[e2e] scenario "collect": ${pass ? 'PASS' : 'FAIL'}`);
+  return pass;
+}
+
+// Collect data in a conversation: the toggle on → the agent opens the feed →
+// the picker → a table for that instruction → Save as automation adopts it.
+async function runGeneralCollect() {
+  const check = checker('general-collect');
+  let pass = true;
+  try {
+    if (existsSync(RESULTS)) rmSync(RESULTS);
+    await pushCommand({ kind: 'generalStart', mode: 'mock', collect: true, readOnly: true, instruction: `save the posts on ${HARNESS}/feed.html` });
+    const asked = await waitForReport((r) => r.run.kind === 'general' && r.run.state === 'paused:input', 90_000);
+    pass = check('opens the feed and shows the picker', !!asked && asked.steps.some((s) => s.kind === 'columns') &&
+      asked.steps.some((s) => s.verb === 'Navigated')) && pass;
+    if (!asked) return false;
+
+    rmSync(RESULTS);
+    await pushCommand({ kind: 'collectConfirm', runId: asked.run.id });
+    const done = await waitForReport((r) => r.run.id === asked.run.id && r.run.state === 'complete', 120_000);
+    pass = check('confirming saves a table for the instruction', !!done?.dataset && done.dataset.taskId === '' &&
+      /^conv:/.test(done.dataset.id) && done.dataset.rowCount > 0, JSON.stringify(done?.dataset ?? null).slice(0, 200)) && pass;
+    if (!done?.dataset) return false;
+    const doneRow = done.steps.find((s) => s.verb === 'Done');
+    pass = check('the Done row points at the table', doneRow?.datasetId === done.dataset.id) && pass;
+    pass = check('and counts the instruction\'s tokens across the picker pause', (doneRow?.tokens ?? 0) >= 3120, `tokens=${doneRow?.tokens}`) && pass;
+
+    const id = 'e2e-saved-from-conversation';
+    const res = await pushCommand({ kind: 'saveTask', task: {
+      id, title: 'Posts from the feed', site: `${HARNESS}/feed.html`, readOnly: true, maxSteps: 25,
+      allowNewTabs: false, allowOffOrigin: false, allowIframes: true, schedule: null, createdAt: Date.now(),
+      collect: { enabled: true, datasetId: done.dataset.id, maxNewPerRun: 50 },
+    } });
+    const out = unwrap(res);
+    pass = check('Save as automation adopts the table and its recipe', !!out?.task?.collect?.recipe &&
+      out?.table?.taskId === id, failed(res) || JSON.stringify(out ?? null).slice(0, 300)) && pass;
+  } catch (err) {
+    console.error('[e2e] general-collect scenario error:', String(err));
+    pass = false;
+  } finally {
+    await pushCommand({ kind: 'stopAll' }).catch(() => {});
+  }
+  console.log(`[e2e] scenario "general-collect": ${pass ? 'PASS' : 'FAIL'}`);
+  return pass;
+}
+
+// The conversation limit, set low: the conversation is archived once it has
+// used it, and a new instruction is refused.
+async function runLimit() {
+  const check = checker('limit');
+  let pass = true;
+  try {
+    await pushCommand({ kind: 'setSetting', setting: 'guardrails', value: {
+      readOnly: true, maxSteps: 50, allowNewTabs: false, allowOffOrigin: false, allowIframes: true,
+      neverSendDomains: [], conversationTokenLimit: 20000,
+    } });
+    if (existsSync(RESULTS)) rmSync(RESULTS);
+    await pushCommand({ kind: 'generalStart', mode: 'mock', readOnly: false, instruction: `go to ${HARNESS}/spike.html and download invoices` });
+    const archived = await waitForReport((r) => r.run.kind === 'general' && r.run.archived === true, 90_000, true);
+    pass = check('archived at the limit', !!archived && archived.run.state === 'complete' &&
+      archived.steps.some((s) => s.verb === 'Archived'), archived?.run.state) && pass;
+    if (!archived) return false;
+    pass = check('it stopped spending there', archived.run.tokens < 20000 + 9060, `tokens=${archived.run.tokens}`) && pass;
+    const res = await pushCommand({ kind: 'generalSend', runId: archived.run.id, text: 'one more thing' });
+    pass = check('a new instruction is refused', /token limit/.test(failed(res)), failed(res) || JSON.stringify(res)) && pass;
+  } catch (err) {
+    console.error('[e2e] limit scenario error:', String(err));
+    pass = false;
+  } finally {
+    await pushCommand({ kind: 'setSetting', setting: 'guardrails', value: {
+      readOnly: true, maxSteps: 50, allowNewTabs: false, allowOffOrigin: false, allowIframes: true,
+      neverSendDomains: [], conversationTokenLimit: 500000,
+    } }).catch(() => {});
+    await pushCommand({ kind: 'stopAll' }).catch(() => {});
+  }
+  console.log(`[e2e] scenario "limit": ${pass ? 'PASS' : 'FAIL'}`);
+  return pass;
+}
+
+// ------------------------------------------------------------ screenshots ---
+// Opens extension pages as tabs at a fixed size, in dark mode, and saves what
+// they show. The side panel page renders whichever run panel.currentRunId
+// names, so each shot points it at the run first.
+const SHOTS = resolve(process.env.E2E_SHOTS ?? 'e2e-shots');
+
+async function extensionOrigin() {
+  const { target } = await findExtensionTarget();
+  // Node's URL reports origin "null" for chrome-extension: addresses.
+  const u = new URL(target.url);
+  return `${u.protocol}//${u.host}`;
+}
+
+async function openPage(url, width, height) {
+  const t = await fetch(`${CDP}/json/new?about:blank`, { method: 'PUT' }).then((r) => r.json());
+  const ws = new WebSocket(t.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  let seq = 0;
+  const waiting = new Map();
+  const problems = [];
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m.result ?? m.error); waiting.delete(m.id); }
+    if (m.method === 'Runtime.exceptionThrown') problems.push(JSON.stringify(m.params.exceptionDetails).slice(0, 500));
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
+      problems.push(m.params.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 500));
+    }
+    if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') problems.push(`${m.params.entry.text} ${m.params.entry.url ?? ''}`.slice(0, 500));
+  };
+  const call = (method, params = {}) => new Promise((res) => {
+    const id = ++seq;
+    waiting.set(id, res);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await call('Runtime.enable');
+  await call('Log.enable');
+  const nav = await call('Page.navigate', { url });
+  if (nav?.errorText || nav?.message) throw new Error(`could not open ${url}: ${nav.errorText ?? nav.message}`);
+  return {
+    call,
+    problems,
+    // Dev builds load their modules from the WXT dev server: wait for React
+    // to have drawn something, not for a fixed time.
+    rendered: async () => {
+      for (let i = 0; i < 60; i++) {
+        const r = await call('Runtime.evaluate', { expression: "document.getElementById('root')?.innerText.trim().length ?? 0", returnByValue: true });
+        if ((r?.result?.value ?? 0) > 0) return true;
+        await sleep(500);
+      }
+      return false;
+    },
+    close: async () => { ws.close(); await fetch(`${CDP}/json/close/${t.id}`).catch(() => {}); },
+  };
+}
+
+async function shoot(url, name, { width = 1040, height = 900, runId } = {}) {
+  const page = await openPage(url, width, height);
+  try {
+    if (!(await page.rendered())) throw new Error(`${name}: the page never rendered`);
+    if (runId) {
+      await page.call('Runtime.evaluate', {
+        expression: `chrome.storage.session.set({ 'panel.currentRunId': ${JSON.stringify(runId)} })`, awaitPromise: true,
+      });
+      await page.call('Page.reload');
+      await sleep(500);
+      if (!(await page.rendered())) throw new Error(`${name}: the page never rendered after reload`);
+    }
+    await sleep(800); // live queries settle
+    if (page.problems.length > 0) console.log(`[e2e] ${name} page errors:\n  ${page.problems.join('\n  ')}`);
+    const r = await page.call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
+    writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(r.data, 'base64'));
+    console.log(`[e2e] shot ${name}.png`);
+  } finally {
+    await page.close();
+  }
+}
+
+async function runShots() {
+  mkdirSync(SHOTS, { recursive: true });
+  const ext = await extensionOrigin();
+  const panel = `${ext}/sidepanel.html`;
+  const tasks = `${ext}/tasks.html`;
+  const guardrails = (limit) => ({
+    readOnly: true, maxSteps: 50, allowNewTabs: false, allowOffOrigin: false, allowIframes: true,
+    neverSendDomains: [], conversationTokenLimit: limit,
+  });
+  try {
+    // An automation's setup: the picker, Compose while it waits, then done.
+    if (existsSync(RESULTS)) rmSync(RESULTS);
+    const setup = unwrap(await pushCommand({ kind: 'collectSetup', mode: 'mock', task: { title: 'Save the posts from this feed', site: `${HARNESS}/feed.html`, readOnly: true } }));
+    const asked = await waitForReport((r) => r.run.setup && r.run.state === 'paused:input', 90_000);
+    if (!asked) throw new Error('no picker');
+    await shoot(panel, '01-setup-picker', { width: 360, height: 1000, runId: asked.run.id });
+    await shoot(`${tasks}#compose/${setup.taskId}`, '02-compose-while-picking', { height: 1100 });
+    rmSync(RESULTS);
+    await pushCommand({ kind: 'collectConfirm', runId: asked.run.id });
+    const saved = await waitForReport((r) => r.run.id === asked.run.id && r.run.state === 'complete', 120_000);
+    if (!saved) throw new Error('setup did not complete');
+    await shoot(panel, '03-setup-done', { width: 360, height: 800, runId: saved.run.id });
+    await shoot(`${tasks}#compose/${setup.taskId}`, '04-compose-confirmed', { height: 1000 });
+
+    // A later run: two new posts, then the card, the Data tab and the panel.
+    rmSync(RESULTS);
+    await pushCommand({ kind: 'collectRun', taskId: setup.taskId, task: { site: `${HARNESS}/feed.html?new=2` } });
+    const later = await waitForReport((r) => r.run.taskId === setup.taskId && r.run.id !== saved.run.id && r.run.state === 'complete', 90_000);
+    if (later) await shoot(panel, '05-later-run', { width: 360, height: 800, runId: later.run.id });
+    await shoot(tasks, '06-cards', { height: 900 });
+    await shoot(`${tasks}#automation/${setup.taskId}/data`, '07-data-tab', { height: 1200 });
+    await shoot(`${tasks}#automation/${setup.taskId}`, '08-runs-tab', { height: 1200 });
+
+    // General: the picker in a conversation, then its Done row with the table.
+    rmSync(RESULTS);
+    await pushCommand({ kind: 'generalStart', mode: 'mock', collect: true, readOnly: true, instruction: `save the posts on ${HARNESS}/feed.html` });
+    const gAsked = await waitForReport((r) => r.run.kind === 'general' && r.run.state === 'paused:input', 90_000);
+    if (gAsked) {
+      await shoot(panel, '09-general-picker', { width: 360, height: 1100, runId: gAsked.run.id });
+      rmSync(RESULTS);
+      await pushCommand({ kind: 'collectConfirm', runId: gAsked.run.id });
+      const gDone = await waitForReport((r) => r.run.id === gAsked.run.id && r.run.state === 'complete', 120_000);
+      if (gDone) {
+        await shoot(panel, '10-general-done', { width: 360, height: 900, runId: gDone.run.id });
+        // Close to the limit: the meter and the notice.
+        await pushCommand({ kind: 'setSetting', setting: 'guardrails', value: guardrails(Math.round((gDone.run.tokens ?? 0) / 0.86)) });
+        await shoot(panel, '11-general-near-limit', { width: 360, height: 900, runId: gDone.run.id });
+        if (gDone.dataset) await shoot(`${tasks}#data/${encodeURIComponent(gDone.dataset.id)}`, '12-conversation-table', { height: 1100 });
+      }
+    }
+
+    // Archived at the limit.
+    await pushCommand({ kind: 'setSetting', setting: 'guardrails', value: guardrails(20000) });
+    rmSync(RESULTS);
+    await pushCommand({ kind: 'generalStart', mode: 'mock', readOnly: false, instruction: `go to ${HARNESS}/spike.html and download invoices` });
+    const archived = await waitForReport((r) => r.run.kind === 'general' && r.run.archived === true, 90_000, true);
+    if (archived) await shoot(panel, '13-archived', { width: 360, height: 900, runId: archived.run.id });
+    await shoot(`${ext}/options.html#guardrails`, '14-settings-guardrails', { height: 900 });
+    return true;
+  } catch (err) {
+    console.error('[e2e] shots error:', String(err));
+    return false;
+  } finally {
+    await pushCommand({ kind: 'setSetting', setting: 'guardrails', value: guardrails(500000) }).catch(() => {});
+    await pushCommand({ kind: 'stopAll' }).catch(() => {});
+  }
+}
+
 // ---------------------------------------------------------- hosted flow ---
 // Full M6 path against the local backend: device-code sign-in → hosted proxy
 // run → exact debit → out-of-credits → top-up → resume → complete.
@@ -491,6 +790,14 @@ try {
       allPass = (await runHosted()) && allPass;
     } else if (name === 'general') {
       allPass = (await runGeneral()) && allPass;
+    } else if (name === 'collect') {
+      allPass = (await runCollect()) && allPass;
+    } else if (name === 'general-collect') {
+      allPass = (await runGeneralCollect()) && allPass;
+    } else if (name === 'limit') {
+      allPass = (await runLimit()) && allPass;
+    } else if (name === 'shots') {
+      allPass = (await runShots()) && allPass;
     } else {
       allPass = (await runScenario(name)) && allPass;
     }

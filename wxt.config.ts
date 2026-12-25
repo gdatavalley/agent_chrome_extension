@@ -28,7 +28,7 @@ export default defineConfig({
     minimum_chrome_version: '116',
     permissions: [
       'debugger', 'sidePanel', 'storage', 'unlimitedStorage',
-      'tabs', 'scripting', 'offscreen', 'alarms', 'notifications',
+      'tabs', 'offscreen', 'alarms', 'notifications',
     ],
     host_permissions: isDev ? ['http://localhost/*', 'https://api.openai.com/*'] : [],
     optional_host_permissions: ['https://*/*', 'http://localhost/*'],

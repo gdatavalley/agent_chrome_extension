@@ -10,6 +10,7 @@ import { approvedOrigins } from '../../src/shared/origins';
 import { isLive } from '../../src/shared/run-stats';
 import { openPanel, watchRun } from '../../src/ui/panel';
 import { relTime } from '../../src/ui/shared';
+import { COLLECT_INFO_GENERAL, InfoButton } from '../../src/ui/InfoButton';
 import type { Run } from '../../src/shared/types';
 
 // Granted host permissions, minus model providers — the count the agent can
@@ -37,6 +38,9 @@ export function GeneralSection({ runs, status }: { runs: Run[]; status: string }
   // Off by default: a conversation is you at the keyboard, and approvals stay
   // on regardless (gates are enforced in code, not by this toggle).
   const [readOnly, setReadOnly] = useState(false);
+  // Collect data: what this conversation is asked for is saved into a table.
+  const [collect, setCollect] = useState(false);
+  const [info, setInfo] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [showAll, setShowAll] = useState(false);
@@ -60,7 +64,7 @@ export function GeneralSection({ runs, status }: { runs: Run[]; status: string }
     // and the offscreen handshake, which can outlast the click's activation.
     await openPanel();
     try {
-      const out = await send<{ runId: string }>({ type: 'general:start', instruction: text, readOnly });
+      const out = await send<{ runId: string }>({ type: 'general:start', instruction: text, readOnly, collect });
       await send({ type: 'panel:watch', runId: out.runId });
       setDraft('');
     } catch (err) {
@@ -134,10 +138,22 @@ export function GeneralSection({ runs, status }: { runs: Run[]; status: string }
               ><span className="toggle__knob" /></button>
               <span>Read only — {readOnly ? 'on' : 'off'}</span>
             </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--ink-60)' }}>
+              <button
+                className={`toggle${collect ? ' toggle--on' : ''}`}
+                aria-pressed={collect}
+                aria-label="Collect data"
+                onClick={() => setCollect(!collect)}
+                style={{ border: 'none' }}
+              ><span className="toggle__knob" /></button>
+              <span>Collect data — {collect ? 'on' : 'off'}</span>
+              <InfoButton open={info} label="What Collect data does" onClick={() => setInfo(!info)} />
+            </span>
           </div>
           <button className="btn btn--solid" style={{ padding: '0 14px' }} disabled={starting} onClick={() => void start()}>Start</button>
         </div>
       </div>
+      {info && <p className="prose" style={{ margin: 0, maxWidth: '62ch', color: 'var(--ink-60)', lineHeight: 1.65 }}>{COLLECT_INFO_GENERAL}</p>}
       {notice && <div className="alert">{notice}</div>}
 
       {conversations.length > 0 && (
@@ -218,6 +234,7 @@ function ConversationState({ run }: { run: Run }) {
   }
   const when = relTime(run.lastActivityAt ?? run.endedAt ?? run.startedAt);
   const steps = `${run.stepCount} step${run.stepCount === 1 ? '' : 's'}`;
+  if (run.archived) return meta(`Archived  ${steps}  ${when}`);
   if (run.state === 'complete') return meta(`Done  ${steps}  ${when}`);
   if (run.state === 'stopped:stuck') return meta(`Stuck  ${steps}  ${when}`);
   if (run.state === 'stopped:user') return meta(`Stopped  ${steps}  ${when}`);

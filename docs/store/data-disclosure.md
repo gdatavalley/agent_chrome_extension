@@ -8,7 +8,7 @@ Review against the code before submitting.
 |---|---|---|
 | Collects user data? | **Yes** (hosted mode); limited (BYOK) | Be precise — the form's categories matter |
 | Personally identifiable info (email) | Yes — account email, hosted mode only | For authentication and billing |
-| Website content (page text, etc.) | **Yes — processed, not stored** | Hosted mode: in transit to the model provider; never logged. BYOK: never touches our servers |
+| Website content (page text, etc.) | **Yes — processed; stored only on the device, and only when the user turns on Collect data** | Hosted mode: in transit to the model provider; never logged. BYOK: never touches our servers. Collect data: the items the user chose to save (text, links, 160 px image previews) are kept in the extension's local database and never sent to our servers. While the user picks the columns, a few redacted sample values per field go to the model provider once, like any other step. Confirm how the dashboard form treats local-only storage before submitting |
 | Browsing history | No | Runs touch only tabs the user started a task on |
 | User activity (clicks etc.) | Metadata only — step counts, credits, latency | Never page content |
 | Location | No | |

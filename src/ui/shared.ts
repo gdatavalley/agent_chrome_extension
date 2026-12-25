@@ -128,9 +128,4 @@ export function creditSubline(
   return tasksLeftEstimate(remaining, meter);
 }
 
-export function scheduleLabel(task: Task): string {
-  if (!task.schedule) return 'manual';
-  const days = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
-  const names = task.schedule.days.map((d) => days[d]).join(', ');
-  return `${names} ${task.schedule.time}`;
-}
+export { EVERY_DAY, WEEKDAYS, sameDays, scheduleLabel } from '../shared/schedule';

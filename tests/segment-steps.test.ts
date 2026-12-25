@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { foldSegment, instructionFor, segmentSteps } from '../src/ui/segments';
+import { columnsRow, foldSegment, instructionFor, segmentSteps } from '../src/ui/segments';
 import type { Step } from '../src/shared/types';
 
 let id = 0;
@@ -68,5 +68,24 @@ describe('instructionFor', () => {
     expect(instructionFor(steps, steps[2]!.id!)?.note).toBe('first');
     expect(instructionFor(steps, steps[5]!.id!)?.note).toBe('second');
     expect(instructionFor(steps, 99_999)).toBeUndefined();
+  });
+});
+
+describe('columnsRow', () => {
+  const picker = (extra: Record<string, unknown> = {}) => step({
+    kind: 'columns', verb: 'Choose the columns',
+    picker: {
+      candidates: [{ itemSelector: 'div.post', count: 26, fields: [] }],
+      index: 0, labels: null, passed: [], pageUrl: 'https://s/', ...extra,
+    },
+  });
+
+  it('says what was found and what the user did with it', () => {
+    expect(columnsRow(picker())).toEqual({ verb: 'Found', target: '26 items', note: 'waiting for you to choose the columns' });
+    expect(columnsRow(picker({ decision: { kind: 'confirm', columns: [{ field: 'f1', name: 'A' }, { field: 'f2', name: 'B' }] }, handled: true })).note)
+      .toBe('2 columns confirmed');
+    expect(columnsRow(picker({ decision: { kind: 'next' }, handled: true })).note).toBe('tried the next match');
+    expect(columnsRow(picker({ decision: { kind: 'hint', hint: 'comments' }, handled: true })).note).toBe('looked for \u201ccomments\u201d');
+    expect(columnsRow(picker({ handled: true })).note).toBe('replaced by a new instruction');
   });
 });

@@ -8,13 +8,18 @@
 //   "[type] ..."   → attempts to type (read-only block path)
 //   "[offsite] ..." → first navigates off the automation's sites (allowlist block)
 // General conversations (prompt.general) follow generalPlan below.
+// Collect data (prompt.collect): answers "collect" once the page has items,
+// and label calls name each field after its kind (see mockLabel).
 // Anything else runs the default plan: dismiss overlays, click something
 // matching the task words, paginate once, done.
-import type { Provider, CallArgs } from '../router';
-import type { ModelResult } from '../schemas';
+import type { Provider, CallArgs, LabelCallArgs } from '../router';
+import type { LabelAction, LabelResult, ModelResult } from '../schemas';
 import type { AgentAction } from '../schemas';
+import type { Candidate, FieldKind } from '../../shared/types';
+import { pickKey } from '../../collect/recipe';
 
 const USAGE = { prompt_tokens: 9000, completion_tokens: 60 };
+const LABEL_USAGE = { prompt_tokens: 3000, completion_tokens: 120 };
 
 function findIndex(menu: string, re: RegExp): number | null {
   for (const line of menu.split('\n')) {
@@ -40,7 +45,9 @@ export function mockProvider(): Provider {
       const { menu, taskTitle, history } = args.prompt;
       let action: AgentAction;
 
-      if (args.prompt.general) {
+      if (args.prompt.collect) {
+        action = collectPlan(menu, taskTitle, history);
+      } else if (args.prompt.general) {
         action = generalPlan(menu, taskTitle, history);
       } else if (taskTitle.startsWith('[stuck]')) {
         action = n < 2
@@ -75,7 +82,52 @@ export function mockProvider(): Provider {
 
       return { action, usage: { ...USAGE } };
     },
+    label: async (args: LabelCallArgs): Promise<LabelResult> => ({
+      label: mockLabel(args.label.candidates, args.label.passed ?? [], args.label.columns),
+      usage: { ...LABEL_USAGE },
+    }),
   };
+}
+
+// Collect data: open the first URL of the instruction on a blank tab, then
+// say the items are here.
+function collectPlan(menu: string, instruction: string, history: string[]): AgentAction {
+  const blank = !menu.split('\n').some((line) => /^\d+\.\s/.test(line));
+  const url = instruction.match(/https?:\/\/[^\s"')]+/)?.[0];
+  const lastYou = history.map((h) => h.startsWith('You: ')).lastIndexOf(true);
+  const navigated = history.slice(lastYou + 1).some((h) => /^\d+\. Navigated /.test(h));
+  if (blank && url && !navigated) return { action: 'navigate', url };
+  return { action: 'collect' };
+}
+
+const KIND_NAMES: Record<FieldKind, string> = {
+  text: 'Text', link: 'Link', image: 'Image', video: 'Video', date: 'Date', number: 'Number',
+};
+
+// "Text", "Text 2", "Link"… in field order: the same page always gets the
+// same names, which is what a repair call matches on.
+function kindNames(cand: Candidate): string[] {
+  const seen: Record<string, number> = {};
+  return cand.fields.map((f) => {
+    const base = KIND_NAMES[f.kind];
+    seen[base] = (seen[base] ?? 0) + 1;
+    return seen[base] > 1 ? `${base} ${seen[base]}` : base;
+  });
+}
+
+// The first list the user hasn't passed over; every field named after its
+// kind; the key code would pick on its own. Repair keeps the names asked for.
+function mockLabel(cands: Candidate[], passed: number[], columns?: string[]): LabelAction {
+  let list = 1;
+  while (passed.includes(list)) list++;
+  const cand = cands[list - 1];
+  if (!cand) return { action: 'label', list: 0, fields: [], key: null };
+  const names = kindNames(cand);
+  const fields = cand.fields
+    .map((f, i) => ({ field: f.id, name: names[i]!, keep: true }))
+    .filter((f) => !columns || columns.includes(f.name));
+  const key = pickKey(cand, null);
+  return { action: 'label', list, fields, key };
 }
 
 // General conversations. The latest instruction drives it; the history since

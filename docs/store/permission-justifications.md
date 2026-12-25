@@ -32,22 +32,18 @@ survive browser restarts and resume where they stopped.
 
 ## unlimitedStorage
 
-Page-structure memory and the complete run audit log exceed the 10MB
-`storage.local` quota over time. All data stays on the user's machine and is
-viewable, exportable, and deletable in Settings → Your data.
+Page-structure memory, the complete run audit log and, when the user turns on
+Collect data, the rows and small image previews they chose to save exceed the
+10MB `storage.local` quota over time. All data stays on the user's machine.
+Collected data is viewable, exportable (CSV, Excel, ZIP of previews) and
+deletable from the automation's Data tab, and deleting the automation deletes
+it.
 
 ## tabs
 
 Each run operates in its own tab. The extension opens a tab when a task
 starts, and the kill switch / stop control closes or releases it when the
 user stops a run.
-
-## scripting
-
-Read-only page-state checks (did the table load, did the toast appear) are
-injected on demand into tabs that already have an active run. There are no
-static content scripts and nothing is injected without an active task and a
-granted site.
 
 ## offscreen
 

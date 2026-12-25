@@ -17,13 +17,23 @@ import { originAllowed, originKey, displayOrigin } from '../shared/origins';
 import { findConflict } from '../shared/concurrency';
 import { CREDIT_CAP_NOTE, STEP_LIMIT_PREFIX } from '../shared/run-stats';
 import {
-  DEFAULT_GUARDRAILS,
-  type BillingTier, type CachedSequence, type Gate, type Run, type RunState, type Step, type Task,
+  conversationLimit, DEFAULT_GUARDRAILS,
+  type BillingTier, type CachedSequence, type Gate, type GuardrailDefaults, type LabelAnswer,
+  type PickerDecision, type PickerState, type Recipe, type Run, type RunState, type Step, type Task,
 } from '../shared/types';
 import type { Provider } from '../llm/router';
 import { PausedError } from '../llm/router';
 import type { AgentAction, ModelResult } from '../llm/schemas';
+import type { LabelInput } from '../llm/prompts';
 import type { ModelConfig } from '../shared/types';
+import { clearOutline, detectLists, extractRows, outlineItem, revealLast } from '../collect/extract';
+import { DEFAULT_COLLECT_LIMITS, RowCollector, type CollectedRow } from '../collect/dedupe';
+import { checkHealth } from '../collect/health';
+import { alignColumnIds, buildRecipe, columnNames, labelNames, repairRecipe } from '../collect/recipe';
+import { automationDatasetId, conversationDatasetId, ensureDataset, knownKeys, saveRows } from '../collect/store';
+import { capturePreviews } from '../collect/media';
+import { restrictedReminder, restrictedSite } from '../collect/restricted';
+import { formatTokens } from '../collect/limit';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -55,6 +65,13 @@ export class AgentLoop {
   // current instruction's spend started (for its Done row and credit cap).
   private seenInstructions = new Set<number>();
   private segmentStart: { credits: number; tokens: number };
+  // Collect data. Automations: the task's toggle. General: the toggle as it
+  // was when the instruction being handled was sent.
+  private collecting = false;
+  private instructionId: number | null = null; // General: the instruction being handled
+  private needsRepair = false; // the saved recipe didn't read this page
+  private healthReason = '';
+  private guardrails: GuardrailDefaults = DEFAULT_GUARDRAILS;
 
   private constructor(
     private run: Run,
@@ -62,6 +79,7 @@ export class AgentLoop {
     private deps: LoopDeps,
   ) {
     this.segmentStart = { credits: run.creditsUsed, tokens: run.tokens ?? 0 };
+    if (run.kind !== 'general') this.collecting = !!task.collect?.enabled;
   }
 
   // Fresh run or resume from checkpoint (§2.2) — history is rebuilt from the
@@ -90,10 +108,18 @@ export class AgentLoop {
     // A conversation's history is everything said and done, in order.
     const rows = await db.steps.where('runId').equals(this.run.id).sortBy('id');
     this.history = [];
+    let latest: Step | undefined;
     for (const s of rows) {
       if (s.kind === 'instruction') {
+        latest = s;
         if (s.id != null) this.seenInstructions.add(s.id);
         this.history.push(`You: ${s.note ?? ''}`);
+        this.collecting = !!s.collect;
+        this.instructionId = s.id ?? null;
+      } else if (s.kind === 'columns') {
+        this.history.push('Asked the user to confirm the columns');
+      } else if (s.kind === 'info' && s.verb === 'Collected') {
+        this.history.push(`Collected: ${s.note ?? ''}`);
       } else if (s.kind === 'action') {
         this.history.push(`${s.n}. ${s.verb}${s.target ? ` ${s.target}` : ''}`);
       } else if (s.kind === 'system' && s.verb === 'Done') {
@@ -104,6 +130,7 @@ export class AgentLoop {
         this.history.push(`· Blocked: ${s.note ?? ''}`);
       }
     }
+    await this.restoreSegmentStart(latest);
   }
 
   abort(): void {
@@ -135,6 +162,7 @@ export class AgentLoop {
     if (run.tabId == null) throw new Error('run has no tab');
 
     const guardrails = await getSetting('guardrails', DEFAULT_GUARDRAILS);
+    this.guardrails = guardrails;
     if (run.state === 'queued' || run.state === 'planning') {
       // What ran this, under which rules — recorded once, at the start, so the
       // run history can explain an old run after Settings change.
@@ -164,13 +192,26 @@ export class AgentLoop {
     }
     if (await this.parkIfOffList(perception.url)) return;
 
+    if (run.stepCount === 0 && !this.general) {
+      this.startFingerprint = fingerprint(perception.url, perception.roleDepths);
+    }
+
+    // Collect data: act on what the column picker said, read the page with
+    // the saved recipe (no model call), or find the list on the start page.
+    if (this.collecting || this.general) {
+      if ((await this.collectEntry(perception)) === 'stop') return;
+    }
+
     // Tier 1 (§3.1): replay a remembered path for this exact page shape —
     // zero model calls. Anything breaking falls through to tier 2 with the
     // partial path visible in the history. Conversations have no saved path.
     if (run.stepCount === 0 && !this.general) {
-      this.startFingerprint = fingerprint(perception.url, perception.roleDepths);
       const replayed = await this.tryReplay(perception);
       if (replayed === 'done') return;
+      if (replayed === 'replayed') {
+        perception = await this.perceiveSettled(run.tabId);
+        if ((await this.afterReplay(perception)) === 'stop') return;
+      }
     }
 
     if (run.state !== 'running') await this.transition('running');
@@ -189,21 +230,36 @@ export class AgentLoop {
         return this.stop('stopped:cap', CREDIT_CAP_NOTE);
       }
 
+      // A conversation that has used its token limit is archived before it
+      // spends more: the step in flight has finished by now.
+      if (this.overLimit()) return this.archive();
+
       // 1–2. Perceive → prompt (§2.4). Page state goes last (§7.5).
       const result = await this.callModel(perception);
       if (!result) return; // paused — state + checkpoint already written
 
       const action = result.action;
-      this.run.creditsUsed += creditsFor(result.usage, this.deps.model);
-      this.run.tokens = (this.run.tokens ?? 0) + result.usage.prompt_tokens + result.usage.completion_tokens;
-      this.run.costUsd = (this.run.costUsd ?? 0) + usdFor(result.usage, this.deps.model);
-      await this.meterUsage(result);
+      await this.account(result.usage);
+
+      // Collect data: the items are on this page. In an automation that
+      // collects, "done" means the same thing — it has nothing else to do.
+      if (action.action === 'collect' || (action.action === 'done' && this.collecting && !this.general)) {
+        if (!this.collecting) {
+          await this.collectMiss('Collect data is off, so there is nothing to collect into', perception);
+        } else {
+          const next = this.needsRepair ? await this.repair() : await this.offerPicker(perception);
+          if (next === 'stop') return;
+        }
+        if (await this.maybeHandOff(run)) return;
+        perception = await this.perceiveSettled(run.tabId);
+        continue;
+      }
 
       if (action.action === 'done') {
         await this.complete(action);
         // An instruction that arrived while the model was answering the
         // previous one: carry on instead of ending the conversation.
-        if (this.general && (await this.hasNewInstruction())) {
+        if (this.general && !this.run.archived && (await this.hasNewInstruction())) {
           this.run.endedAt = undefined;
           await this.transition('running');
           continue;
@@ -345,6 +401,17 @@ export class AgentLoop {
 
   // Changing course mid-run: the newest instruction becomes the goal, every
   // new one goes into the history, and the failure record starts over.
+  // Where the current instruction's spend starts: as stored on its row, or,
+  // the first time the loop sees it, now (and stored for later resumes).
+  private async restoreSegmentStart(instruction: Step | undefined): Promise<void> {
+    if (!instruction) return;
+    if (instruction.segmentStart) {
+      this.segmentStart = instruction.segmentStart;
+    } else if (instruction.id != null) {
+      await db.steps.update(instruction.id, { segmentStart: this.segmentStart });
+    }
+  }
+
   private async pickUpInstructions(): Promise<void> {
     const fresh = await this.unseenInstructions();
     if (fresh.length === 0) return;
@@ -352,9 +419,13 @@ export class AgentLoop {
       this.seenInstructions.add(s.id!);
       this.history.push(`You: ${s.note ?? ''}`);
     }
-    this.task = { ...this.task, title: fresh[fresh.length - 1]!.note ?? this.task.title };
+    const latest = fresh[fresh.length - 1]!;
+    this.task = { ...this.task, title: latest.note ?? this.task.title };
+    this.collecting = !!latest.collect;
+    this.instructionId = latest.id ?? null;
     this.escalation = new Escalation();
     this.segmentStart = { credits: this.run.creditsUsed, tokens: this.run.tokens ?? 0 };
+    if (latest.id != null) await db.steps.update(latest.id, { segmentStart: this.segmentStart });
   }
 
   private async ask(action: Extract<AgentAction, { action: 'ask' }>): Promise<void> {
@@ -453,6 +524,7 @@ export class AgentLoop {
           origins: run.origins,
           maxSteps: task.maxSteps,
           general: this.general,
+          collect: this.collecting,
           history: this.history,
           failureRecord: this.escalation.failurePrompt(),
           menu: redactText(perception.menu),
@@ -485,7 +557,7 @@ export class AgentLoop {
   // cached step is verified against the LIVE menu — expected role AND
   // accessible name — before it executes. One mismatch invalidates and we
   // re-observe at tier 2.
-  private async tryReplay(perception: Perception): Promise<'done' | 'failed' | 'none'> {
+  private async tryReplay(perception: Perception): Promise<'done' | 'replayed' | 'failed' | 'none'> {
     const entry = await db.pageMemory.get(this.startFingerprint);
     if (!entry || entry.ttl < Date.now()) return 'none';
     const seq = entry.successes.find((s) => this.ownsSequence(s));
@@ -532,6 +604,8 @@ export class AgentLoop {
       perception = await this.perceiveSettled(tabId);
     }
 
+    // Collecting: the path only leads to the list; reading it comes next.
+    if (this.collecting) return 'replayed';
     await this.complete({ action: 'done', outcome: seq.outcome, files: seq.files });
     return 'done';
   }
@@ -633,7 +707,10 @@ export class AgentLoop {
     }
   }
 
-  private async complete(action: Extract<AgentAction, { action: 'done' }>): Promise<void> {
+  private async complete(
+    action: Extract<AgentAction, { action: 'done' }>,
+    extra: { datasetId?: string } = {},
+  ): Promise<void> {
     this.run.stepCount += 1;
     this.run.outcome = action.outcome;
     this.run.files = action.files;
@@ -644,11 +721,13 @@ export class AgentLoop {
       await this.row('system', 'Done', {
         note: action.outcome,
         tokens: (this.run.tokens ?? 0) - this.segmentStart.tokens,
+        datasetId: extra.datasetId,
       });
+      if (this.overLimit()) return this.archive();
       await this.stop('complete');
       return;
     }
-    await this.row('system', 'Done', { note: action.outcome });
+    await this.row('system', 'Done', { note: action.outcome, datasetId: extra.datasetId });
     await this.saveSuccesses(action);
     await this.stop('complete');
     await this.updateMeterOnComplete();
@@ -702,13 +781,18 @@ export class AgentLoop {
   }
 
   private async row(
-    kind: 'action' | 'failure' | 'info' | 'gate' | 'system' | 'question',
+    kind: 'action' | 'failure' | 'info' | 'gate' | 'system' | 'question' | 'columns',
     verb: string,
-    extra: { target?: string; ref?: string; note?: string; options?: string[]; tokens?: number } = {},
+    extra: {
+      target?: string; ref?: string; note?: string; options?: string[]; tokens?: number;
+      picker?: PickerState; datasetId?: string;
+    } = {},
   ): Promise<void> {
-    // Actions, Done and questions already incremented stepCount; failures
-    // refer to the upcoming step; info rows carry no number.
-    const counted = kind === 'action' || kind === 'system' || kind === 'question';
+    // Actions, Done, questions and column pickers already incremented
+    // stepCount; failures refer to the upcoming step; info rows carry no
+    // number, and neither does Archived, which isn't a step.
+    const counted = (kind === 'action' || kind === 'system' || kind === 'question' || kind === 'columns') &&
+      !(kind === 'system' && verb === 'Archived');
     const n = counted ? this.run.stepCount : kind === 'failure' ? this.run.stepCount + 1 : 0;
     await db.steps.add({
       runId: this.run.id,
@@ -722,6 +806,8 @@ export class AgentLoop {
       note: extra.note,
       options: extra.options,
       tokens: extra.tokens,
+      picker: extra.picker,
+      datasetId: extra.datasetId,
     });
     this.run.lastActivityAt = Date.now();
     await db.runs.update(this.run.id, {
@@ -731,6 +817,321 @@ export class AgentLoop {
       costUsd: this.run.costUsd,
       lastActivityAt: this.run.lastActivityAt,
     });
+  }
+
+  // ---------------------------------------------------------- collect data ---
+
+  // Where a run that collects starts. 'stop' when it has finished or paused.
+  private async collectEntry(perception: Perception): Promise<'stop' | 'drive'> {
+    const pending = await this.pendingPicker();
+    if (pending) {
+      const decision = pending.picker!.decision;
+      if (decision) return this.onPickerDecision(pending, decision);
+      // Resumed with no answer to the picker: a newer instruction replaces it.
+      if (this.general) {
+        await this.markHandled(pending);
+        await clearOutline(this.run.id, this.run.tabId!).catch(() => false);
+        return 'drive';
+      }
+      await this.pause('paused:input');
+      return 'stop';
+    }
+    if (this.general || this.run.stepCount > 0) return 'drive';
+    if (!this.collecting) return 'drive';
+
+    const recipe = this.task.collect?.recipe;
+    if (recipe && !this.run.setup) {
+      if ((await this.collectWithRecipe(recipe)) === 'done') return 'stop';
+      this.needsRepair = true;
+      await this.row('info', 'The page looks different', { note: this.healthReason });
+      this.history.push(`· The saved columns don't read this page: ${this.healthReason}`);
+      return 'drive';
+    }
+    // Setting up: the start page may already show the items.
+    return this.offerPicker(perception, { quiet: true });
+  }
+
+  private async afterReplay(perception: Perception): Promise<'stop' | 'drive'> {
+    const recipe = this.task.collect?.recipe;
+    if (recipe && !this.run.setup) {
+      if ((await this.collectWithRecipe(recipe)) === 'done') return 'stop';
+      this.needsRepair = true;
+      return 'drive';
+    }
+    return this.offerPicker(perception, { quiet: true });
+  }
+
+  private async pendingPicker(): Promise<Step | undefined> {
+    const rows = await db.steps.where('runId').equals(this.run.id).filter((s) => s.kind === 'columns').toArray();
+    const last = rows.sort((a, b) => a.id! - b.id!).pop();
+    return last?.picker && !last.picker.handled ? last : undefined;
+  }
+
+  private async markHandled(step: Step): Promise<void> {
+    if (step.id == null || !step.picker) return;
+    await db.steps.update(step.id, { picker: { ...step.picker, handled: true } });
+  }
+
+  // Find the lists on this page, have the model name their fields (one call),
+  // and show the column picker. 'drive' when there's nothing to pick here.
+  private async offerPicker(perception: Perception, opts: { quiet?: boolean } = {}): Promise<'stop' | 'drive'> {
+    const det = await detectLists(this.run.id, this.run.tabId!).catch(() => null);
+    if (!det || det.candidates.length === 0) {
+      if (!opts.quiet) await this.collectMiss('There is no list of repeating items on this page', perception);
+      return 'drive';
+    }
+    if (this.overLimit()) {
+      await this.archive();
+      return 'stop';
+    }
+    const labels = await this.callLabel({ taskTitle: this.task.title, candidates: det.candidates });
+    if (!labels) return 'stop';
+    const index = labels.list - 1;
+    if (index < 0 || !det.candidates[index]) {
+      if (opts.quiet) this.history.push('· The start page has no list that fits the task');
+      else await this.collectMiss('None of the lists on this page fits the task', perception);
+      return 'drive';
+    }
+    const site = restrictedSite(det.url);
+    await this.showPicker({
+      candidates: det.candidates, index, labels, passed: [], pageUrl: det.url,
+      ...(site ? { reminder: restrictedReminder(site) } : {}),
+    });
+    return 'stop';
+  }
+
+  private async showPicker(state: PickerState): Promise<void> {
+    const cand = state.candidates[state.index]!;
+    this.run.stepCount += 1;
+    await this.row('columns', 'Choose the columns', { picker: state, note: `${cand.count} items on this page` });
+    await outlineItem(this.run.id, this.run.tabId!, cand.itemSelector, 0).catch(() => false);
+    this.history.push(`${this.run.stepCount}. Found ${cand.count} items; asked the user to confirm the columns`);
+    await this.pause('paused:input');
+  }
+
+  private async onPickerDecision(step: Step, d: PickerDecision): Promise<'stop' | 'drive'> {
+    if (d.kind === 'confirm') {
+      await this.confirmColumns(step, d);
+      return 'stop';
+    }
+    if (d.kind === 'next' || d.kind === 'hint') {
+      await this.relabel(step, d);
+      return 'stop';
+    }
+    // Cancel
+    await this.markHandled(step);
+    await clearOutline(this.run.id, this.run.tabId!).catch(() => false);
+    if (this.general) {
+      await this.complete({ action: 'done', outcome: 'Nothing saved.' });
+      return 'stop';
+    }
+    await this.stop('stopped:user', 'Column setup cancelled');
+    return 'stop';
+  }
+
+  private async confirmColumns(step: Step, d: Extract<PickerDecision, { kind: 'confirm' }>): Promise<void> {
+    const p = step.picker!;
+    await this.markHandled(step);
+    await clearOutline(this.run.id, this.run.tabId!).catch(() => false);
+    const cand = p.candidates[p.index]!;
+    let recipe = buildRecipe(cand, d.columns, d.key ?? p.labels?.key, p.pageUrl, labelNames(p.labels));
+    if (!this.general) {
+      // Saved the moment they're confirmed: Compose enables Save on this.
+      const old = this.task.collect?.recipe;
+      if (old) recipe = alignColumnIds(old, recipe);
+      const { attention: _cleared, ...rest } = this.task.collect ?? {
+        enabled: true, datasetId: automationDatasetId(this.task.id), maxNewPerRun: DEFAULT_COLLECT_LIMITS.maxNew,
+      };
+      const collect = {
+        ...rest, enabled: true, recipe, confirmedAt: Date.now(),
+        ...(d.maxNew ? { maxNewPerRun: d.maxNew } : {}),
+      };
+      await db.tasks.update(this.task.id, { collect });
+      this.task = { ...this.task, collect };
+    }
+    const res = await this.collectRows(recipe, this.datasetId(), d.maxNew);
+    if (!res) {
+      await this.stuck({
+        action: 'stuck',
+        reason: `The list wasn't on the page any more. ${this.healthReason}`,
+        tried: ['Read the page with the confirmed columns'],
+        help: 'Open the page with the list and run it again.',
+      });
+      return;
+    }
+    await this.finishCollect(recipe, res, true);
+  }
+
+  // "Try the next match" and "Add a column": one more label call, then the
+  // picker again.
+  private async relabel(step: Step, d: Extract<PickerDecision, { kind: 'next' | 'hint' }>): Promise<void> {
+    const p = step.picker!;
+    await this.markHandled(step);
+    if (this.overLimit()) return this.archive();
+    const fresh = { ...p, decision: undefined, handled: undefined, note: undefined };
+    if (d.kind === 'next') {
+      const passed = [...new Set([...p.passed, p.index])];
+      const labels = await this.callLabel({
+        taskTitle: this.task.title, candidates: p.candidates, passed: passed.map((i) => i + 1),
+      });
+      if (!labels) return;
+      const index = labels.list - 1;
+      if (index < 0 || !p.candidates[index] || passed.includes(index)) {
+        return this.showPicker({ ...fresh, note: 'No other list on this page fits the task.' });
+      }
+      return this.showPicker({ ...fresh, index, labels, passed });
+    }
+    const cand = p.candidates[p.index]!;
+    const labels = await this.callLabel({ taskTitle: this.task.title, candidates: [cand], hint: d.hint });
+    if (!labels) return;
+    if (labels.list !== 1) {
+      return this.showPicker({ ...fresh, hint: d.hint, note: "Couldn't find that column in this list." });
+    }
+    return this.showPicker({ ...fresh, hint: d.hint, labels: { ...labels, list: p.index + 1 } });
+  }
+
+  // The saved recipe changed meaning (a redesign): find the same columns on
+  // the page again with one label call. One try, then Needs attention.
+  private async repair(): Promise<'stop' | 'drive'> {
+    const old = this.task.collect?.recipe;
+    this.needsRepair = false;
+    if (!old) return 'drive';
+    const det = await detectLists(this.run.id, this.run.tabId!).catch(() => null);
+    if (!det || det.candidates.length === 0) return this.needsAttention('No list of items was found on the page.');
+    const labels = await this.callLabel({ taskTitle: this.task.title, candidates: det.candidates, columns: columnNames(old) });
+    if (!labels) return 'stop';
+    const cand = det.candidates[labels.list - 1];
+    const fixed = cand ? repairRecipe(old, cand, labels, det.url) : null;
+    if (!fixed) return this.needsAttention("The page changed, and the columns couldn't be found again.");
+    const res = await this.collectRows(fixed, this.datasetId());
+    if (!res) return this.needsAttention(`The page changed. ${this.healthReason}`);
+    const collect = { ...this.task.collect!, recipe: fixed };
+    await db.tasks.update(this.task.id, { collect });
+    this.task = { ...this.task, collect };
+    await this.row('info', 'Found the columns again', { note: 'the page had changed' });
+    await this.finishCollect(fixed, res, false);
+    return 'stop';
+  }
+
+  private async needsAttention(reason: string): Promise<'stop'> {
+    if (!this.general && this.task.collect) {
+      const collect = { ...this.task.collect, attention: { reason, at: Date.now() } };
+      await db.tasks.update(this.task.id, { collect });
+      this.task = { ...this.task, collect };
+    }
+    await this.stuck({
+      action: 'stuck',
+      reason,
+      tried: ['Read the page with the saved columns', 'Looked for the same columns again'],
+      help: 'Run it yourself and confirm the columns again.',
+    });
+    return 'stop';
+  }
+
+  private datasetId(): string {
+    if (this.general) return conversationDatasetId(this.run.id, this.instructionId ?? 0);
+    return this.task.collect?.datasetId ?? automationDatasetId(this.task.id);
+  }
+
+  private async collectWithRecipe(recipe: Recipe): Promise<'done' | 'unhealthy'> {
+    const res = await this.collectRows(recipe, this.datasetId());
+    if (!res) return 'unhealthy';
+    await this.finishCollect(recipe, res, false);
+    return 'done';
+  }
+
+  // Read the page with a recipe, scrolling until the stop rule says enough.
+  // Code only: no model call. Null when the first read fails the health check.
+  private async collectRows(recipe: Recipe, datasetId: string, cap?: number): Promise<{ found: number; rows: CollectedRow[] } | null> {
+    const { run } = this;
+    const tabId = run.tabId!;
+    const known = await knownKeys(datasetId);
+    const maxNew = cap ?? this.task.collect?.maxNewPerRun ?? DEFAULT_COLLECT_LIMITS.maxNew;
+    const collector = new RowCollector(known, recipe.keyField, { ...DEFAULT_COLLECT_LIMITS, maxNew });
+    let first = true;
+    while (!collector.stopped && !this.aborted) {
+      const page = await extractRows(run.id, tabId, recipe);
+      if (first) {
+        const health = checkHealth(recipe, page.rows);
+        if (!health.ok) {
+          this.healthReason = health.reason;
+          return null;
+        }
+        first = false;
+      }
+      collector.add(page.rows);
+      if (collector.stopped) break;
+      // Jump to the last item, then a real wheel event too: some feeds only
+      // load more on one or the other.
+      await revealLast(run.id, tabId, recipe.itemSelector).catch(() => 0);
+      await scroll(run.id, tabId, 'down');
+      await sleep(900);
+    }
+    return { found: collector.found, rows: collector.rows() };
+  }
+
+  private async finishCollect(recipe: Recipe, res: { found: number; rows: CollectedRow[] }, setup: boolean): Promise<void> {
+    const id = this.datasetId();
+    await ensureDataset(id, {
+      taskId: this.general ? '' : this.task.id, runId: this.run.id, title: this.task.title,
+    }, recipe);
+    await saveRows(id, this.run.id, res.rows);
+    await capturePreviews(this.run.id, this.run.tabId!, id, recipe, res.rows).catch(() => 0);
+    const fresh = res.rows.length;
+    this.run.collected = { found: res.found, new: fresh, datasetId: id };
+    await this.row('info', 'Collected', { note: `${res.found} found · ${fresh} new`, datasetId: id });
+    if (!this.general && this.task.collect?.attention) {
+      const { attention: _cleared, ...collect } = this.task.collect;
+      await db.tasks.update(this.task.id, { collect });
+      this.task = { ...this.task, collect };
+    }
+    const rows = (n: number, adj = '') => `${n} ${adj}${n === 1 ? 'row' : 'rows'}`;
+    const outcome = setup
+      ? (fresh > 0 ? `Saved ${rows(fresh)}.` : 'Found the list, but there was nothing to save yet.')
+      : (fresh > 0 ? `Saved ${rows(fresh, 'new ')}.` : 'Nothing new since the last run.');
+    await this.complete({ action: 'done', outcome }, { datasetId: id });
+  }
+
+  private async collectMiss(summary: string, perception: Perception): Promise<void> {
+    await this.row('failure', 'Not here', { note: summary });
+    await this.miss(this.run, summary, perception);
+    await this.maybeEscalate();
+  }
+
+  private async callLabel(input: LabelInput): Promise<LabelAnswer | null> {
+    try {
+      const r = await this.deps.provider.label({ label: input, model: this.deps.model });
+      await this.account(r.usage);
+      await this.checkpoint();
+      return { list: r.label.list, fields: r.label.fields, key: r.label.key ?? null };
+    } catch (err) {
+      if (err instanceof PausedError) {
+        await this.pause(err.kind === 'credits' ? 'paused:credits' : 'paused:auth');
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  // ------------------------------------------------- conversation limit ---
+
+  private overLimit(): boolean {
+    return this.general && (this.run.tokens ?? 0) >= conversationLimit(this.guardrails);
+  }
+
+  private async archive(): Promise<void> {
+    this.run.archived = true;
+    await this.row('system', 'Archived', {
+      note: `Reached the ${formatTokens(conversationLimit(this.guardrails))}-token limit. The last step finished first, so nothing was cut off halfway.`,
+    });
+    await this.stop('complete');
+  }
+
+  private async account(usage: ModelResult['usage']): Promise<void> {
+    this.run.creditsUsed += creditsFor(usage, this.deps.model);
+    this.run.tokens = (this.run.tokens ?? 0) + usage.prompt_tokens + usage.completion_tokens;
+    this.run.costUsd = (this.run.costUsd ?? 0) + usdFor(usage, this.deps.model);
+    await this.meterUsage(usage);
   }
 
   private async rememberPageShape(perception: Perception): Promise<void> {
@@ -748,7 +1149,7 @@ export class AgentLoop {
     });
   }
 
-  private async meterUsage(result: ModelResult): Promise<void> {
+  private async meterUsage(usage: ModelResult['usage']): Promise<void> {
     // BYOK meter (UI §5: tokens + dollars, no bar). Hosted credits are
     // debited server-side; the run row already carries creditsUsed.
     if (this.deps.provider.id === 'hosted') return;
@@ -761,8 +1162,8 @@ export class AgentLoop {
       meter.byokCostUsd = 0;
       meter.monthBucket = monthBucket();
     }
-    meter.byokTokens += result.usage.prompt_tokens + result.usage.completion_tokens;
-    meter.byokCostUsd += usdFor(result.usage, this.deps.model);
+    meter.byokTokens += usage.prompt_tokens + usage.completion_tokens;
+    meter.byokCostUsd += usdFor(usage, this.deps.model);
     await db.meter.put(meter);
   }
 

@@ -31,10 +31,11 @@ entrypoints/            WXT entrypoints (one per surface)
   offscreen/            offscreen document — hosts the agent loops, one per run (§2.2)
   sidepanel/            run viewer: ledger, kill switch, confirm gates (no idle state);
                         for a General conversation, also the text box to continue it
-  tasks/                full tab, action-icon target, hash-routed (#automation/<id>[/run/<runId>],
-                        #compose[/<id>], #compose-from/<runId>/<stepId>). App.tsx: General
-                        section + automation cards + compose/edit; General.tsx: start box and
-                        recent conversations; AutomationDetail.tsx: one automation's run history
+  tasks/                full tab, action-icon target, hash-routed (#automation/<id>[/run/<runId>|/data],
+                        #compose[/<id>], #compose-from/<runId>/<stepId>, #data/<datasetId>).
+                        App.tsx: General section + automation cards + compose/edit; General.tsx:
+                        start box and recent conversations; AutomationDetail.tsx: one
+                        automation's run history and collected data
   options/              settings, 8 sections incl. Keys; Runs lists every run and links to
                         the automation's history page (full tab)
   onboarding/           6-step first-run flow incl. device-code hosted path
@@ -44,24 +45,33 @@ src/
                         general.ts (stand-in Task for a conversation)
   background/           run-controller.ts (start/resume/stop, startGeneral/sendInstruction),
                         scheduler.ts, offscreen.ts
+  collect/              Collect data: page-script.js (detect/extract/reveal/outline, runs in an
+                        isolated world), extract.ts (its typed wrappers), recipe.ts (candidate +
+                        labels → Recipe), health.ts, dedupe.ts (keys, merge, stop rule), store.ts
+                        (datasets/rows/media), media.ts (previews), export.ts (CSV, Excel, ZIP),
+                        restricted.ts (reminder list), limit.ts (conversation limit)
   llm/                  router.ts (OpenAI + hosted providers), resolve.ts (llm.mode → provider),
                         entitlement.ts, prompts.ts, redact.ts, schemas.ts (zod), providers/mock.ts
   memory/               db.ts (Dexie: runs, steps, gates, tasks, pageMemory, audit,
-                        keys, settings, meter), fingerprint.ts, paths.ts (remembered path ↔ automation)
+                        keys, settings, meter, datasets, rows, media), fingerprint.ts,
+                        paths.ts (remembered path ↔ automation)
   shared/               types.ts, messages.ts (the command contract), meter.ts, crypto.ts,
                         origins.ts (site allowlist matching), concurrency.ts (3-run cap, site
-                        locks, refusal text), run-stats.ts (outcome/cost labels, history summary)
+                        locks, refusal text), run-stats.ts (outcome/cost labels, history summary),
+                        schedule.ts (day presets and labels)
   ui/                   tokens.css (verbatim copy — single source of truth),
                         shared.ts (liveQuery hooks, billing display, formatters),
                         Ledger.tsx (the one step list), segments.ts (fold by instruction),
-                        panel.ts (open/watch the side panel from a click)
+                        panel.ts (open/watch the side panel from a click), ColumnPicker.tsx,
+                        DataTable.tsx (table + exports), InfoButton.tsx
 backend/                SEPARATE PACKAGE — hono app (hosted tier, spec §8)
   src/                  app.ts (routes), auth.ts, store.ts (Store interface + MemoryStore),
                         meter.ts, ratelimit.ts, dev.ts (Node server), index.ts (Worker entry)
   schema.sql            Supabase schema incl. atomic debit() / top_up() — not applied anywhere yet
   wrangler.toml
-tests/                  extension unit tests (vitest)
-scripts/                run-e2e.mjs (E2E), serve.mjs (harness server + spike.html portal),
+tests/                  extension unit tests (vitest); fixtures/collect.ts (page fixtures, happy-dom)
+scripts/                run-e2e.mjs (E2E), serve.mjs (harness server + spike.html portal +
+                        feed.html, the Collect data fixture), spike-collect.mjs (Phase 1 spike),
                         sw-console.mjs / ext-errors.mjs (debugging), run-spike.mjs (M0 spike)
 docs/store/             CWS submission docs
 Instructions/           the specs + feasibility review — read them
@@ -92,6 +102,13 @@ when you make another one.
 | Per-run full ledger in Settings (earlier departure) | Each automation has a history page (`tasks.html#automation/<id>`): setup, remembered path with Forget, four summary figures, a filterable runs table including missed scheduled runs (from `schedule:missed` audit rows), and the selected run's details beside its steps. Settings › Runs links there; a General row opens the conversation in the side panel. |
 | Prompt (§7.5) | Conversations use `GENERAL_SYSTEM_PROMPT` and a "Latest instruction" task line; earlier instructions and their results go into the history message, so the cache order holds. Automation prompts are byte-identical to before. |
 | Run records (§4) | Each run also stores `kind`, `tokens`, `costUsd`, `model`, `effort`, `billing`, `outcome`, `files`, `sitesVisited`, a `guardrails` snapshot, `activeOrigin` and `lastActivityAt`, for every billing mode. Dexie schema v2 indexes `runs.kind`. |
+| Never store page text (§8.4, rule 6) | **Collect data**, a toggle per automation and, in General, for whatever is sent while it's on. When on, the rows the user picked (text, links, 160 px JPEG previews of images and video stills) are stored in Dexie `datasets`, `rows` and `media` (schema v3) on this device only, never sent to the backend or analytics. They are stored unredacted: `redactText`'s long-number rule would break post links and repeat keys, and §5.2 redaction is for what leaves the machine (the label call's samples are redacted). Deleting the automation or conversation, "Delete collected data" on the Data tab, or Delete account removes them. With the toggle off nothing is stored. |
+| The model picks from a numbered menu (§2.4, rule 4) | Still true for collecting: code builds every selector. `detect` numbers the fields of repeating items (`f1…f15`); a separate **label call** (`CallArgs.label`, `buildLabelMessages`) gets up to 3 redacted samples per field and returns `{action:'label', list, fields:[{field,name,keep}], key}`. New agent action `{action:'collect'}` ("the items are on this page"), offered only in the collect prompt variants. The `Recipe` replays with 0 model calls; if a health check fails, one repair label call maps the confirmed columns to fields, and a second failure sets Needs attention. |
+| Compose saves in one step | With Collect data on, Save waits for a **setup run**: "OK, find the columns" saves a draft (`Task.draft`), opens the panel and starts a run with `setup: true`. It pauses in `paused:input` on a new `columns` step (the column picker); Confirm builds the recipe and collects, and only then can Compose save. Cancel deletes the draft, its run and its data. Drafts are hidden from the list and the scheduler; startup removes drafts older than a day. |
+| Generic tasks, no site templates | Collect data is generic too. A reminder (never a block) appears when it targets a site whose terms forbid automated collection: LinkedIn, Facebook, Instagram, X/Twitter (`src/collect/restricted.ts`). |
+| Conversations have no step limit (row above) | They have a token limit instead: `conversationTokenLimit` in Guardrails, default 500K, counting every token sent and received, cached included. A notice shows at 80%. At the limit the current step finishes, an "Archived" row is written, `Run.archived` is set and sending is refused; the panel offers a new conversation with the same sites and settings. |
+| Weekly schedule on one day (UI spec Compose) | Every day, Weekdays, any single day, or a custom set of days (`src/shared/schedule.ts`). The scheduler already supported several days. |
+| Manifest permissions (§6.3) | `scripting` removed: nothing used it. The collect page script runs through `Runtime.evaluate` in an isolated world (`Page.createIsolatedWorld`) over the existing CDP proxy, so page scripts can't tamper with it. |
 
 ## Not built yet: the customer side
 
@@ -124,9 +141,6 @@ persists customers today.
 - **Entitlement tokens are plain Dexie settings.** §8.1b says access token in
   memory only, refresh token encrypted via `shared/crypto.ts`; today both are
   unencrypted `entitlement.*` rows in `settings`.
-- **`scripting` is requested but unused.** `docs/store/permission-justifications.md`
-  justifies it with content-script verification that doesn't exist. Drop the
-  permission or correct the justification before submission.
 - **Two per-automation guardrails are stored but not enforced.**
   `allowNewTabs` and `allowIframes` are saved and snapshotted on each run;
   nothing acts on them. `allowOffOrigin` is enforced.
@@ -145,7 +159,8 @@ persists customers today.
    source of truth; the SW rehydrates from it after restarts.
 3. **chrome.debugger is only callable from the SW.** The loop proxies every
    CDP call through it (`cdp:exec` message). Perception = CDP AX tree;
-   verification = `Runtime.evaluate` probes over the same proxy; writes =
+   verification = `Runtime.evaluate` probes over the same proxy; collecting
+   = the page script in an isolated world over the same proxy; writes =
    trusted CDP input only.
 4. **The model never emits selectors or coordinates** — it picks from a
    numbered menu (§2.4). Validate its output with zod before acting (§2.6).
@@ -157,6 +172,8 @@ persists customers today.
    anything.
 6. **Never log or store prompt content / page text** (§8.4). Redact before
    prompt construction (§5.2). Password fields are excluded at perception.
+   One exception, chosen by the user: rows saved by Collect data, on this
+   device only (see the table above). Never send them anywhere.
 7. **Credits are cost-weighted and metered from the real `usage` object**
    (§9.2); server-side debit is one atomic conditional UPDATE (§8.3).
 8. **UI state flows through Dexie liveQuery, not messages.** Messages are
@@ -173,11 +190,12 @@ persists customers today.
 ```bash
 npm run build            # production build → .output/chrome-mv3
 npm run compile          # tsc --noEmit (must stay clean)
-npm test                 # all 82 unit tests: tests/ + backend/src/*.test.ts (vitest)
-node scripts/run-e2e.mjs all      # 10 scenarios on real Chrome, incl. the paid `real` (see below)
+npm test                 # all 150 unit tests: tests/ + backend/src/*.test.ts (vitest)
+node scripts/run-e2e.mjs all      # 13 scenarios on real Chrome, incl. the paid `real` (see below)
 node scripts/run-e2e.mjs default,replay,general   # any comma-separated subset
 node scripts/run-e2e.mjs real     # live OpenAI run (needs .env key; spends on it)
 node scripts/run-e2e.mjs hosted   # full backend flow (spawns local Worker)
+node scripts/run-e2e.mjs shots    # screenshots of the new screens → e2e-shots/ (E2E_SHOTS to move)
 node scripts/sw-console.mjs 30    # stream the SW console of a running dev browser
 cd backend && npm install && npx vitest run   # backend unit tests on their own
 cd backend && npm run dev                     # backend on :8787 (Node, MemoryStore)
@@ -212,6 +230,19 @@ check fails.
   automation id (`e2e-download-invoices`) because remembered paths are keyed
   by id; `replay` also renames it, which checks that a rename keeps the path.
   The dev `start` command otherwise creates a fresh automation every time.
+- **Collect data** runs on `feed.html` (`?new=N` adds N posts at the top,
+  scrolling loads more, local images). `collect` drives a setup through the
+  dev commands `collectSetup` / `collectConfirm`, then `collectRun` on
+  `?new=2` must save exactly 2 new rows at 0 tokens. `general-collect` and
+  `limit` (`setSetting` lowers the limit) cover General. The mock answers
+  `collect` whenever the collect prompt is in use, and labels fields after
+  their kind.
+- **`shots`** isn't part of `all`. It drives those flows and saves 14 PNGs of
+  the new screens, logging page errors; it opens pages at the extension's
+  origin, built by hand because Node's `URL` reports `"null"` for
+  `chrome-extension:`.
+- **Don't edit `src/` or `entrypoints/` while it runs.** The WXT dev runner
+  hot-reloads on change and the run breaks halfway.
 
 ## Environment gotchas (hard-won, verified on Chrome 152 stable)
 
@@ -254,12 +285,13 @@ check fails.
 
 Extension: milestones 1–8 built and E2E-verified on the local harness, with
 the per-milestone open items in `PROGRESS.md` (the 🟡 rows). On top of the
-spec: General conversations and per-automation run history (see the table
-above). Their UI has been checked by compile and unit tests and the engine by
+spec: General conversations, per-automation run history, Collect data and
+the conversation token limit (see the table above). Their UI has been checked by compile and unit tests and the engine by
 E2E; the UI itself still needs a pass by hand. Backend: the
 hosted flow works end to end against the in-memory store; the customer side
 above is unbuilt. M9 prep done; submission is blocked on the vertical
 (§14 Q1), name and icon (Q2), billing policy (Q7), accounts, and the
-prompt-injection review (Q8), which now has to cover General: a
+prompt-injection review (Q8), which now has to cover General (a
 conversation reads pages on every approved site with no step limit, so a
-hostile page has more room to steer it.
+hostile page has more room to steer it) and the label call (page samples
+that name the columns).

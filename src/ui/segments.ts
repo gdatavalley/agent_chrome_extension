@@ -58,6 +58,23 @@ function foldLabel(folded: readonly Step[]): string {
   return lo === hi ? `Show step ${lo}` : `Show steps ${lo} to ${hi}`;
 }
 
+// A column-picker row once it's out of the way: what was found and what the
+// user did with it. The picker itself is drawn by the side panel.
+export function columnsRow(step: Step): { verb: string; target: string; note?: string } {
+  const p = step.picker;
+  const cand = p?.candidates[p.index];
+  const target = cand ? `${cand.count} items` : 'a list';
+  const d = p?.decision;
+  let note: string | undefined;
+  if (d?.kind === 'confirm') note = `${d.columns.length} ${d.columns.length === 1 ? 'column' : 'columns'} confirmed`;
+  else if (d?.kind === 'next') note = 'tried the next match';
+  else if (d?.kind === 'hint') note = `looked for “${d.hint}”`;
+  else if (d?.kind === 'cancel') note = 'setup cancelled';
+  else if (p?.handled) note = 'replaced by a new instruction';
+  else note = 'waiting for you to choose the columns';
+  return { verb: 'Found', target, note };
+}
+
 // The instruction text a Done row answered — for "Save as automation".
 export function instructionFor(steps: readonly Step[], stepId: number): Step | undefined {
   let last: Step | undefined;

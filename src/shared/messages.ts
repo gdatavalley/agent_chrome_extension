@@ -2,20 +2,29 @@
 // UI and the offscreen loop talk to the service worker; the SW is a thin
 // router and holds no state (§2.1). Live UI state flows through Dexie
 // liveQuery, not through messages — messages are commands and CDP transport.
-import type { GateKind, LLMProviderId, RunState, Task } from './types';
+import type { GateKind, LLMProviderId, PickedColumn, RunState, Task } from './types';
 
 export type Request =
   | { type: 'cdp:exec'; runId: string; tabId: number; method: string; params?: Record<string, unknown> }
-  | { type: 'run:start'; taskId: string }
+  | { type: 'run:start'; taskId: string; setup?: boolean }
   | { type: 'run:stop'; runId: string }
   | { type: 'run:stopAll' }
   | { type: 'run:resume'; runId: string }
   | { type: 'run:delete'; runId: string }
-  | { type: 'general:start'; instruction: string; readOnly: boolean }
+  | { type: 'general:start'; instruction: string; readOnly: boolean; collect?: boolean }
   | { type: 'general:send'; runId: string; text: string }
+  | { type: 'general:collect'; runId: string; on: boolean }
+  // Collect data: the column picker's answers, and the table's own actions.
+  | { type: 'collect:confirm'; runId: string; columns: PickedColumn[]; key?: string | null; maxNew?: number }
+  | { type: 'collect:relabel'; runId: string; next?: boolean; hint?: string }
+  | { type: 'collect:cancel'; runId: string }
+  | { type: 'dataset:clear'; datasetId: string }
   | { type: 'run:show-me'; runId: string }
   | { type: 'gate:resolve'; gateId: string; approved: boolean }
   | { type: 'task:save'; task: Task }
+  // Saved before the column-setup run, so that run has a task to drive.
+  | { type: 'task:draft'; task: Task }
+  | { type: 'task:cancelDraft'; taskId: string }
   | { type: 'task:delete'; taskId: string }
   | { type: 'memory:forget'; taskId: string }
   | { type: 'permissions:request'; origin: string }
@@ -35,6 +44,11 @@ export type Request =
         readOnly?: boolean; // generalStart
         runId?: string; // generalSend (default: the latest conversation)
         text?: string; // generalSend
+        collect?: boolean; // generalStart
+        taskId?: string; // collectRun
+        columns?: PickedColumn[]; // collectConfirm (default: the picker's ticked columns)
+        setting?: string; // setSetting
+        value?: unknown; // setSetting
       };
     }
   | { type: 'dev:report'; payload: unknown };

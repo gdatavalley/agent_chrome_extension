@@ -10,7 +10,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Step } from '../shared/types';
 import { clockTime } from './shared';
-import { foldSegment, segmentSteps, type Segment } from './segments';
+import { columnsRow, foldSegment, segmentSteps, type Segment } from './segments';
 
 export interface LedgerProps {
   steps: Step[];
@@ -121,7 +121,10 @@ function Row({
 }: { step: Step; active: boolean; renderAfterDone?: (done: Step) => ReactNode }) {
   if (s.kind === 'instruction') return <InstructionRow step={s} first={false} />;
   if (s.kind === 'question') return <QuestionRow step={s} />;
+  if (s.kind === 'columns') s = { ...s, ...columnsRow(s) };
   const isDone = s.kind === 'system' && s.verb === 'Done';
+  // A conversation archived at its token limit ends like a Done row.
+  const isEnd = isDone || (s.kind === 'system' && s.verb === 'Archived');
   return (
     <li className={`step${active ? ' step--active' : ''} step--new`}>
       <div className="step__gutter" />
@@ -133,12 +136,12 @@ function Row({
           </div>
         )}
         <div className="step__action">
-          {s.kind === 'action' || isDone ? <b>{s.verb}</b> : s.verb}
+          {s.kind === 'action' || s.kind === 'columns' || isEnd ? <b>{s.verb}</b> : s.verb}
           {s.target ? ` ${s.target}` : ''}
         </div>
         {s.ref && <div className="step__ref">{s.ref}</div>}
         {s.note && (
-          <div className="step__note" style={isDone ? { color: 'var(--ink)', fontSize: 'var(--fs-body)' } : undefined}>{s.note}</div>
+          <div className="step__note" style={isEnd ? { color: 'var(--ink)', fontSize: 'var(--fs-body)' } : undefined}>{s.note}</div>
         )}
         {isDone && renderAfterDone?.(s)}
       </div>
@@ -176,7 +179,9 @@ function CompactLedger({ steps }: { steps: Step[] }) {
   }
   return (
     <ol aria-label="Steps" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-      {steps.map((s, i) => (
+      {steps.map((row, i) => {
+        const s = row.kind === 'columns' ? { ...row, ...columnsRow(row) } : row;
+        return (
         <li
           key={s.id}
           style={{
@@ -192,7 +197,7 @@ function CompactLedger({ steps }: { steps: Step[] }) {
               ? <>{s.kind === 'question' && <b style={{ fontWeight: 500 }}>Asked </b>}{s.note}</>
               : (
                 <>
-                  {s.kind === 'action' || s.kind === 'system' ? <b style={{ fontWeight: 500 }}>{s.verb}</b> : <span style={{ color: s.kind === 'failure' ? 'var(--ink)' : 'var(--ink-60)' }}>{s.verb}</span>}
+                  {s.kind === 'action' || s.kind === 'system' || s.kind === 'columns' ? <b style={{ fontWeight: 500 }}>{s.verb}</b> : <span style={{ color: s.kind === 'failure' ? 'var(--ink)' : 'var(--ink-60)' }}>{s.verb}</span>}
                   {s.target ? ` ${s.target}` : ''}
                   {s.ref && <span className="mono meta" style={{ color: 'var(--ink-60)' }}> {s.ref}</span>}
                   {s.note && <span className="meta" style={{ display: 'block', color: 'var(--ink-60)' }}>{s.note}</span>}
@@ -200,7 +205,8 @@ function CompactLedger({ steps }: { steps: Step[] }) {
               )}
           </span>
         </li>
-      ))}
+        );
+      })}
     </ol>
   );
 }
