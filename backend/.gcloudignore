@@ -1,0 +1,11 @@
+# What `gcloud run deploy --source` uploads: only what the Dockerfile copies.
+*
+!Dockerfile
+!.dockerignore
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!src
+!src/**
+src/**/*.test.ts

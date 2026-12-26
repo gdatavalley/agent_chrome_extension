@@ -3,12 +3,26 @@
 //
 // Money is kept in whole MILLICREDITS (1 credit = 1000 mc = $0.001 of provider
 // cost), so nothing is rounded between the meter and the balance.
-export interface UserRow { id: string; email: string; createdAt: number }
+export interface UserRow { id: string; email: string; createdAt: number; firebaseUid?: string }
 export interface DeviceCodeRow {
   deviceCode: string; userCode: string; userId: string | null;
   status: 'pending' | 'confirmed' | 'consumed'; expiresAt: number; createdAt: number;
 }
 export interface BalanceRow { userId: string; balanceMc: number; plan: string }
+/** The lifetime licence for own-key use; `reference` is the payment that bought it. */
+export interface Licence { reference: string; purchasedAt: number }
+export interface AccountRow extends BalanceRow { licence: Licence | null; byokFreeRunUsed: boolean }
+export interface PaymentRow {
+  reference: string; userId: string; product: 'credits' | 'licence';
+  /** Credits added, in millicredits; negative for a refund, 0 for a licence. */
+  amountMc: number;
+  createdAt: number;
+  /** What was paid before tax, in the currency's minor units. A partial refund
+   *  takes back the same share of the credits. */
+  paidMinor?: number;
+}
+/** What lets an own-key run start: the licence, the one free run, or nothing. */
+export type OwnKeyRun = 'licence' | 'free_run' | 'refused';
 export interface LedgerRow {
   userId: string; ts: number; model: string;
   promptTokens: number; cachedTokens: number; completionTokens: number;
@@ -22,13 +36,17 @@ export interface RefreshRow { id: string; userId: string; tokenHash: string; exp
 export interface TopUpResult { balanceMc: number; applied: boolean }
 
 export interface Store {
-  createUser(email: string): Promise<UserRow>;
+  /** Idempotent by email: a second call returns the same account, with no new trial. */
+  createUser(email: string, firebaseUid?: string): Promise<UserRow>;
   getUser(id: string): Promise<UserRow | null>;
   createDeviceCode(userCode: string, ttlMs: number): Promise<DeviceCodeRow>;
   getDeviceCodeByUserCode(userCode: string): Promise<DeviceCodeRow | null>;
   getDeviceCode(deviceCode: string): Promise<DeviceCodeRow | null>;
   updateDeviceCode(deviceCode: string, patch: Partial<DeviceCodeRow>): Promise<void>;
   getBalance(userId: string): Promise<BalanceRow>;
+  /** The balance plus what the account may do with its own key. */
+  getAccount(userId: string): Promise<AccountRow>;
+  setPlan(userId: string, plan: string): Promise<void>;
   /**
    * Charge a call that has already happened. Always succeeds and may take the
    * balance below zero: the provider has billed us, so the cost is recorded,
@@ -38,9 +56,17 @@ export interface Store {
   charge(userId: string, costMc: number): Promise<number>;
   /**
    * Add purchased credits. Idempotent per payment reference: a webhook that is
-   * delivered twice credits once (applied=false on the repeat).
+   * delivered twice credits once (applied=false on the repeat). A refund is a
+   * negative amount under its own reference, and may take the balance below zero.
    */
-  topUp(userId: string, amountMc: number, reference: string): Promise<TopUpResult>;
+  topUp(userId: string, amountMc: number, reference: string, paidMinor?: number): Promise<TopUpResult>;
+  getPayment(reference: string): Promise<PaymentRow | null>;
+  /** Idempotent per payment reference, so a replay can't undo a refund. */
+  grantLicence(userId: string, reference: string, paidMinor?: number): Promise<{ applied: boolean }>;
+  /** Clears the licence only if `reference` is the payment that bought it. */
+  revokeLicence(userId: string, reference: string): Promise<void>;
+  /** Allow an own-key run, using up the free run if there is no licence. */
+  claimOwnKeyRun(userId: string): Promise<OwnKeyRun>;
   addLedger(row: LedgerRow): Promise<void>;
   createRefreshToken(userId: string, tokenHash: string, ttlMs: number): Promise<RefreshRow>;
   consumeRefreshToken(tokenHash: string): Promise<RefreshRow | null>;
@@ -62,17 +88,24 @@ export class MemoryStore implements Store {
   private balances = new Map<string, BalanceRow>();
   private ledger: LedgerRow[] = [];
   private refresh = new Map<string, RefreshRow>();
-  private references = new Set<string>();
+  private payments = new Map<string, PaymentRow>();
+  private licences = new Map<string, Licence>();
+  private freeRunsUsed = new Set<string>();
   private trialMc: number;
 
   constructor(options: MemoryStoreOptions = {}) {
     this.trialMc = options.trialMc ?? DEFAULT_TRIAL_MC;
   }
 
-  async createUser(email: string): Promise<UserRow> {
+  async createUser(email: string, firebaseUid?: string): Promise<UserRow> {
     const existing = [...this.users.values()].find((u) => u.email === email);
-    if (existing) return existing;
-    const user: UserRow = { id: crypto.randomUUID(), email, createdAt: Date.now() };
+    if (existing) {
+      if (firebaseUid) existing.firebaseUid = firebaseUid;
+      return existing;
+    }
+    const user: UserRow = {
+      id: crypto.randomUUID(), email, createdAt: Date.now(), ...(firebaseUid ? { firebaseUid } : {}),
+    };
     this.users.set(user.id, user);
     this.balances.set(user.id, { userId: user.id, balanceMc: this.trialMc, plan: 'trial' });
     return user;
@@ -109,6 +142,19 @@ export class MemoryStore implements Store {
     return row ? { ...row } : { userId, balanceMc: 0, plan: 'trial' };
   }
 
+  async getAccount(userId: string): Promise<AccountRow> {
+    return {
+      ...(await this.getBalance(userId)),
+      licence: this.licences.get(userId) ?? null,
+      byokFreeRunUsed: !this.users.has(userId) || this.freeRunsUsed.has(userId),
+    };
+  }
+
+  async setPlan(userId: string, plan: string): Promise<void> {
+    const row = this.balances.get(userId);
+    if (row) row.plan = plan;
+  }
+
   async charge(userId: string, costMc: number): Promise<number> {
     if (!Number.isInteger(costMc) || costMc < 0) throw new Error(`invalid charge ${costMc}`);
     const row = this.balances.get(userId) ?? { userId, balanceMc: 0, plan: 'trial' };
@@ -117,12 +163,15 @@ export class MemoryStore implements Store {
     return row.balanceMc;
   }
 
-  async topUp(userId: string, amountMc: number, reference: string): Promise<TopUpResult> {
+  async topUp(userId: string, amountMc: number, reference: string, paidMinor?: number): Promise<TopUpResult> {
     if (!Number.isInteger(amountMc)) throw new Error(`invalid top-up ${amountMc}`);
     const row = this.balances.get(userId) ?? { userId, balanceMc: 0, plan: 'trial' };
     // Check and record the reference in the same step as the credit.
-    if (this.references.has(reference)) return { balanceMc: row.balanceMc, applied: false };
-    this.references.add(reference);
+    if (this.payments.has(reference)) return { balanceMc: row.balanceMc, applied: false };
+    this.payments.set(reference, {
+      reference, userId, product: 'credits', amountMc, createdAt: Date.now(),
+      ...(paidMinor === undefined ? {} : { paidMinor }),
+    });
     row.balanceMc += amountMc;
     this.balances.set(userId, row);
     this.ledger.push({
@@ -130,6 +179,34 @@ export class MemoryStore implements Store {
       promptTokens: 0, cachedTokens: 0, completionTokens: 0, costMc: -amountMc,
     });
     return { balanceMc: row.balanceMc, applied: true };
+  }
+
+  async getPayment(reference: string): Promise<PaymentRow | null> {
+    return this.payments.get(reference) ?? null;
+  }
+
+  async grantLicence(userId: string, reference: string, paidMinor?: number): Promise<{ applied: boolean }> {
+    if (this.payments.has(reference)) return { applied: false };
+    const now = Date.now();
+    this.payments.set(reference, {
+      reference, userId, product: 'licence', amountMc: 0, createdAt: now,
+      ...(paidMinor === undefined ? {} : { paidMinor }),
+    });
+    // Bought twice by mistake: the first one stays, so refunding the second
+    // doesn't take the licence away.
+    if (!this.licences.has(userId)) this.licences.set(userId, { reference, purchasedAt: now });
+    return { applied: true };
+  }
+
+  async revokeLicence(userId: string, reference: string): Promise<void> {
+    if (this.licences.get(userId)?.reference === reference) this.licences.delete(userId);
+  }
+
+  async claimOwnKeyRun(userId: string): Promise<OwnKeyRun> {
+    if (this.licences.has(userId)) return 'licence';
+    if (!this.users.has(userId) || this.freeRunsUsed.has(userId)) return 'refused';
+    this.freeRunsUsed.add(userId);
+    return 'free_run';
   }
 
   async addLedger(row: LedgerRow): Promise<void> {

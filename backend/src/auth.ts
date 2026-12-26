@@ -2,8 +2,8 @@
 // on the client), 30-day rotating refresh token (hashed at rest here).
 // Access-token claims: sub, plan, credits_remaining (advisory), exp, iat.
 import { sign, verify } from 'hono/jwt';
-import type { BalanceRow, Store, UserRow } from './store';
-import { toCredits } from './meter';
+import type { BalanceRow, Store, UserRow } from './store.js';
+import { toCredits } from './meter.js';
 
 const ACCESS_TTL_S = 15 * 60;
 const REFRESH_TTL_MS = 30 * 24 * 3600 * 1000;

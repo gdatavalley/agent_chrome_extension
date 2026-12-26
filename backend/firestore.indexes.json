@@ -1,0 +1,7 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "deviceCodes", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "refreshTokens", "fieldPath": "expiresAt", "ttl": true, "indexes": [] }
+  ]
+}

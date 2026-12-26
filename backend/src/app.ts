@@ -1,24 +1,33 @@
 // The hosted-tier backend (spec §8). One hono app, three runtimes:
-// local dev server (dev.ts), vitest, and the Cloudflare Worker (index.ts).
+// local dev server (dev.ts), vitest, and Cloud Run (server.ts).
 //
 // Routes:
 //   POST /auth/device          — device-code start (§8.1b)
 //   POST /auth/device/token    — extension polling (428 pending)
-//   POST /auth/device/confirm  — web-app confirmation after sign-in
+//   POST /auth/device/confirm  — the sign-in page's confirmation
 //   POST /auth/refresh         — rotating refresh
 //   GET  /v1/me                — entitlement snapshot for the extension
+//   POST /v1/runs/start        — may this run start? takes the 1-credit minimum
+//   POST /v1/checkout          — opens a Paddle checkout
+//   POST /webhooks/paddle      — payments and refunds
+//   GET  /offers               — what is for sale (public)
 //   POST /v1/chat/completions  — OpenAI proxy with atomic debit (§8.3)
 //   GET  /config               — remote model/price config (§7.6)
 //   POST /test/*               — dev-only helpers (ENVIRONMENT !== production)
 //
 // Logging discipline (§8.4): metadata only. Prompt content is NEVER logged.
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
-import type { Store } from './store';
-import { issueTokenPair, rotateRefreshToken, verifyAccessToken } from './auth';
-import { DEFAULT_PRICE, millicreditsFor, toCredits, toMillicredits, type PriceConfig } from './meter';
-import { RateLimiter, DEFAULT_QUOTA, type QuotaConfig } from './ratelimit';
-import { DEFAULT_LIMITS, estimateUsage, readUsage, sanitizeMessages, upstreamBody, type ProxyLimits } from './proxy';
+import type { Store } from './store.js';
+import { issueTokenPair, rotateRefreshToken, verifyAccessToken } from './auth.js';
+import { IpLimiter, clientAddress } from './iplimit.js';
+import { DEFAULT_PRICE, MC_PER_CREDIT, millicreditsFor, toCredits, toMillicredits, type PriceConfig } from './meter.js';
+import { OFFERS, applyPaddleEvent, createCheckout, validSignature, type PaddleConfig, type PaddleEvent } from './paddle.js';
+import { RateLimiter, DEFAULT_QUOTA, type QuotaConfig } from './ratelimit.js';
+import { DEFAULT_LIMITS, estimateUsage, readUsage, sanitizeMessages, upstreamBody, type ProxyLimits } from './proxy.js';
+
+export interface VerifiedIdentity { uid: string; email: string; emailVerified: boolean }
 
 export interface BackendConfig {
   store: Store;
@@ -30,10 +39,20 @@ export interface BackendConfig {
   quota?: QuotaConfig;
   environment?: 'development' | 'production';
   limits?: ProxyLimits;
+  /** Checks a Firebase ID token; null when it isn't valid. Without it,
+   *  production refuses every sign-in. */
+  verifyIdToken?: (idToken: string) => Promise<VerifiedIdentity | null>;
+  /** Without it the payment routes answer 503. */
+  paddle?: PaddleConfig;
+  /** Sign-ins an address may start, and confirm, per hour. */
+  signInsPerHour?: number;
 }
 
 const DEVICE_CODE_TTL_MS = 10 * 60 * 1000;
 const POLL_INTERVAL_S = 3;
+const SIGN_INS_PER_HOUR = 10;
+/** Every credits-mode run costs at least 1 credit, taken when it starts. */
+const RUN_FEE_MC = MC_PER_CREDIT;
 
 function userCode(): string {
   const alphabet = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
@@ -49,6 +68,15 @@ export function createApp(cfg: BackendConfig) {
   const limits = cfg.limits ?? DEFAULT_LIMITS;
   const openAiUrl = cfg.openAiUrl ?? 'https://api.openai.com/v1/chat/completions';
   const isDev = cfg.environment !== 'production';
+  const verifyUrl = cfg.verifyUrl ?? 'http://localhost:8787';
+  const starts = new IpLimiter(cfg.signInsPerHour ?? SIGN_INS_PER_HOUR);
+  const confirmations = new IpLimiter(cfg.signInsPerHour ?? SIGN_INS_PER_HOUR);
+
+  // Local development has no proxy in front, so no address and no limit.
+  function overLimit(c: Context, limiterFor: IpLimiter): boolean {
+    const address = clientAddress(c.req.header('x-forwarded-for')) ?? (isDev ? null : 'unknown');
+    return address !== null && !limiterFor.allow(address);
+  }
 
   app.use('*', cors());
 
@@ -56,12 +84,13 @@ export function createApp(cfg: BackendConfig) {
 
   // ------------------------------------------------------------ auth ---
   app.post('/auth/device', async (c) => {
+    if (overLimit(c, starts)) return c.json({ error: 'too many sign-ins, try again later' }, 429);
     const code = userCode();
     const row = await cfg.store.createDeviceCode(code, DEVICE_CODE_TTL_MS);
     return c.json({
       device_code: row.deviceCode,
       user_code: code,
-      verify_url: `${cfg.verifyUrl ?? 'http://localhost:8787'}/verify?code=${code}`,
+      verify_url: `${verifyUrl}/verify?code=${code}`,
       interval: POLL_INTERVAL_S,
       expires_in: DEVICE_CODE_TTL_MS / 1000,
     });
@@ -82,19 +111,32 @@ export function createApp(cfg: BackendConfig) {
     return c.json(await issueTokenPair(cfg.store, user, balance, cfg.jwtSecret));
   });
 
-  // The web app's confirmation step. Local dev: the email is accepted as sent.
-  // Production refuses until the sign-in page exists and this route checks a
-  // verified sign-in: taking the email on trust would let anyone sign in as
-  // any account (and its credits), or mint unlimited trial accounts.
+  // The sign-in page's confirmation step. Production takes the email from a
+  // verified Firebase ID token and never from the body: taking it on trust
+  // would let anyone sign in as any account (and its credits), or mint
+  // unlimited trial accounts. Local dev accepts the email as sent.
   app.post('/auth/device/confirm', async (c) => {
-    if (!isDev) return c.json({ error: 'sign-in is not configured' }, 501);
-    const { user_code, email } = await c.req.json().catch(() => ({}));
-    if (!user_code || !email) return c.json({ error: 'user_code and email required' }, 400);
-    const row = await cfg.store.getDeviceCodeByUserCode(user_code);
+    if (overLimit(c, confirmations)) return c.json({ error: 'too many sign-ins, try again later' }, 429);
+    const body = await c.req.json().catch(() => null) ?? {};
+    const userCode = typeof body.user_code === 'string' ? body.user_code : '';
+    let identity: { email: string; uid?: string };
+    if (isDev) {
+      if (!userCode || !body.email) return c.json({ error: 'user_code and email required' }, 400);
+      identity = { email: String(body.email) };
+    } else {
+      if (!cfg.verifyIdToken) return c.json({ error: 'sign-in is not configured' }, 501);
+      if (!userCode || typeof body.id_token !== 'string' || !body.id_token) {
+        return c.json({ error: 'user_code and id_token required' }, 400);
+      }
+      const verified = await cfg.verifyIdToken(body.id_token);
+      if (!verified?.email || !verified.emailVerified) return c.json({ error: 'sign-in could not be verified' }, 401);
+      identity = { email: verified.email.trim().toLowerCase(), uid: verified.uid };
+    }
+    const row = await cfg.store.getDeviceCodeByUserCode(userCode);
     if (!row || row.expiresAt < Date.now() || row.status !== 'pending') {
       return c.json({ error: 'invalid or expired code' }, 400);
     }
-    const user = await cfg.store.createUser(String(email));
+    const user = await cfg.store.createUser(identity.email, identity.uid);
     await cfg.store.updateDeviceCode(row.deviceCode, { status: 'confirmed', userId: user.id });
     return c.json({ confirmed: true });
   });
@@ -118,11 +160,68 @@ export function createApp(cfg: BackendConfig) {
   app.get('/v1/me', async (c) => {
     const auth = await authed(c);
     if (!auth) return c.json({ error: 'unauthorized' }, 401);
+    const account = await cfg.store.getAccount(auth.sub);
+    return c.json({
+      user_id: auth.sub, plan: account.plan, credits_remaining: toCredits(account.balanceMc),
+      licence: account.licence !== null, byok_free_run_available: !account.byokFreeRunUsed,
+    });
+  });
+
+  // Called once, before a run's first step.
+  app.post('/v1/runs/start', async (c) => {
+    const auth = await authed(c);
+    if (!auth) return c.json({ error: 'unauthorized' }, 401);
+    const { mode } = await c.req.json().catch(() => null) ?? {};
+
+    if (mode === 'byok') {
+      const claim = await cfg.store.claimOwnKeyRun(auth.sub);
+      if (claim === 'refused') return c.json({ error: 'licence_required', offer: 'licence' }, 402);
+      return c.json({ free_run: claim === 'free_run' });
+    }
+    if (mode !== 'hosted') return c.json({ error: 'mode must be hosted or byok' }, 400);
+
     const balance = await cfg.store.getBalance(auth.sub);
-    return c.json({ user_id: auth.sub, plan: balance.plan, credits_remaining: toCredits(balance.balanceMc) });
+    if (balance.balanceMc <= 0) return c.json({ error: 'insufficient_credits', offer: 'credits' }, 402);
+    const left = await cfg.store.charge(auth.sub, RUN_FEE_MC);
+    await cfg.store.addLedger({
+      userId: auth.sub, ts: Date.now(), model: 'run-fee',
+      promptTokens: 0, cachedTokens: 0, completionTokens: 0, costMc: RUN_FEE_MC,
+    });
+    return c.json({ credits_remaining: toCredits(left) });
   });
 
   app.get('/config', (c) => c.json(price));
+
+  // ---------------------------------------------------------- payments ---
+  app.get('/offers', (c) => c.json(OFFERS));
+
+  app.post('/v1/checkout', async (c) => {
+    const auth = await authed(c);
+    if (!auth) return c.json({ error: 'unauthorized' }, 401);
+    const { product } = await c.req.json().catch(() => null) ?? {};
+    if (product !== 'credits' && product !== 'licence') {
+      return c.json({ error: 'product must be credits or licence' }, 400);
+    }
+    if (!cfg.paddle) return c.json({ error: 'payments are not configured' }, 503);
+    try {
+      return c.json({ url: await createCheckout(cfg.paddle, auth.sub, product, `${verifyUrl}/pay`) });
+    } catch (err) {
+      console.error('[paddle] checkout failed:', err instanceof Error ? err.message : 'unknown error');
+      return c.json({ error: 'checkout is unavailable' }, 502);
+    }
+  });
+
+  // Anyone can call this, so nothing in it counts until the signature does.
+  app.post('/webhooks/paddle', bodyLimit({ maxSize: 1024 * 1024 }), async (c) => {
+    if (!cfg.paddle) return c.json({ error: 'payments are not configured' }, 503);
+    const raw = await c.req.text();
+    if (!validSignature(c.req.header('paddle-signature'), raw, cfg.paddle.webhookSecret)) {
+      return c.json({ error: 'invalid signature' }, 401);
+    }
+    const outcome = await applyPaddleEvent(cfg.store, cfg.paddle, JSON.parse(raw) as PaddleEvent);
+    // Paddle sends an event again until it gets a 200.
+    return c.json({ outcome }, outcome === 'retry' ? 503 : 200);
+  });
 
   // ------------------------------------------------------------- proxy ---
   app.post('/v1/chat/completions', async (c) => {

@@ -2,15 +2,17 @@
   "name": "browser-agent-backend",
   "private": true,
   "version": "0.1.0",
-  "description": "Hosted-tier backend for the Browser Agent extension (spec §8). Cloudflare Worker in production; runs in plain Node for local dev/tests.",
+  "description": "Hosted-tier backend for the Browser Agent extension (spec §8). Runs on Cloud Run with Firestore; in plain Node with an in-memory store for local dev and tests.",
   "type": "module",
   "scripts": {
     "dev": "tsx src/dev.ts",
     "test": "vitest run",
-    "deploy": "wrangler deploy"
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.7",
+    "firebase-admin": "^14.7.0",
     "hono": "^4.6.14"
   },
   "devDependencies": {
