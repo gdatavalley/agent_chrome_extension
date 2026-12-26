@@ -1,7 +1,7 @@
 // End-to-end app test: device-code sign-in → token → entitled proxy call →
 // exact charge → out-of-credits, plus everything the proxy must refuse or
 // strip. The upstream OpenAI is a local stub whose reply each test can set.
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { createApp } from './app';
 import { MemoryStore } from './store';
@@ -228,8 +228,12 @@ describe('hosted backend, end to end', () => {
     const { access } = await signIn(app);
     expect((await call(app, access, { messages: MESSAGES })).status).toBe(200); // 1512 spent
     expect((await call(app, access, { messages: MESSAGES })).status).toBe(200); // 3024 spent
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect((await call(app, access, { messages: MESSAGES })).status).toBe(429);
     expect(upstreamCalls).toHaveLength(2);
+    // The production alert looks for this text.
+    expect(warn.mock.calls.flat().join(' ')).toContain('daily spend ceiling');
+    warn.mockRestore();
   });
 
   it('production refuses an unverified device confirmation', async () => {

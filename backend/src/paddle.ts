@@ -24,17 +24,18 @@ export const OFFERS = {
 const PACK_MC = OFFERS.credits.credits * MC_PER_CREDIT;
 const MAX_SKEW_S = 5 * 60;
 
-/** Creates a transaction and returns the page where the customer pays it. */
-export async function createCheckout(
-  cfg: PaddleConfig, userId: string, product: Product, payPageUrl: string,
-): Promise<string> {
+/**
+ * Creates a transaction and returns the page where the customer pays it: the
+ * account's default payment link in Paddle, which is our /pay page. Naming the
+ * page here instead would need its domain approved first, sandbox included.
+ */
+export async function createCheckout(cfg: PaddleConfig, userId: string, product: Product): Promise<string> {
   const res = await fetch(`${cfg.apiUrl}/transactions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.apiKey}` },
     body: JSON.stringify({
       items: [{ price_id: product === 'credits' ? cfg.priceCredits : cfg.priceLicence, quantity: 1 }],
       custom_data: { user_id: userId, product },
-      checkout: { url: payPageUrl },
     }),
   });
   const body = await res.json().catch(() => null) as

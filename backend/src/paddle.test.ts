@@ -87,7 +87,6 @@ describe('checkout', () => {
       body: {
         items: [{ price_id: 'pri_credits', quantity: 1 }],
         custom_data: { user_id: user.id, product: 'credits' },
-        checkout: { url: 'https://pages.example/pay' },
       },
     }]);
     await checkout({ product: 'licence' });

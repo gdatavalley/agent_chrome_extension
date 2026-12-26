@@ -196,6 +196,21 @@ rules in `meter.ts` and `proxy.ts`.
   - Replace `PLAN_CREDITS` (`starter`/`pro`/`power`) with
     `trial` | `credits` and show the licence on Account.
   - Own-key spending stays in US dollars, as OpenAI bills.
+- **Onboarding, "We handle it"** (`onboarding.provider.hostedBody`, all six
+  languages): it still promises 500 free credits and "about six typical
+  tasks". Replace it with the text the user chose: "Nothing to set up. Your
+  workflows and collected data stay on your computer. To do a task, the
+  agent sends the page it is working on through our servers to our
+  providers. We don't keep it, and our providers don't train on it." The
+  privacy policy still names each provider, and a new one must also not
+  train on API data.
+- **Credits with one decimal:** the run history shows "8.326 credits", which
+  reads as eight thousand to anyone who writes decimals with a comma. Show
+  "8.3".
+- **Onboarding, own key** (`onboarding.provider.byok`): it says "free", but
+  after one free run it needs the licence.
+- **Onboarding, sign-in:** the "open again" button in `HostedSignIn` opens
+  `example.com/verify`; it should open the `verify_url` from the server.
 - **Store documents:** the privacy policy names Google (Firebase, Cloud
   Run) and Paddle as processors.
 - **Tokens:** move the refresh token to encrypted storage and the access

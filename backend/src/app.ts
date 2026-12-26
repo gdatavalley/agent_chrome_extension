@@ -204,7 +204,7 @@ export function createApp(cfg: BackendConfig) {
     }
     if (!cfg.paddle) return c.json({ error: 'payments are not configured' }, 503);
     try {
-      return c.json({ url: await createCheckout(cfg.paddle, auth.sub, product, `${verifyUrl}/pay`) });
+      return c.json({ url: await createCheckout(cfg.paddle, auth.sub, product) });
     } catch (err) {
       console.error('[paddle] checkout failed:', err instanceof Error ? err.message : 'unknown error');
       return c.json({ error: 'checkout is unavailable' }, 502);
@@ -229,7 +229,11 @@ export function createApp(cfg: BackendConfig) {
     if (!auth) return c.json({ error: 'unauthorized' }, 401);
 
     const quota = limiter.checkRequest(auth.sub);
-    if (!quota.allowed) return c.json({ error: quota.reason }, 429);
+    if (!quota.allowed) {
+      // An alert in Google Cloud matches the "daily spend ceiling" text.
+      console.warn('[proxy] refused:', quota.reason, auth.sub.slice(0, 8));
+      return c.json({ error: quota.reason }, 429);
+    }
 
     // A call is only started with credit left. The call itself may take the
     // balance below zero (we can't know its cost in advance); the overdraw is

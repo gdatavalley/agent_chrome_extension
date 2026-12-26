@@ -2,8 +2,8 @@
 // visitor. Secrets live in Secret Manager only.
 
 // The Cloud Run service, without a trailing slash.
-export const SERVER_URL = '';
+export const SERVER_URL = 'https://backend-883243986945.europe-west1.run.app';
 
 // Paddle's client-side token, made to be public. 'sandbox' or 'production'.
 export const PADDLE_ENVIRONMENT = 'sandbox';
-export const PADDLE_CLIENT_TOKEN = '';
+export const PADDLE_CLIENT_TOKEN = 'test_5cabb2293b3d5d55aca3f2211bb';

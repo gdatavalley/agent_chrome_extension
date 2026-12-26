@@ -18,7 +18,7 @@
         "headers": [
           {
             "key": "Content-Security-Policy",
-            "value": "default-src 'none'; script-src 'self' https://www.gstatic.com; style-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.run.app; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+            "value": "default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com; frame-src https://linear-time-518920-c0.firebaseapp.com; style-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://backend-883243986945.europe-west1.run.app; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
           }
         ]
       }

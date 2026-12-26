@@ -1,9 +1,11 @@
-// The sign-in page. The extension opens /verify?code=XXXX-XXXX. We email a
-// Firebase sign-in link; the link comes back here, and the signed-in ID token
-// confirms the code with our server. The extension is polling, and signs in.
+// The sign-in page. The extension opens /verify?code=XXXX-XXXX. The person
+// signs in with Google, or with a Firebase link we email, which comes back
+// here. The signed-in ID token confirms the code with our server. The
+// extension is polling, and signs in. One email is one account either way.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import {
-  initializeAuth, inMemoryPersistence, isSignInWithEmailLink, sendSignInLinkToEmail, signInWithEmailLink,
+  GoogleAuthProvider, browserPopupRedirectResolver, initializeAuth, inMemoryPersistence,
+  isSignInWithEmailLink, sendSignInLinkToEmail, signInWithEmailLink, signInWithPopup,
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import { SERVER_URL } from './config.js';
 
@@ -19,17 +21,22 @@ const ERRORS = {
   'auth/user-disabled': 'This account is disabled.',
   'auth/quota-exceeded': 'Too many sign-in emails were sent today. Try again tomorrow.',
   'auth/too-many-requests': 'Too many attempts. Wait a few minutes and try again.',
+  'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this page and try again.',
+  'auth/account-exists-with-different-credential': 'You signed in with an email link before. Use the email link for this address.',
   'auth/network-request-failed': "Couldn't connect. Check your internet connection and try again.",
 };
+// Closing Google's window is a choice, not an error.
+const CANCELLED = new Set(['auth/popup-closed-by-user', 'auth/cancelled-popup-request', 'auth/user-cancelled']);
 const explain = (err) => ERRORS[err?.code] ?? err?.shown ?? 'Something went wrong. Try again in a moment.';
 
-function show({ title, message = '', button = null, withCode = false }) {
+function show({ title, message = '', button = null, withCode = false, google = false }) {
   $('title').textContent = title;
   document.title = title;
   $('message').textContent = message;
   $('message').hidden = !message;
   $('code').textContent = code;
   $('code-block').hidden = !withCode;
+  $('google-block').hidden = !google;
   $('form').hidden = button === null;
   if (button !== null) $('submit').textContent = button;
   $('alert').hidden = true;
@@ -51,8 +58,10 @@ function onSubmit(action) {
   };
 }
 
-async function finish(auth, email) {
-  const { user } = await signInWithEmailLink(auth, email, location.href);
+const withLink = async (auth, email) => confirm((await signInWithEmailLink(auth, email, location.href)).user);
+
+/** Hands the signed-in person's token to our server, which confirms the code. */
+async function confirm(user) {
   const res = await fetch(`${SERVER_URL}/auth/device/confirm`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -75,13 +84,25 @@ async function start() {
   // Firebase Hosting serves the project's own settings here.
   const settings = await fetch('/__/firebase/init.json');
   if (!settings.ok) throw new Error('no Firebase settings');
-  const auth = initializeAuth(initializeApp(await settings.json()), { persistence: inMemoryPersistence });
+  const auth = initializeAuth(initializeApp(await settings.json()), {
+    persistence: inMemoryPersistence, popupRedirectResolver: browserPopupRedirectResolver,
+  });
 
   if (!isSignInWithEmailLink(auth, location.href)) {
     show({
-      title: 'Sign in', withCode: true, button: 'Email me a sign-in link',
-      message: 'No password needed. A new email address gets a new account.',
+      title: 'Sign in', withCode: true, google: true, button: 'Email me a sign-in link',
+      message: 'No password needed. The first time, this opens your account.',
     });
+    $('google').onclick = async () => {
+      $('google').disabled = true;
+      $('alert').hidden = true;
+      try {
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        await confirm((await signInWithPopup(auth, provider)).user);
+      } catch (err) { if (!CANCELLED.has(err?.code)) alertWith(explain(err)); }
+      $('google').disabled = false;
+    };
     onSubmit(async (email) => {
       await sendSignInLinkToEmail(auth, email, { url: `${location.origin}/verify?code=${code}`, handleCodeInApp: true });
       localStorage.setItem(EMAIL_KEY, email);
@@ -93,7 +114,7 @@ async function start() {
   const stored = localStorage.getItem(EMAIL_KEY);
   if (stored) {
     show({ title: 'Signing you in', message: 'This takes a moment.' });
-    try { await finish(auth, stored); } catch (err) {
+    try { await withLink(auth, stored); } catch (err) {
       show({ title: "We couldn't sign you in" });
       alertWith(explain(err));
     }
@@ -105,7 +126,7 @@ async function start() {
     title: 'Confirm your email', withCode: true, button: 'Sign in',
     message: 'Enter the email address this link was sent to.',
   });
-  onSubmit((email) => finish(auth, email));
+  onSubmit((email) => withLink(auth, email));
 }
 
 start().catch(() => {

@@ -24,5 +24,13 @@ input, button { width: 100%; min-height: 46px; border-radius: 8px; font: inherit
 input { padding: 0 12px; margin: 0 0 12px; border: 1px solid var(--line); background: var(--field); color: var(--ink); }
 button { border: 0; background: var(--ink); color: var(--paper); font-weight: 600; cursor: pointer; }
 button:disabled { opacity: 0.6; cursor: default; }
+/* Google's own colours for its button, as its brand rules ask. */
+.google {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  background: #ffffff; color: #1f1f1f; border: 1px solid #747775;
+}
+@media (prefers-color-scheme: dark) { .google { background: #131314; color: #e3e3e3; border-color: #8e918f; } }
+.or { display: flex; align-items: center; gap: 12px; margin: 16px 0; }
+.or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .alert { color: var(--alert); margin: 12px 0 0; }
