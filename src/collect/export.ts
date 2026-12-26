@@ -1,6 +1,7 @@
 // CSV export, written here rather than by a library: it is a few lines, and
 // the formula guard matters. The Excel and ZIP exports load their libraries
 // only on the data page (src/ui/DataTable.tsx).
+import { locale as currentLocale, type Lang } from '../i18n/core';
 
 // A cell starting with = + - @ is run as a formula by spreadsheet apps, which
 // lets a page that the agent read put a formula in the user's spreadsheet.
@@ -10,9 +11,17 @@ export function guardFormula(value: string): string {
   return value;
 }
 
-export function csvCell(value: string | undefined): string {
+export function csvCell(value: string | undefined, delimiter = ','): string {
   const s = guardFormula(value ?? '');
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  const quote = s.includes(delimiter) || /["\r\n]/.test(s);
+  return quote ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+// Excel splits a CSV on the list separator of the PC's region: a comma in
+// English, a semicolon where the decimal mark is a comma (Italy, France,
+// Spain, Germany, Portugal). Follow the language the user chose.
+export function csvDelimiter(lang: Lang): ',' | ';' {
+  return lang === 'en' ? ',' : ';';
 }
 
 // "1,234" and "-12.5" become numbers in Excel; "1.2K" and empty cells don't.
@@ -29,7 +38,7 @@ export function excelValue(kind: string, value: string | undefined): string | nu
 // ("2026-11-05T09:00:00Z"). On screen they read as "5 Nov 2026, 09:00" (or
 // "5 Nov" when short); exports keep the value as collected. Anything that
 // isn't an ISO date is shown as is.
-export function dateLabel(value: string, short = false, locale?: string): string {
+export function dateLabel(value: string, short = false, locale: string = currentLocale()): string {
   const m = /^(\d{4}-\d{2}-\d{2})(T(\d{2}:\d{2}))?/.exec(value.trim());
   if (!m) return value;
   const t = Date.parse(value.trim());
@@ -60,10 +69,14 @@ export interface ExportColumn {
 
 // UTF-8 with a byte-order mark, so Excel reads accents correctly; CRLF line
 // endings, as RFC 4180 asks.
-export function toCsv(columns: ExportColumn[], rows: Array<{ values: Record<string, string> }>): string {
+export function toCsv(
+  columns: ExportColumn[],
+  rows: Array<{ values: Record<string, string> }>,
+  delimiter: ',' | ';' = ',',
+): string {
   const lines = [
-    columns.map((c) => csvCell(c.name)).join(','),
-    ...rows.map((r) => columns.map((c) => csvCell(r.values[c.id])).join(',')),
+    columns.map((c) => csvCell(c.name, delimiter)).join(delimiter),
+    ...rows.map((r) => columns.map((c) => csvCell(r.values[c.id], delimiter)).join(delimiter)),
   ];
   return `\uFEFF${lines.join('\r\n')}\r\n`;
 }

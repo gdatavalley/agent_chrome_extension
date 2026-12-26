@@ -8,7 +8,8 @@ import { automationDatasetId, clearDataset, deleteDatasets } from '../src/collec
 import { DEFAULT_COLLECT_LIMITS } from '../src/collect/dedupe';
 import { initialColumns } from '../src/collect/recipe';
 import { belongsTo } from '../src/memory/paths';
-import type { Request, Response } from '../src/shared/messages';
+import { failure, UserError, type Request, type Response } from '../src/shared/messages';
+import { msg, type Msg } from '../src/i18n/core';
 import type { DetachReason } from '../src/shared/types';
 import {
   startRun, stopRun, stopAllRuns, resumeRun, resolveGate,
@@ -77,7 +78,11 @@ export default defineBackground(() => {
   chrome.runtime.onMessage.addListener((msg: Request & { type: string }, _sender, reply) => {
     void route(msg)
       .then((result) => reply({ ok: true, result } satisfies Response))
-      .catch((err) => reply({ ok: false, error: err instanceof Error ? err.message : String(err) } satisfies Response));
+      .catch((err) => reply({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+        ...(err instanceof UserError ? { errorMsg: err.msg } : {}),
+      } satisfies Response));
     return true; // async reply
   });
 });
@@ -90,7 +95,7 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
     }
     case 'run:start': {
       const out = await startRun(msg.taskId, { setup: msg.setup });
-      if (out.error) throw new Error(out.error);
+      if (out.error) throw failure(out);
       // Surface the run in the panel (UI §4.1: the panel opens when a run starts).
       // The OPEN itself happens in the calling page, not here: sidePanel.open()
       // requires a user gesture, and the gesture forwarded into the worker dies
@@ -101,14 +106,14 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
     }
     case 'general:start': {
       const out = await startGeneral(msg.instruction, msg.readOnly, msg.collect);
-      if (out.error) throw new Error(out.error);
+      if (out.error) throw failure(out);
       // As with run:start, the calling page opened the panel; record what it shows.
       await chrome.storage.session.set({ 'panel.currentRunId': out.runId });
       return out;
     }
     case 'general:send': {
       const out = await sendInstruction(msg.runId, msg.text);
-      if (out.error) throw new Error(out.error);
+      if (out.error) throw failure(out);
       return out;
     }
     case 'general:collect': return setConversationCollect(msg.runId, msg.on);
@@ -126,7 +131,7 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
     case 'run:stopAll': return stopAllRuns();
     case 'run:resume': {
       const out = await resumeRun(msg.runId);
-      if (out.error) throw new Error(out.error);
+      if (out.error) throw failure(out);
       return out;
     }
     case 'gate:resolve': return resolveGate(msg.gateId, msg.approved);
@@ -134,7 +139,7 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
       // Full element-picker overlay lands with the content-reader work; for
       // now Show me resumes the run so the loop retries with fresh context.
       const out = await resumeRun(msg.runId);
-      if (out.error) throw new Error(out.error);
+      if (out.error) throw failure(out);
       return out;
     }
     case 'keys:add': return addKey(msg.provider, msg.key, msg.billingEnabledConfirmed);
@@ -185,7 +190,7 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
           await setLlmMode(cmd.mode as 'mock' | 'byok' | 'hosted');
         }
         const out = await startRun(task.id);
-        if (out.error) throw new Error(out.error);
+        if (out.error) throw failure(out);
         return out;
       }
       if (cmd.kind === 'collectSetup' && cmd.task) {
@@ -202,7 +207,7 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
         }
         await saveDraft(task);
         const out = await startRun(task.id, { setup: true });
-        if (out.error) throw new Error(out.error);
+        if (out.error) throw failure(out);
         return { ...out, taskId: task.id };
       }
       if (cmd.kind === 'collectConfirm') {
@@ -229,7 +234,7 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
         if (cmd.task) await db.tasks.update(task.id, cmd.task as Partial<Task>);
         if (task.draft) await saveTask({ ...task, ...(cmd.task as Partial<Task>), draft: false });
         const out = await startRun(task.id, { scheduled: !!cmd.readOnly, readOnly: cmd.readOnly });
-        if (out.error) throw new Error(out.error);
+        if (out.error) throw failure(out);
         return out;
       }
       if (cmd.kind === 'saveTask' && cmd.task) {
@@ -249,7 +254,7 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
           await setLlmMode(cmd.mode);
         }
         const out = await startGeneral(cmd.instruction, cmd.readOnly ?? false, cmd.collect ?? false);
-        if (out.error) throw new Error(out.error);
+        if (out.error) throw failure(out);
         return out;
       }
       if (cmd.kind === 'generalSend' && cmd.text) {
@@ -257,7 +262,7 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
           .sort((a, b) => b.startedAt - a.startedAt)[0]?.id;
         if (!runId) throw new Error('no conversation to send to');
         const out = await sendInstruction(runId, cmd.text);
-        if (out.error) throw new Error(out.error);
+        if (out.error) throw failure(out);
         return { runId };
       }
       if (cmd.kind === 'approveGates') {
@@ -294,7 +299,7 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
           .sort((a, b) => b.startedAt - a.startedAt)[0];
         if (!run) throw new Error('no paused run to resume');
         const out = await resumeRun(run.id);
-        if (out.error) throw new Error(out.error);
+        if (out.error) throw failure(out);
         return { runId: run.id };
       }
       throw new Error(`unknown dev command: ${cmd.kind}`);
@@ -319,9 +324,9 @@ async function forgetRememberedPaths(task: Pick<Task, 'id' | 'title'>): Promise<
   return forgotten;
 }
 
-async function checked<T extends { error?: string }>(p: Promise<T>): Promise<T> {
+async function checked<T extends { error?: string; errorMsg?: Msg }>(p: Promise<T>): Promise<T> {
   const out = await p;
-  if (out.error) throw new Error(out.error);
+  if (out.error) throw failure(out);
   return out;
 }
 
@@ -347,7 +352,7 @@ async function saveTask(task: Task): Promise<null> {
         await db.datasets.update(table.id, { taskId: task.id, title: task.title });
       }
     }
-    if (collect.enabled && !collect.confirmedAt) throw new Error('Confirm the columns first.');
+    if (collect.enabled && !collect.confirmedAt) throw new UserError(msg('error.confirmColumnsFirst'));
   } else if (was) {
     // Switched off: stop collecting, keep what was collected.
     collect = { ...was, enabled: false };
@@ -459,7 +464,7 @@ function providerMessage(body: string): string {
 
 // The real one-token round trip (§10.5). Assumes host access is already held.
 async function pingProvider(provider: LLMProviderId, key: string, url: string): Promise<void> {
-  if (provider !== 'openai') throw new Error(`Verification for ${provider} isn't wired up yet.`);
+  if (provider !== 'openai') throw new UserError(msg('error.keyNotWired', { provider }));
 
   // Model id comes from config, never a literal (§7.6) — a deprecated or
   // unavailable model must be fixable in Settings, not in a Web Store review.
@@ -473,14 +478,12 @@ async function pingProvider(provider: LLMProviderId, key: string, url: string): 
 
   const detail = providerMessage(await res.text().catch(() => ''));
   if (res.status === 401 || res.status === 403) {
-    throw new Error(`The provider rejected that key. ${detail}`.trim());
+    throw new UserError(msg('error.keyRejected', { detail }));
   }
   if (res.status === 404 || res.status === 400) {
-    throw new Error(
-      `The provider didn't accept model "${model}". Set one your account can reach in Settings → Models. ${detail}`.trim(),
-    );
+    throw new UserError(msg('error.modelRefused', { model, detail }));
   }
-  throw new Error(`The provider answered ${res.status}. ${detail}`.trim());
+  throw new UserError(msg('error.providerStatus', { status: res.status, detail }));
 }
 
 // Add path. chrome.permissions.request MUST be the first await here: the
@@ -492,7 +495,7 @@ async function verifyKeyRoundTrip(provider: LLMProviderId, key: string): Promise
   const ep = PROVIDER_ENDPOINTS[provider];
   if (!ep) throw new Error(`unknown provider ${provider}`);
   const granted = await chrome.permissions.request({ origins: [ep.origin] });
-  if (!granted) throw new Error(`Access to ${ep.origin} was not granted.`);
+  if (!granted) throw new UserError(msg('error.accessRefused', { site: ep.origin }));
   await pingProvider(provider, key, ep.url);
 }
 
@@ -503,7 +506,7 @@ async function revalidateKey(provider: LLMProviderId, key: string): Promise<void
   const ep = PROVIDER_ENDPOINTS[provider];
   if (!ep) throw new Error(`unknown provider ${provider}`);
   const has = await chrome.permissions.contains({ origins: [ep.origin] });
-  if (!has) throw new Error(`Access to ${ep.origin} isn't granted. Delete this key and add it again.`);
+  if (!has) throw new UserError(msg('error.accessMissing', { site: ep.origin }));
   await pingProvider(provider, key, ep.url);
 }
 

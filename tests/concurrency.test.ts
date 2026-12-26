@@ -77,3 +77,23 @@ describe('findConflict (one live run per site)', () => {
     expect(findConflict(['https://acme.com'], [self], self.id)).toBeUndefined();
   });
 });
+
+describe('refusalFor (the user-facing text)', () => {
+  it('reads as before in English, and is a message each page translates', async () => {
+    const { refusalFor } = await import('../src/shared/concurrency');
+    const { inEnglish } = await import('../src/i18n/core');
+    const { fail, failure, UserError } = await import('../src/shared/messages');
+    const full = refusalFor(['https://new.io'], [run({ origins: ['https://a.io'] }), run({ origins: ['https://b.io'] }), run({ origins: ['https://c.io'] })]);
+    expect(inEnglish(full!)).toBe('Already 3 runs in progress — wait for one to finish.');
+    const busy = refusalFor(['https://acme.com'], [run({ taskTitle: 'Invoices' })]);
+    expect(inEnglish(busy!)).toBe('acme.com is in use by "Invoices" — one run per site at a time.');
+    expect(refusalFor(['https://free.io'], [run({})])).toBeNull();
+
+    const out = fail(busy!);
+    expect(out.error).toBe(inEnglish(busy!));
+    const err = failure(out);
+    expect(err).toBeInstanceOf(UserError);
+    expect((err as InstanceType<typeof UserError>).msg).toEqual(busy);
+    expect(failure({ error: 'plain' })).not.toBeInstanceOf(UserError);
+  });
+});

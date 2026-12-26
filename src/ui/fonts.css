@@ -1,0 +1,35 @@
+/* Bundled fonts (never from a CDN). Latin and Latin Extended only: that
+   covers English, Italian, French, Spanish, German and Portuguese. Every
+   pair is declared; Chrome downloads only the files of the pair in use
+   (data-font on <html>, see tokens.css). Weights 400/500 for text; 400 for
+   the mono, which only carries times, counts and references. All OFL-1.1. */
+
+/* Space Grotesk + Space Mono — the default. */
+@import '@fontsource/space-grotesk/latin-400.css';
+@import '@fontsource/space-grotesk/latin-ext-400.css';
+@import '@fontsource/space-grotesk/latin-500.css';
+@import '@fontsource/space-grotesk/latin-ext-500.css';
+@import '@fontsource/space-mono/latin-400.css';
+@import '@fontsource/space-mono/latin-ext-400.css';
+
+/* Bricolage Grotesque (pairs with Space Mono). */
+@import '@fontsource/bricolage-grotesque/latin-400.css';
+@import '@fontsource/bricolage-grotesque/latin-ext-400.css';
+@import '@fontsource/bricolage-grotesque/latin-500.css';
+@import '@fontsource/bricolage-grotesque/latin-ext-500.css';
+
+/* IBM Plex Sans + IBM Plex Mono. */
+@import '@fontsource/ibm-plex-sans/latin-400.css';
+@import '@fontsource/ibm-plex-sans/latin-ext-400.css';
+@import '@fontsource/ibm-plex-sans/latin-500.css';
+@import '@fontsource/ibm-plex-sans/latin-ext-500.css';
+@import '@fontsource/ibm-plex-mono/latin-400.css';
+@import '@fontsource/ibm-plex-mono/latin-ext-400.css';
+
+/* Atkinson Hyperlegible Next + Atkinson Hyperlegible Mono. */
+@import '@fontsource/atkinson-hyperlegible-next/latin-400.css';
+@import '@fontsource/atkinson-hyperlegible-next/latin-ext-400.css';
+@import '@fontsource/atkinson-hyperlegible-next/latin-500.css';
+@import '@fontsource/atkinson-hyperlegible-next/latin-ext-500.css';
+@import '@fontsource/atkinson-hyperlegible-mono/latin-400.css';
+@import '@fontsource/atkinson-hyperlegible-mono/latin-ext-400.css';

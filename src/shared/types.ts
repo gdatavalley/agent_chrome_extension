@@ -1,4 +1,5 @@
 // Core domain types. Run states mirror spec §3.5 exactly.
+import type { Lang, Msg } from '../i18n/core';
 
 export type RunState =
   | 'queued'
@@ -106,7 +107,7 @@ export interface TaskCollect {
   recipe?: Recipe;
   confirmedAt?: number; // Save is allowed once this is set
   maxNewPerRun: number;
-  attention?: { reason: string; at: number }; // set when a repair failed
+  attention?: { reason: string; reasonMsg?: Msg; at: number }; // set when a repair failed
 }
 
 // The model's answer to a label call: which list holds the items, a name for
@@ -142,6 +143,7 @@ export interface PickerState {
   hint?: string;
   reminder?: string; // site whose terms forbid automated collection
   note?: string; // e.g. "No other list on this page fits"
+  noteMsg?: Msg;
   decision?: PickerDecision;
   handled?: boolean; // the loop has acted on the decision (or moved on)
 }
@@ -214,6 +216,7 @@ export interface Run {
   startedAt: number;
   endedAt?: number;
   error?: string;
+  errorMsg?: Msg; // the same reason as a key, when code wrote it (shown translated)
   // Per-run record for the run history (all optional: older rows lack them).
   tokens?: number; // prompt + completion, every billing mode
   costUsd?: number; // provider cost at config prices, every billing mode
@@ -221,6 +224,8 @@ export interface Run {
   effort?: ModelConfig['reasoningEffort'];
   billing?: BillingTier;
   outcome?: string; // the "done" sentence
+  outcomeMsg?: Msg; // set when code wrote the outcome (Collect data)
+  lang?: Lang; // the language the agent was asked to answer in
   files?: string[];
   sitesVisited?: string[]; // origins actually perceived, in first-visit order
   guardrails?: RunGuardrails;
@@ -248,10 +253,12 @@ export interface Step {
   ts: number;
   tier: number;
   kind: StepKind;
-  verb: string; // "Clicked", "Typed", "Retried" — ledger voice (UI spec §14)
+  verb: string; // "Clicked", "Typed", "Retried" — ledger voice (UI spec §14), stored in English
+  verbMsg?: Msg; // a verb whose wording carries a count ("Found 72 things…")
   target?: string;
   ref?: string; // ⟨button #12⟩
   note?: string;
+  noteMsg?: Msg; // set when code wrote the note; note keeps the English text
   options?: string[]; // 'question' rows: suggested answers
   tokens?: number; // general 'Done' rows: tokens this instruction used
   picker?: PickerState; // 'columns' rows
@@ -273,9 +280,11 @@ export interface Gate {
   stepN: number;
   kind: GateKind;
   detail: string; // what will happen, e.g. "3 of these filenames already exist"
+  detailMsg?: Msg;
   ref: string; // literal element, mono
   irreversible: boolean;
   approveLabel: string; // outcome-named (§9.3.5)
+  approveMsg?: Msg;
   stopLabel: string;
   status: 'pending' | 'approved' | 'stopped';
   createdAt: number;

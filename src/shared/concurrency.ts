@@ -3,6 +3,7 @@
 // index stale. Pure, so the rules are unit-tested rather than re-derived inline.
 import { displayOrigin, originKey } from './origins';
 import { isTerminal, type Run } from './types';
+import { msg, type Msg } from '../i18n/core';
 
 export const MAX_CONCURRENT = 3;
 
@@ -52,20 +53,20 @@ export function slotsInUse(runs: readonly Run[], exceptRunId?: string): number {
   return runs.filter((r) => r.id !== exceptRunId && holdsSlot(r)).length;
 }
 
-// The user-facing refusal for putting a run on `origins`, or null when it may
-// go ahead. The service worker enforces it; pages call it first so a refused
+// The user-facing refusal for putting a run on `origins` (a Msg, so each
+// page shows it in its own language), or null when it may go ahead. The service worker enforces it; pages call it first so a refused
 // start doesn't open the side panel on some other run.
 export function refusalFor(
   origins: readonly string[],
   runs: readonly Run[],
   exceptRunId?: string,
-): string | null {
+): Msg | null {
   if (slotsInUse(runs, exceptRunId) >= MAX_CONCURRENT) {
-    return `Already ${MAX_CONCURRENT} runs in progress — wait for one to finish.`;
+    return msg('error.full', { max: MAX_CONCURRENT });
   }
   const clash = findConflict(origins, runs, exceptRunId);
   if (clash) {
-    return `${displayOrigin(clash.origin)} is in use by "${clash.run.taskTitle}" — one run per site at a time.`;
+    return msg('error.siteInUse', { site: displayOrigin(clash.origin), task: clash.run.taskTitle });
   }
   return null;
 }

@@ -34,6 +34,7 @@ import { automationDatasetId, conversationDatasetId, ensureDataset, knownKeys, s
 import { capturePreviews } from '../collect/media';
 import { restrictedReminder, restrictedSite } from '../collect/restricted';
 import { formatTokens } from '../collect/limit';
+import { inEnglish, LANGUAGE_IN_ENGLISH, msg, plural, resolveLanguage, type Key, type Lang, type Msg, type Params } from '../i18n/core';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -71,6 +72,8 @@ export class AgentLoop {
   private instructionId: number | null = null; // General: the instruction being handled
   private needsRepair = false; // the saved recipe didn't read this page
   private healthReason = '';
+  private healthMsg: Msg | undefined;
+  private lang: Lang = 'en'; // the language the agent answers in
   private guardrails: GuardrailDefaults = DEFAULT_GUARDRAILS;
 
   private constructor(
@@ -163,6 +166,8 @@ export class AgentLoop {
 
     const guardrails = await getSetting('guardrails', DEFAULT_GUARDRAILS);
     this.guardrails = guardrails;
+    this.lang = resolveLanguage(await getSetting<unknown>('ui.language', null));
+    run.lang = this.lang;
     if (run.state === 'queued' || run.state === 'planning') {
       // What ran this, under which rules — recorded once, at the start, so the
       // run history can explain an old run after Settings change.
@@ -181,14 +186,19 @@ export class AgentLoop {
 
     let perception = await this.perceiveSettled(run.tabId);
     if (run.stepCount === 0 && !this.general) {
-      await this.row('info', `Found ${perception.elements.length} things to interact with`, {
-        note: `${new URL(task.site).host}\n${task.readOnly ? 'read only' : 'can write'} · max ${task.maxSteps} steps${task.allowNewTabs ? '' : '\nno new tabs'}`,
+      const found = plural('log.found', perception.elements.length);
+      const startKey: Key = task.readOnly
+        ? (task.allowNewTabs ? 'log.startReadOnly' : 'log.startReadOnlyNoTabs')
+        : (task.allowNewTabs ? 'log.startCanWrite' : 'log.startCanWriteNoTabs');
+      await this.row('info', inEnglish(found), {
+        verbMsg: found,
+        ...say(startKey, { host: new URL(task.site).host, max: task.maxSteps }),
       });
       await this.rememberPageShape(perception);
     }
 
     if (this.excluded(perception.url, guardrails.neverSendDomains)) {
-      return this.stop('stopped:cap', 'This site is excluded from model content (Settings → Guardrails).');
+      return this.stopWith('stopped:cap', msg('stop.excluded'));
     }
     if (await this.parkIfOffList(perception.url)) return;
 
@@ -221,13 +231,13 @@ export class AgentLoop {
       if (this.aborted) return this.stop('stopped:user');
       if (this.general) await this.pickUpInstructions();
       if (task.maxSteps > 0 && run.stepCount >= task.maxSteps) {
-        return this.stop('stopped:cap', `${STEP_LIMIT_PREFIX}${run.stepCount} steps`);
+        return this.stopWith('stopped:cap', msg('stop.stepLimit', { n: run.stepCount }));
       }
       // A conversation's credit cap applies per instruction, not to its
       // whole history — otherwise a long conversation would stop for good.
       const creditCap = run.guardrails?.maxCredits;
       if (creditCap != null && run.creditsUsed - this.segmentStart.credits >= creditCap) {
-        return this.stop('stopped:cap', CREDIT_CAP_NOTE);
+        return this.stopWith('stopped:cap', msg('stop.creditCap'));
       }
 
       // A conversation that has used its token limit is archived before it
@@ -245,7 +255,7 @@ export class AgentLoop {
       // collects, "done" means the same thing — it has nothing else to do.
       if (action.action === 'collect' || (action.action === 'done' && this.collecting && !this.general)) {
         if (!this.collecting) {
-          await this.collectMiss('Collect data is off, so there is nothing to collect into', perception);
+          await this.collectMiss(msg('log.collectOff'), perception);
         } else {
           const next = this.needsRepair ? await this.repair() : await this.offerPicker(perception);
           if (next === 'stop') return;
@@ -298,13 +308,14 @@ export class AgentLoop {
         if (this.general && originKey(action.url) != null && !originAllowed(action.url, run.origins)) {
           await this.row('failure', 'Blocked', {
             target: action.url,
-            note: `${displayOrigin(new URL(action.url).origin)} isn't one of your approved sites yet`,
+            ...say('log.notApproved', { site: displayOrigin(new URL(action.url).origin) }),
           });
           return this.parkBlocked(action.url);
         }
-        const reason = this.navigationBlockReason(action.url) ?? (await this.siteInUseReason(action.url));
-        if (reason) {
-          await this.row('failure', 'Blocked', { target: action.url, note: reason });
+        const blocked = this.navigationBlockReason(action.url) ?? (await this.siteInUseReason(action.url));
+        if (blocked) {
+          const reason = inEnglish(blocked);
+          await this.row('failure', 'Blocked', { target: action.url, note: reason, noteMsg: blocked });
           this.history.push(`· Blocked: ${reason}`);
           await this.miss(run, reason, perception);
           await this.maybeEscalate();
@@ -313,11 +324,12 @@ export class AgentLoop {
         }
       }
       if (run.readOnly) {
-        const reason = await readOnlyBlockReason(action, el, (e) =>
+        const blocked = await readOnlyBlockReason(action, el, (e) =>
           isSubmitControl(run.id, run.tabId!, e),
         );
-        if (reason) {
-          await this.row('failure', 'Blocked', { note: reason });
+        if (blocked) {
+          const reason = inEnglish(blocked);
+          await this.row('failure', 'Blocked', { note: reason, noteMsg: blocked });
           this.history.push(`· Blocked: ${reason}`);
           await this.miss(run, reason, perception);
           await this.maybeEscalate();
@@ -329,7 +341,7 @@ export class AgentLoop {
         const verdict = gateFor(el);
         if (verdict) {
           const approved = await this.confirmGate(verdict.kind, verdict.irreversible, el, action);
-          if (!approved) return this.stop('stopped:user', 'Stopped at a confirm gate.');
+          if (!approved) return this.stopWith('stopped:user', msg('stop.atGate'));
         }
       }
 
@@ -346,7 +358,7 @@ export class AgentLoop {
         if (probeAfter === probeBefore) {
           await this.row('failure', 'Retried', {
             target: 'after wait',
-            note: "nothing changed on the page",
+            ...say('log.nothingChanged'),
           });
           await this.miss(run, 'action fired, nothing happened', perception);
           await this.maybeEscalate();
@@ -371,7 +383,7 @@ export class AgentLoop {
       // A click can take a conversation somewhere it may not go. Stop before
       // anything from that page reaches the model.
       if (this.excluded(perception.url, guardrails.neverSendDomains)) {
-        return this.stop('stopped:cap', 'This site is excluded from model content (Settings → Guardrails).');
+        return this.stopWith('stopped:cap', msg('stop.excluded'));
       }
       if (await this.parkIfOffList(perception.url)) return;
     }
@@ -442,7 +454,7 @@ export class AgentLoop {
     if (originAllowed(url, this.run.origins)) return false;
     await this.row('failure', 'Blocked', {
       target: url,
-      note: `the page moved to ${displayOrigin(new URL(url).origin)}, which isn't one of your approved sites yet`,
+      ...say('log.movedTo', { site: displayOrigin(new URL(url).origin) }),
     });
     await this.parkBlocked(url);
     return true;
@@ -460,10 +472,10 @@ export class AgentLoop {
   }
 
   // One live run per site (§3.4) applies to where a conversation goes, too.
-  private async siteInUseReason(url: string): Promise<string | null> {
+  private async siteInUseReason(url: string): Promise<Msg | null> {
     if (!this.general) return null;
     const clash = findConflict([url], await db.runs.toArray(), this.run.id);
-    return clash ? `${displayOrigin(clash.origin)} is in use by "${clash.run.taskTitle}" right now` : null;
+    return clash ? msg('log.inUse', { site: displayOrigin(clash.origin), task: clash.run.taskTitle }) : null;
   }
 
   // ------------------------------------------------------------ internals ---
@@ -503,11 +515,11 @@ export class AgentLoop {
   // §5.2: the allowlist is enforced here, not only stated in the prompt. An
   // automation may go to its own sites, or anywhere when "Navigate off-origin"
   // was on when it started. Non-web schemes are never allowed.
-  private navigationBlockReason(url: string): string | null {
-    if (originKey(url) == null) return `${url.split(':')[0]}: addresses are never opened`;
+  private navigationBlockReason(url: string): Msg | null {
+    if (originKey(url) == null) return msg('log.scheme', { scheme: url.split(':')[0] ?? '' });
     if (originAllowed(url, this.run.origins)) return null;
     if (this.run.guardrails?.allowOffOrigin) return null;
-    return `${displayOrigin(new URL(url).origin)} is not one of this automation's sites`;
+    return msg('log.notThisAutomation', { site: displayOrigin(new URL(url).origin) });
   }
 
   private async callModel(perception: Perception): Promise<ModelResult | null> {
@@ -525,6 +537,7 @@ export class AgentLoop {
           maxSteps: task.maxSteps,
           general: this.general,
           collect: this.collecting,
+          language: LANGUAGE_IN_ENGLISH[this.lang],
           history: this.history,
           failureRecord: this.escalation.failurePrompt(),
           menu: redactText(perception.menu),
@@ -567,9 +580,8 @@ export class AgentLoop {
     const tabId = run.tabId!;
     this.escalation.tier = 1;
     await this.checkpoint();
-    await this.row('info', 'Replaying a remembered path', {
-      note: `${seq.steps.length} steps from an earlier run`,
-    });
+    const replay = plural('log.replay', seq.steps.length);
+    await this.row('info', 'Replaying a remembered path', { note: inEnglish(replay), noteMsg: replay });
 
     for (const cached of seq.steps) {
       const el = perception.elements.find(
@@ -577,7 +589,7 @@ export class AgentLoop {
       );
       if (!el) {
         await this.row('failure', 'Remembered path broke', {
-          note: `"${cached.name}" is not where it was — re-observing`,
+          ...say('log.notWhereItWas', { name: cached.name }),
         });
         this.escalation.escalateTo(2);
         return 'failed';
@@ -591,7 +603,7 @@ export class AgentLoop {
         probeAfter = await pageMutationProbe(run.id, tabId);
         if (probeAfter === probeBefore) {
           await this.row('failure', 'Remembered path broke', {
-            note: `"${cached.name}" did nothing this time — re-observing`,
+            ...say('log.didNothing', { name: cached.name }),
           });
           this.escalation.escalateTo(2);
           return 'failed';
@@ -644,7 +656,7 @@ export class AgentLoop {
     if (this.escalation.shouldEscalateToScreenshot()) {
       this.escalation.escalateTo(3);
       await this.row('info', 'Escalated to a screenshot', {
-        note: 'the element menu was not enough',
+        ...say('log.menuNotEnough'),
       });
     }
   }
@@ -671,16 +683,18 @@ export class AgentLoop {
       runId: this.run.id,
       stepN: this.run.stepCount + 1,
       kind,
-      detail: detailFor(kind, el),
+      detail: inEnglish(detailFor(kind, el)),
+      detailMsg: detailFor(kind, el),
       ref: `⟨${el.role} #${el.index}⟩ ${el.name}`,
       irreversible,
-      approveLabel: approveLabelFor(kind, action),
+      approveLabel: inEnglish(approveLabelFor(kind, action)),
+      approveMsg: approveLabelFor(kind, action),
       stopLabel: 'Stop here',
       status: 'pending',
       createdAt: Date.now(),
     };
     await db.gates.put(gate);
-    await this.row('gate', 'Needs your approval', { ref: gate.ref, note: gate.detail });
+    await this.row('gate', 'Needs your approval', { ref: gate.ref, note: gate.detail, noteMsg: gate.detailMsg });
     await this.transition('paused:gate');
     return new Promise<boolean>((resolve) => {
       this.gateWaiters.set(gate.id, async (approved) => {
@@ -709,10 +723,11 @@ export class AgentLoop {
 
   private async complete(
     action: Extract<AgentAction, { action: 'done' }>,
-    extra: { datasetId?: string } = {},
+    extra: { datasetId?: string; outcomeMsg?: Msg } = {},
   ): Promise<void> {
     this.run.stepCount += 1;
     this.run.outcome = action.outcome;
+    this.run.outcomeMsg = extra.outcomeMsg;
     this.run.files = action.files;
     if (this.general) {
       // A conversation's Done answers one instruction; it records what that
@@ -720,6 +735,7 @@ export class AgentLoop {
       this.history.push(`Done: ${action.outcome}`);
       await this.row('system', 'Done', {
         note: action.outcome,
+        noteMsg: extra.outcomeMsg,
         tokens: (this.run.tokens ?? 0) - this.segmentStart.tokens,
         datasetId: extra.datasetId,
       });
@@ -727,26 +743,32 @@ export class AgentLoop {
       await this.stop('complete');
       return;
     }
-    await this.row('system', 'Done', { note: action.outcome, datasetId: extra.datasetId });
+    await this.row('system', 'Done', { note: action.outcome, noteMsg: extra.outcomeMsg, datasetId: extra.datasetId });
     await this.saveSuccesses(action);
     await this.stop('complete');
     await this.updateMeterOnComplete();
   }
 
-  private async stuck(action: Extract<AgentAction, { action: 'stuck' }>): Promise<void> {
-    await this.row('failure', "Couldn't make progress", { note: action.reason });
+  // reasonMsg: set when code, not the model, wrote the reason.
+  private async stuck(action: Extract<AgentAction, { action: 'stuck' }>, reasonMsg?: Msg): Promise<void> {
+    await this.row('failure', "Couldn't make progress", { note: action.reason, noteMsg: reasonMsg });
     await db.audit.add({
       ts: Date.now(), runId: this.run.id, taskId: this.task.id,
       type: 'stuck', summary: action.reason,
       meta: { tried: action.tried, help: action.help },
     });
-    await this.stop('stopped:stuck', action.reason);
+    await this.stop('stopped:stuck', action.reason, reasonMsg);
   }
 
-  private async stop(state: RunState, note?: string): Promise<void> {
+  private async stopWith(state: RunState, reason: Msg): Promise<void> {
+    return this.stop(state, inEnglish(reason), reason);
+  }
+
+  private async stop(state: RunState, note?: string, noteMsg?: Msg): Promise<void> {
     this.run.state = state;
     this.run.endedAt = Date.now();
     if (note) this.run.error = note;
+    if (noteMsg) this.run.errorMsg = noteMsg;
     await this.checkpoint();
     this.deps.onStateChange?.(this.run);
     await db.audit.add({
@@ -785,7 +807,7 @@ export class AgentLoop {
     verb: string,
     extra: {
       target?: string; ref?: string; note?: string; options?: string[]; tokens?: number;
-      picker?: PickerState; datasetId?: string;
+      picker?: PickerState; datasetId?: string; verbMsg?: Msg; noteMsg?: Msg;
     } = {},
   ): Promise<void> {
     // Actions, Done, questions and column pickers already incremented
@@ -801,9 +823,11 @@ export class AgentLoop {
       tier: this.escalation.tier,
       kind,
       verb,
+      verbMsg: extra.verbMsg,
       target: extra.target,
       ref: extra.ref,
       note: extra.note,
+      noteMsg: extra.noteMsg,
       options: extra.options,
       tokens: extra.tokens,
       picker: extra.picker,
@@ -843,7 +867,7 @@ export class AgentLoop {
     if (recipe && !this.run.setup) {
       if ((await this.collectWithRecipe(recipe)) === 'done') return 'stop';
       this.needsRepair = true;
-      await this.row('info', 'The page looks different', { note: this.healthReason });
+      await this.row('info', 'The page looks different', { note: this.healthReason, noteMsg: this.healthMsg });
       this.history.push(`· The saved columns don't read this page: ${this.healthReason}`);
       return 'drive';
     }
@@ -877,7 +901,7 @@ export class AgentLoop {
   private async offerPicker(perception: Perception, opts: { quiet?: boolean } = {}): Promise<'stop' | 'drive'> {
     const det = await detectLists(this.run.id, this.run.tabId!).catch(() => null);
     if (!det || det.candidates.length === 0) {
-      if (!opts.quiet) await this.collectMiss('There is no list of repeating items on this page', perception);
+      if (!opts.quiet) await this.collectMiss(msg('log.noListHere'), perception);
       return 'drive';
     }
     if (this.overLimit()) {
@@ -889,7 +913,7 @@ export class AgentLoop {
     const index = labels.list - 1;
     if (index < 0 || !det.candidates[index]) {
       if (opts.quiet) this.history.push('· The start page has no list that fits the task');
-      else await this.collectMiss('None of the lists on this page fits the task', perception);
+      else await this.collectMiss(msg('log.noListFits'), perception);
       return 'drive';
     }
     const site = restrictedSite(det.url);
@@ -903,7 +927,8 @@ export class AgentLoop {
   private async showPicker(state: PickerState): Promise<void> {
     const cand = state.candidates[state.index]!;
     this.run.stepCount += 1;
-    await this.row('columns', 'Choose the columns', { picker: state, note: `${cand.count} items on this page` });
+    const items = plural('log.items', cand.count);
+    await this.row('columns', 'Choose the columns', { picker: state, note: inEnglish(items), noteMsg: items });
     await outlineItem(this.run.id, this.run.tabId!, cand.itemSelector, 0).catch(() => false);
     this.history.push(`${this.run.stepCount}. Found ${cand.count} items; asked the user to confirm the columns`);
     await this.pause('paused:input');
@@ -922,10 +947,11 @@ export class AgentLoop {
     await this.markHandled(step);
     await clearOutline(this.run.id, this.run.tabId!).catch(() => false);
     if (this.general) {
-      await this.complete({ action: 'done', outcome: 'Nothing saved.' });
+      const nothing = msg('result.nothingSaved');
+      await this.complete({ action: 'done', outcome: inEnglish(nothing) }, { outcomeMsg: nothing });
       return 'stop';
     }
-    await this.stop('stopped:user', 'Column setup cancelled');
+    await this.stopWith('stopped:user', msg('stop.setupCancelled'));
     return 'stop';
   }
 
@@ -951,12 +977,13 @@ export class AgentLoop {
     }
     const res = await this.collectRows(recipe, this.datasetId(), d.maxNew);
     if (!res) {
+      const gone = msg('attention.listGone', { reason: this.healthMsg ?? '' });
       await this.stuck({
         action: 'stuck',
-        reason: `The list wasn't on the page any more. ${this.healthReason}`,
+        reason: inEnglish(gone),
         tried: ['Read the page with the confirmed columns'],
         help: 'Open the page with the list and run it again.',
-      });
+      }, gone);
       return;
     }
     await this.finishCollect(recipe, res, true);
@@ -977,7 +1004,7 @@ export class AgentLoop {
       if (!labels) return;
       const index = labels.list - 1;
       if (index < 0 || !p.candidates[index] || passed.includes(index)) {
-        return this.showPicker({ ...fresh, note: 'No other list on this page fits the task.' });
+        return this.showPicker({ ...fresh, note: inEnglish(msg('log.noOtherList')), noteMsg: msg('log.noOtherList') });
       }
       return this.showPicker({ ...fresh, index, labels, passed });
     }
@@ -997,25 +1024,26 @@ export class AgentLoop {
     this.needsRepair = false;
     if (!old) return 'drive';
     const det = await detectLists(this.run.id, this.run.tabId!).catch(() => null);
-    if (!det || det.candidates.length === 0) return this.needsAttention('No list of items was found on the page.');
+    if (!det || det.candidates.length === 0) return this.needsAttention(msg('attention.noList'));
     const labels = await this.callLabel({ taskTitle: this.task.title, candidates: det.candidates, columns: columnNames(old) });
     if (!labels) return 'stop';
     const cand = det.candidates[labels.list - 1];
     const fixed = cand ? repairRecipe(old, cand, labels, det.url) : null;
-    if (!fixed) return this.needsAttention("The page changed, and the columns couldn't be found again.");
+    if (!fixed) return this.needsAttention(msg('attention.columnsLost'));
     const res = await this.collectRows(fixed, this.datasetId());
-    if (!res) return this.needsAttention(`The page changed. ${this.healthReason}`);
+    if (!res) return this.needsAttention(msg('attention.pageChanged', { reason: this.healthMsg ?? '' }));
     const collect = { ...this.task.collect!, recipe: fixed };
     await db.tasks.update(this.task.id, { collect });
     this.task = { ...this.task, collect };
-    await this.row('info', 'Found the columns again', { note: 'the page had changed' });
+    await this.row('info', 'Found the columns again', say('log.pageChanged'));
     await this.finishCollect(fixed, res, false);
     return 'stop';
   }
 
-  private async needsAttention(reason: string): Promise<'stop'> {
+  private async needsAttention(reasonMsg: Msg): Promise<'stop'> {
+    const reason = inEnglish(reasonMsg);
     if (!this.general && this.task.collect) {
-      const collect = { ...this.task.collect, attention: { reason, at: Date.now() } };
+      const collect = { ...this.task.collect, attention: { reason, reasonMsg, at: Date.now() } };
       await db.tasks.update(this.task.id, { collect });
       this.task = { ...this.task, collect };
     }
@@ -1024,7 +1052,7 @@ export class AgentLoop {
       reason,
       tried: ['Read the page with the saved columns', 'Looked for the same columns again'],
       help: 'Run it yourself and confirm the columns again.',
-    });
+    }, reasonMsg);
     return 'stop';
   }
 
@@ -1055,6 +1083,7 @@ export class AgentLoop {
         const health = checkHealth(recipe, page.rows);
         if (!health.ok) {
           this.healthReason = health.reason;
+          this.healthMsg = health.reasonMsg;
           return null;
         }
         first = false;
@@ -1079,28 +1108,31 @@ export class AgentLoop {
     await capturePreviews(this.run.id, this.run.tabId!, id, recipe, res.rows).catch(() => 0);
     const fresh = res.rows.length;
     this.run.collected = { found: res.found, new: fresh, datasetId: id };
-    await this.row('info', 'Collected', { note: `${res.found} found · ${fresh} new`, datasetId: id });
+    await this.row('info', 'Collected', { ...say('log.collected', { found: res.found, fresh }), datasetId: id });
     if (!this.general && this.task.collect?.attention) {
       const { attention: _cleared, ...collect } = this.task.collect;
       await db.tasks.update(this.task.id, { collect });
       this.task = { ...this.task, collect };
     }
-    const rows = (n: number, adj = '') => `${n} ${adj}${n === 1 ? 'row' : 'rows'}`;
-    const outcome = setup
-      ? (fresh > 0 ? `Saved ${rows(fresh)}.` : 'Found the list, but there was nothing to save yet.')
-      : (fresh > 0 ? `Saved ${rows(fresh, 'new ')}.` : 'Nothing new since the last run.');
-    await this.complete({ action: 'done', outcome }, { datasetId: id });
+    const outcomeMsg = setup
+      ? (fresh > 0 ? plural('result.saved', fresh) : msg('result.nothingYet'))
+      : (fresh > 0 ? plural('result.savedNew', fresh) : msg('result.nothingNew'));
+    await this.complete({ action: 'done', outcome: inEnglish(outcomeMsg) }, { datasetId: id, outcomeMsg });
   }
 
-  private async collectMiss(summary: string, perception: Perception): Promise<void> {
-    await this.row('failure', 'Not here', { note: summary });
+  private async collectMiss(reason: Msg, perception: Perception): Promise<void> {
+    const summary = inEnglish(reason);
+    await this.row('failure', 'Not here', { note: summary, noteMsg: reason });
     await this.miss(this.run, summary, perception);
     await this.maybeEscalate();
   }
 
   private async callLabel(input: LabelInput): Promise<LabelAnswer | null> {
     try {
-      const r = await this.deps.provider.label({ label: input, model: this.deps.model });
+      const r = await this.deps.provider.label({
+        label: { ...input, language: LANGUAGE_IN_ENGLISH[this.lang] },
+        model: this.deps.model,
+      });
       await this.account(r.usage);
       await this.checkpoint();
       return { list: r.label.list, fields: r.label.fields, key: r.label.key ?? null };
@@ -1121,9 +1153,7 @@ export class AgentLoop {
 
   private async archive(): Promise<void> {
     this.run.archived = true;
-    await this.row('system', 'Archived', {
-      note: `Reached the ${formatTokens(conversationLimit(this.guardrails))}-token limit. The last step finished first, so nothing was cut off halfway.`,
-    });
+    await this.row('system', 'Archived', say('log.archived', { limit: formatTokens(conversationLimit(this.guardrails)) }));
     await this.stop('complete');
   }
 
@@ -1188,26 +1218,32 @@ function monthBucket(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-function detailFor(kind: Gate['kind'], el: IndexedElement): string {
+function detailFor(kind: Gate['kind'], el: IndexedElement): Msg {
+  const name = { name: el.name };
   switch (kind) {
-    case 'payment': return `This will activate a payment control: ${el.name}`;
-    case 'delete': return `This will delete or remove something: ${el.name}`;
-    case 'send': return `This will send, post or submit: ${el.name}`;
-    case 'upload': return `This will upload a file: ${el.name}`;
-    case 'file-overwrite': return `This will replace something that already exists: ${el.name}`;
-    case 'never-touch': return `This element matches a never-touch pattern: ${el.name}`;
-    default: return `This will activate: ${el.name}`;
+    case 'payment': return msg('gate.detail.payment', name);
+    case 'delete': return msg('gate.detail.delete', name);
+    case 'send': return msg('gate.detail.send', name);
+    case 'upload': return msg('gate.detail.upload', name);
+    case 'file-overwrite': return msg('gate.detail.overwrite', name);
+    case 'never-touch': return msg('gate.detail.neverTouch', name);
+    default: return msg('gate.detail.other', name);
   }
 }
 
-function approveLabelFor(kind: Gate['kind'], action: AgentAction): string {
-  const verb = action.action === 'type' ? 'Type it' : 'Do it';
+function approveLabelFor(kind: Gate['kind'], action: AgentAction): Msg {
   switch (kind) {
-    case 'payment': return 'Pay';
-    case 'delete': return 'Delete it';
-    case 'send': return 'Send it';
-    case 'upload': return 'Upload it';
-    case 'file-overwrite': return 'Replace them';
-    default: return verb;
+    case 'payment': return msg('gate.approve.payment');
+    case 'delete': return msg('gate.approve.delete');
+    case 'send': return msg('gate.approve.send');
+    case 'upload': return msg('gate.approve.upload');
+    case 'file-overwrite': return msg('gate.approve.overwrite');
+    default: return msg(action.action === 'type' ? 'gate.approve.type' : 'gate.approve.do');
   }
+}
+
+// A row note written by code: English for the model's history, plus the key.
+function say(key: Key, params?: Params): { note: string; noteMsg: Msg } {
+  const m = msg(key, params);
+  return { note: inEnglish(m), noteMsg: m };
 }

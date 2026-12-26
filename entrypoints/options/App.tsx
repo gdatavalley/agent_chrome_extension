@@ -8,18 +8,32 @@ import {
 } from '../../src/ui/shared';
 import { watchRun } from '../../src/ui/panel';
 import { send } from '../../src/shared/messages';
-import { costLabel, outcomeLabel } from '../../src/shared/run-stats';
+import { costLabel, formatUsdFixed, outcomeLabel } from '../../src/shared/run-stats';
 import { approvedOrigins } from '../../src/shared/origins';
 import {
-  DEFAULT_GUARDRAILS, DEFAULT_MODEL, conversationLimit, planLabel,
-  type GuardrailDefaults, type KeyRecord, type ModelConfig, type Run,
+  DEFAULT_GUARDRAILS, DEFAULT_MODEL, conversationLimit,
+  type BillingTier, type GuardrailDefaults, type KeyRecord, type ModelConfig, type Run,
 } from '../../src/shared/types';
 import { getSetting, setSetting } from '../../src/memory/db';
 import { formatTokens } from '../../src/collect/limit';
 import { setLlmMode, type LlmMode } from '../../src/llm/resolve';
+import { locale, t, tn, type Key } from '../../src/i18n/core';
+import { rich } from '../../src/i18n/rich';
+import { Appearance } from './Appearance';
 
-const SECTIONS = ['Runs', 'Guardrails', 'Sites', 'Keys', 'Models', 'Your data', 'Spending', 'Account'] as const;
-type Section = (typeof SECTIONS)[number];
+// Ids are the URL hash (other pages deep-link to them); labels are translated.
+const SECTIONS = [
+  { id: 'runs', label: 'options.nav.runs' },
+  { id: 'guardrails', label: 'options.nav.guardrails' },
+  { id: 'sites', label: 'options.nav.sites' },
+  { id: 'keys', label: 'options.nav.keys' },
+  { id: 'models', label: 'options.nav.models' },
+  { id: 'appearance', label: 'prefs.nav' },
+  { id: 'your-data', label: 'options.nav.yourData' },
+  { id: 'spending', label: 'options.nav.spending' },
+  { id: 'account', label: 'options.nav.account' },
+] as const satisfies ReadonlyArray<{ id: string; label: Key }>;
+type Section = (typeof SECTIONS)[number]['id'];
 
 export function App() {
   // Hash is `#section` or `#runs:<runId>` — the panel's "View full log" deep
@@ -27,8 +41,8 @@ export function App() {
   const [rawHash] = useState(() => location.hash.replace('#', ''));
   const [hashSection, deepLinkRunId] = rawHash.split(':');
   const [section, setSection] = useState<Section>(() => {
-    const found = SECTIONS.find((s) => s.toLowerCase().replace(' ', '-') === hashSection);
-    return found ?? 'Your data';
+    const found = SECTIONS.find((s) => s.id === hashSection);
+    return found?.id ?? 'your-data';
   });
 
   return (
@@ -38,26 +52,27 @@ export function App() {
       <a
         href={chrome.runtime.getURL('tasks.html')}
         style={{ color: 'var(--ink-60)', textDecoration: 'none', display: 'inline-block', marginBottom: 18 }}
-      >&larr; General and automations</a>
+      >{t('options.back')}</a>
       <div className="options">
         <div className="nav">
           {SECTIONS.map((s) => (
             <div
-              key={s}
-              className={`nav__item${s === section ? ' nav__item--active' : ''}`}
-              onClick={() => { setSection(s); history.replaceState(null, '', `#${s.toLowerCase().replace(' ', '-')}`); }}
-            >{s}</div>
+              key={s.id}
+              className={`nav__item${s.id === section ? ' nav__item--active' : ''}`}
+              onClick={() => { setSection(s.id); history.replaceState(null, '', `#${s.id}`); }}
+            >{t(s.label)}</div>
           ))}
         </div>
         <div className="options__content">
-          {section === 'Runs' && <Runs initialRunId={deepLinkRunId} />}
-          {section === 'Guardrails' && <Guardrails />}
-          {section === 'Sites' && <Sites />}
-          {section === 'Keys' && <Keys />}
-          {section === 'Models' && <Models />}
-          {section === 'Your data' && <YourData />}
-          {section === 'Spending' && <Spending />}
-          {section === 'Account' && <Account />}
+          {section === 'runs' && <Runs initialRunId={deepLinkRunId} />}
+          {section === 'guardrails' && <Guardrails />}
+          {section === 'sites' && <Sites />}
+          {section === 'keys' && <Keys />}
+          {section === 'models' && <Models />}
+          {section === 'appearance' && <Appearance />}
+          {section === 'your-data' && <YourData />}
+          {section === 'spending' && <Spending />}
+          {section === 'account' && <Account />}
         </div>
       </div>
     </div>
@@ -89,9 +104,9 @@ function Runs({ initialRunId }: { initialRunId?: string }) {
 
   return (
     <>
-      <h3 className="h3" style={{ marginBottom: 10 }}>Runs</h3>
+      <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.runs')}</h3>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 14px' }}>
-        Every automation run and conversation. Select one to read its steps. Re-running an automation lives in the Tasks tab.
+        {t('options.runs.intro')}
       </p>
       <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
         {(['all', 'complete', 'stopped', 'paused'] as const).map((o) => (
@@ -99,12 +114,12 @@ function Runs({ initialRunId }: { initialRunId?: string }) {
             key={o}
             className={`btn ${outcome === o ? 'btn--outline' : 'btn--ghost'}`}
             onClick={() => setOutcome(o)}
-          >{o}</button>
+          >{t(`options.runs.filter.${o}`)}</button>
         ))}
       </div>
       {shown.length === 0 && (
         <p className="prose" style={{ color: 'var(--ink-60)' }}>
-          {(runs ?? []).length === 0 ? 'No runs yet. They appear here after the first one.' : 'No runs match that filter.'}
+          {(runs ?? []).length === 0 ? t('options.runs.empty') : t('options.runs.noMatch')}
         </p>
       )}
       {shown.map((r) => {
@@ -113,11 +128,11 @@ function Runs({ initialRunId }: { initialRunId?: string }) {
         const cells = (
           <>
             <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {general && <span className="mono meta" style={{ marginRight: 8 }}>General</span>}
-              {orphan ? `${r.taskTitle} (deleted)` : r.taskTitle}
+              {general && <span className="mono meta" style={{ marginRight: 8 }}>{t('options.runs.general')}</span>}
+              {orphan ? t('options.runs.deleted', { title: r.taskTitle }) : r.taskTitle}
             </span>
-            <span className="mono meta">{new Date(r.startedAt).toLocaleDateString()}</span>
-            <span className="mono meta">{r.stepCount} steps</span>
+            <span className="mono meta">{shortDate(r.startedAt)}</span>
+            <span className="mono meta">{tn('count.steps', r.stepCount)}</span>
             <span className="mono meta">{costLabel(r)}</span>
             <span className="mono meta" style={{ minWidth: 120, textAlign: 'right' }}>{outcomeLabel(r)}</span>
           </>
@@ -138,6 +153,11 @@ function Runs({ initialRunId }: { initialRunId?: string }) {
   );
 }
 
+// A calendar date in the page's language ("26/12/2026" in English).
+function shortDate(ts: number): string {
+  return new Date(ts).toLocaleDateString(locale());
+}
+
 function runHref(r: Run): string {
   return chrome.runtime.getURL('tasks.html') + `#automation/${r.taskId}/run/${r.id}`;
 }
@@ -153,14 +173,14 @@ function Guardrails() {
   };
   return (
     <>
-      <h3 className="h3" style={{ marginBottom: 10 }}>Guardrails</h3>
-      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>The default profile for new automations, and the limit for General conversations.</p>
-      <Row label="Read only" value={g.readOnly ? 'on' : 'off'} on={() => void update({ readOnly: !g.readOnly })} onState={g.readOnly} />
+      <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.guardrails')}</h3>
+      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>{t('options.guardrails.intro')}</p>
+      <Row label={t('options.guardrails.readOnly')} on={() => void update({ readOnly: !g.readOnly })} onState={g.readOnly} />
       <div className="setting-row">
-        <span>Max steps</span>
+        <span>{t('options.guardrails.maxSteps')}</span>
         <span className="stepper">
           <input
-            className="mono" aria-label="Max steps" type="number" min={1} max={200}
+            className="mono" aria-label={t('options.guardrails.maxSteps')} type="number" min={1} max={200}
             value={g.maxSteps}
             onChange={(e) => {
               const n = Number(e.target.value);
@@ -169,9 +189,9 @@ function Guardrails() {
           />
         </span>
       </div>
-      <Row label="New tabs" value={g.allowNewTabs ? 'on' : 'off'} on={() => void update({ allowNewTabs: !g.allowNewTabs })} onState={g.allowNewTabs} />
-      <Row label="Navigate off-origin" value={g.allowOffOrigin ? 'on' : 'off'} on={() => void update({ allowOffOrigin: !g.allowOffOrigin })} onState={g.allowOffOrigin} />
-      <Row label="Enter iframes" value={g.allowIframes ? 'on' : 'off'} on={() => void update({ allowIframes: !g.allowIframes })} onState={g.allowIframes} />
+      <Row label={t('options.guardrails.newTabs')} on={() => void update({ allowNewTabs: !g.allowNewTabs })} onState={g.allowNewTabs} />
+      <Row label={t('options.guardrails.offOrigin')} on={() => void update({ allowOffOrigin: !g.allowOffOrigin })} onState={g.allowOffOrigin} />
+      <Row label={t('options.guardrails.iframes')} on={() => void update({ allowIframes: !g.allowIframes })} onState={g.allowIframes} />
       <ConversationLimit value={conversationLimit(g)} onChange={(n) => void update({ conversationTokenLimit: n })} />
     </>
   );
@@ -185,9 +205,9 @@ function ConversationLimit({ value, onChange }: { value: number; onChange: (n: n
   return (
     <div className="setting-row" style={{ alignItems: 'flex-start' }}>
       <label htmlFor="conversation-limit" style={{ paddingTop: 6 }}>
-        Conversation limit
+        {t('options.guardrails.limit')}
         <span className="meta" style={{ display: 'block', color: 'var(--ink-60)', maxWidth: '44ch' }}>
-          A General conversation is archived once it has used this many tokens, and you start a new one. Each step resends the conversation so far, so a long one costs more per step.
+          {t('options.guardrails.limitNote')}
         </span>
       </label>
       <select
@@ -197,19 +217,20 @@ function ConversationLimit({ value, onChange }: { value: number; onChange: (n: n
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
       >
-        {options.map((n) => <option key={n} value={n}>{formatTokens(n)} tokens</option>)}
+        {options.map((n) => <option key={n} value={n}>{t('count.tokens', { n: formatTokens(n) })}</option>)}
       </select>
     </div>
   );
 }
 
-function Row({ label, value, on, onState }: { label: string; value: string; on: () => void; onState: boolean }) {
+function Row({ label, on, onState }: { label: string; on: () => void; onState: boolean }) {
+  const value = onState ? t('options.on') : t('options.off');
   return (
     <div className="setting-row">
       <span>{label}</span>
       <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
         <span className="mono meta">{value}</span>
-        <button className={`toggle${onState ? ' toggle--on' : ''}`} style={{ border: 'none' }} onClick={on} aria-label={`${label} — ${value}`}>
+        <button className={`toggle${onState ? ' toggle--on' : ''}`} style={{ border: 'none' }} onClick={on} aria-label={t('options.toggleAria', { label, value })}>
           <span className="toggle__knob" />
         </button>
       </span>
@@ -236,20 +257,20 @@ function Sites() {
   }, []);
   return (
     <>
-      <h3 className="h3" style={{ marginBottom: 10 }}>Sites</h3>
+      <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.sites')}</h3>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>
-        Sites the agent may work on. Automations use the ones they list; General conversations can use all of them. Revoking takes effect immediately.
+        {t('options.sites.intro')}
       </p>
-      {origins.length === 0 && <p className="prose" style={{ color: 'var(--ink-60)' }}>Nothing granted yet. The agent asks per site, the first time it needs one.</p>}
+      {origins.length === 0 && <p className="prose" style={{ color: 'var(--ink-60)' }}>{t('options.sites.empty')}</p>}
       {origins.map((o) => (
         <div key={o} className="setting-row">
           <span className="mono" style={{ fontSize: 12 }}>{o.replace(/^https?:\/\//, '').replace(/\/$/, '')}</span>
-          <button className="btn btn--danger" onClick={() => void send({ type: 'permissions:revoke', origin: o }).then(refresh)}>Revoke</button>
+          <button className="btn btn--danger" onClick={() => void send({ type: 'permissions:revoke', origin: o }).then(refresh)}>{t('options.sites.revoke')}</button>
         </div>
       ))}
       {providers.length > 0 && (
         <p className="meta" style={{ color: 'var(--ink-60)', marginTop: 14 }}>
-          Model provider access ({providers.map((p) => p.replace(/^https?:\/\//, '').replace(/\/\*?$/, '')).join(', ')}) is how your key reaches the API. It&rsquo;s managed in Keys, and the agent never browses it.
+          {t('options.sites.providers', { list: providers.map((p) => p.replace(/^https?:\/\//, '').replace(/\/\*?$/, '')).join(', ') })}
         </p>
       )}
     </>
@@ -260,14 +281,14 @@ function Keys() {
   const keys = useLiveQuery(() => db.keys.toArray(), []);
   return (
     <>
-      <h3 className="h3" style={{ marginBottom: 10 }}>Keys</h3>
+      <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.keys')}</h3>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>
-        Stored keys are never shown back. To rotate, add the new key and delete the old one.
+        {t('options.keys.intro')}
       </p>
       {(keys ?? []).map((k) => <KeyRow key={k.id} rec={k} />)}
       <AddKey />
       <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 18 }}>
-        Mode: <ModeSwitcher />
+        {t('options.keys.mode')} <ModeSwitcher />
       </p>
     </>
   );
@@ -294,15 +315,15 @@ function KeyRow({ rec }: { rec: KeyRecord }) {
         <span style={{ flex: 1 }}>{rec.provider}</span>
         <span className="mono meta">{rec.label}</span>
         <span className="mono meta">
-          {rec.lastVerifiedAt ? `verified ${new Date(rec.lastVerifiedAt).toLocaleDateString()}` : 'unverified'}
+          {rec.lastVerifiedAt ? t('options.keys.verified', { date: shortDate(rec.lastVerifiedAt) }) : t('options.keys.unverified')}
         </span>
         <button className="btn btn--outline" onClick={test}>
-          {state === 'testing' ? 'Testing…' : state === 'ok' ? 'Works' : 'Test'}
+          {state === 'testing' ? t('options.keys.testing') : state === 'ok' ? t('options.keys.works') : t('options.keys.test')}
         </button>
         <button
           className="btn btn--danger"
           onClick={() => void send({ type: 'keys:delete', keyId: rec.id }).catch(() => db.keys.delete(rec.id))}
-        >Delete</button>
+        >{t('options.keys.delete')}</button>
       </div>
       {error && <div className="alert" style={{ marginBottom: 14 }}>{error}</div>}
     </>
@@ -329,20 +350,18 @@ function AddKey() {
 
   return (
     <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 16 }}>
-      <div className="lead" style={{ fontSize: 13, marginBottom: 9 }}>Add an OpenAI key</div>
+      <div className="lead" style={{ fontSize: 13, marginBottom: 9 }}>{t('options.keys.addTitle')}</div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
         <input
-          className="input" type="password" aria-label="OpenAI API key" placeholder="sk-…"
+          className="input" type="password" aria-label={t('options.keys.keyAria')} placeholder="sk-…"
           value={key} onChange={(e) => { setKey(e.target.value); setError(null); }}
         />
         <button className="btn btn--outline" style={{ flex: 'none' }} onClick={add}>
-          {busy ? 'Verifying…' : 'Add'}
+          {busy ? t('options.keys.verifying') : t('options.keys.add')}
         </button>
       </div>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: 0, fontSize: 13, maxWidth: '58ch' }}>
-        The key is verified with a real one-token call before it&rsquo;s stored, encrypted on this
-        machine with Web Crypto. Adding the first key switches the agent to your own key. Gemini
-        keys aren&rsquo;t wired up yet.
+        {t('options.keys.addNote')}
       </p>
       {error && <div className="alert" style={{ marginTop: 12 }}>{error}</div>}
     </div>
@@ -356,11 +375,11 @@ function ModeSwitcher() {
       className="input" style={{ width: 220, display: 'inline-block' }}
       value={mode ?? 'mock'}
       onChange={(e) => void setLlmMode(e.target.value as LlmMode)}
-      aria-label="LLM mode"
+      aria-label={t('options.keys.modeAria')}
     >
-      <option value="mock">mock (dev, no key)</option>
-      <option value="byok">your own key</option>
-      <option value="hosted">hosted credits</option>
+      <option value="mock">{t('options.keys.modeMock')}</option>
+      <option value="byok">{t('options.keys.modeByok')}</option>
+      <option value="hosted">{t('options.keys.modeHosted')}</option>
     </select>
   );
 }
@@ -376,38 +395,35 @@ function Models() {
   };
   return (
     <>
-      <h3 className="h3" style={{ marginBottom: 10 }}>Models</h3>
+      <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.models')}</h3>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px', maxWidth: '58ch' }}>
-        One model serves every escalation tier. Set an id your provider account can reach — a key
-        that tests as rejected is usually a model id the account can&rsquo;t use.
+        {t('options.models.intro')}
       </p>
       <div className="setting-row">
-        <span>Model</span>
+        <span>{t('options.models.model')}</span>
         <input
-          className="input mono" style={{ width: 260, fontSize: 12 }} aria-label="Model id"
+          className="input mono" style={{ width: 260, fontSize: 12 }} aria-label={t('options.models.modelAria')}
           value={m.model} onChange={(e) => void update({ model: e.target.value })}
         />
       </div>
       <div className="setting-row">
-        <span>Reasoning effort</span>
+        <span>{t('options.models.effort')}</span>
         <select
-          className="input" style={{ width: 130 }} aria-label="Reasoning effort"
+          className="input" style={{ width: 130 }} aria-label={t('options.models.effort')}
           value={m.reasoningEffort}
           onChange={(e) => void update({ reasoningEffort: e.target.value as ModelConfig['reasoningEffort'] })}
         >
-          <option value="low">low</option>
-          <option value="medium">medium</option>
-          <option value="high">high</option>
-          <option value="off">off — don&rsquo;t send</option>
+          <option value="low">{t('options.models.effortLow')}</option>
+          <option value="medium">{t('options.models.effortMedium')}</option>
+          <option value="high">{t('options.models.effortHigh')}</option>
+          <option value="off">{t('options.models.effortOff')}</option>
         </select>
       </div>
-      <div className="setting-row"><span>Input / 1M</span><span className="mono meta">${m.inputPer1M.toFixed(2)}</span></div>
-      <div className="setting-row"><span>Cached input / 1M</span><span className="mono meta">${m.cachedInputPer1M.toFixed(2)}</span></div>
-      <div className="setting-row"><span>Output / 1M</span><span className="mono meta">${m.outputPer1M.toFixed(2)}</span></div>
+      <div className="setting-row"><span>{t('options.models.input')}</span><span className="mono meta">{formatUsdFixed(m.inputPer1M)}</span></div>
+      <div className="setting-row"><span>{t('options.models.cachedInput')}</span><span className="mono meta">{formatUsdFixed(m.cachedInputPer1M)}</span></div>
+      <div className="setting-row"><span>{t('options.models.output')}</span><span className="mono meta">{formatUsdFixed(m.outputPer1M)}</span></div>
       <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 14, maxWidth: '58ch' }}>
-        Output costs about 6x input and reasoning tokens bill as output, so anything above low
-        multiplies what a run spends. Pick <span className="mono" style={{ fontSize: 12 }}>off</span> for
-        models that reject the parameter.
+        {rich('options.models.costNote', { m: (chunk) => <span className="mono" style={{ fontSize: 12 }}>{chunk}</span> })}
       </p>
     </>
   );
@@ -422,19 +438,19 @@ function YourData() {
 
   return (
     <>
-      <h3 className="h3" style={{ marginBottom: 10 }}>Your data</h3>
+      <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.yourData')}</h3>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px', maxWidth: '58ch' }}>
-        The agent remembers the shape of pages it has used, so it works faster next time. This stays on your machine.
+        {t('options.data.intro')}
       </p>
       <div className="mono meta" style={{ color: 'var(--ink-60)', paddingBottom: 12, borderBottom: '1px solid var(--rule)' }}>
-        {(memory ?? []).length} pages · {bySite.size} sites
+        {tn('options.data.pages', (memory ?? []).length)} · {tn('options.data.sites', bySite.size)}
       </div>
       {[...bySite.entries()].map(([origin, count]) => (
         <div key={origin} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--rule)' }}>
           <span>{origin.replace(/^https?:\/\//, '')}</span>
           <span style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             <span className="mono meta">{count}</span>
-            <button className="btn btn--danger" onClick={() => void db.pageMemory.where('origin').equals(origin).delete()}>Forget</button>
+            <button className="btn btn--danger" onClick={() => void db.pageMemory.where('origin').equals(origin).delete()}>{t('options.data.forget')}</button>
           </span>
         </div>
       ))}
@@ -447,20 +463,20 @@ function YourData() {
             a.download = 'page-memory.json';
             a.click();
           })();
-        }}>Export everything</button>
+        }}>{t('options.data.export')}</button>
         <button className="btn btn--danger" onClick={() => {
-          if (confirm('Delete all remembered pages? The agent re-learns them on the next runs.')) {
+          if (confirm(t('options.data.deleteAllConfirm'))) {
             void db.pageMemory.clear();
           }
-        }}>Delete all remembered pages</button>
+        }}>{t('options.data.deleteAll')}</button>
       </div>
       <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 14 }}>
-        <div className="lead" style={{ fontSize: 13, marginBottom: 8 }}>What&rsquo;s never stored</div>
+        <div className="lead" style={{ fontSize: 13, marginBottom: 8 }}>{t('options.data.neverStored')}</div>
         <p className="prose" style={{ color: 'var(--ink-60)', margin: 0, maxWidth: '58ch' }}>
-          Page text, form values, passwords, and anything matching a card or ID number. Only page structure and the steps that worked.
+          {t('options.data.neverStoredBody')}
         </p>
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '10px 0 0', maxWidth: '58ch' }}>
-          The one exception is what you choose to save with Collect data. Those rows are kept as the page showed them, on this device only, and you can export or delete them from each automation&rsquo;s Data tab.
+          {t('options.data.collectException')}
         </p>
       </div>
       <Telemetry />
@@ -476,7 +492,7 @@ function Telemetry() {
       <label style={{ display: 'flex', gap: 9, alignItems: 'flex-start', cursor: 'pointer' }}>
         <input type="checkbox" checked={on} onChange={(e) => { setOn(e.target.checked); void setSetting('telemetry.optIn', e.target.checked); }} style={{ marginTop: 3 }} />
         <span>
-          Share anonymous usage stats — run counts and credit totals, never page content, instructions, or URLs.
+          {t('options.data.telemetry')}
         </span>
       </label>
     </div>
@@ -492,13 +508,12 @@ function Spending() {
   if (mode === 'byok') {
     return (
       <>
-        <h3 className="h3" style={{ marginBottom: 10 }}>Spending</h3>
-        <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>Your key, your bill with the provider. No cap from us, so no bar.</p>
-        <div className="setting-row"><span>Tokens this month</span><span className="mono meta">{Math.round((meter?.byokTokens ?? 0) / 1000)}K</span></div>
-        <div className="setting-row"><span>Estimated cost</span><span className="mono meta">${(meter?.byokCostUsd ?? 0).toFixed(2)}</span></div>
+        <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.spending')}</h3>
+        <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>{t('options.spending.byokIntro')}</p>
+        <div className="setting-row"><span>{t('options.spending.tokensThisMonth')}</span><span className="mono meta">{Math.round((meter?.byokTokens ?? 0) / 1000)}K</span></div>
+        <div className="setting-row"><span>{t('options.spending.estimatedCost')}</span><span className="mono meta">{formatUsdFixed(meter?.byokCostUsd ?? 0)}</span></div>
         <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 14, maxWidth: '58ch' }}>
-          Estimated from the token counts your provider returns, priced with the rates in Models.
-          Your provider&rsquo;s own dashboard is the authority.
+          {t('options.spending.byokNote')}
         </p>
       </>
     );
@@ -507,10 +522,9 @@ function Spending() {
   if (mode === 'mock') {
     return (
       <>
-        <h3 className="h3" style={{ marginBottom: 10 }}>Spending</h3>
+        <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.spending')}</h3>
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px', maxWidth: '58ch' }}>
-          The agent is running against the built-in mock provider, so nothing is being spent. Add a
-          key in Keys, or sign in for hosted credits.
+          {t('options.spending.mockIntro')}
         </p>
       </>
     );
@@ -518,20 +532,20 @@ function Spending() {
 
   return (
     <>
-      <h3 className="h3" style={{ marginBottom: 10 }}>Spending</h3>
-      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>Credit balance and history.</p>
-      <div className="setting-row"><span>Plan</span><span className="mono meta">{plan}</span></div>
+      <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.spending')}</h3>
+      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>{t('options.spending.hostedIntro')}</p>
+      <div className="setting-row"><span>{t('options.spending.plan')}</span><span className="mono meta">{plan}</span></div>
       <div className="setting-row">
-        <span>Balance</span>
+        <span>{t('options.spending.balance')}</span>
         <span className="mono meta">{creditHeadline(remaining, allowance)}</span>
       </div>
       <div className="setting-row">
-        <span>Estimate</span>
+        <span>{t('options.spending.estimate')}</span>
         <span className="mono meta">{creditSubline(remaining, allowance, meter)}</span>
       </div>
       <div style={{ display: 'flex', gap: 9, marginTop: 18 }}>
-        <button className="btn btn--solid" onClick={() => window.open('https://example.com/checkout?plan=topup', '_blank')}>Top up — 3,000 for $5</button>
-        <button className="btn btn--outline" onClick={() => window.open('https://example.com/checkout?plan=pro', '_blank')}>Upgrade to Pro</button>
+        <button className="btn btn--solid" onClick={() => window.open('https://example.com/checkout?plan=topup', '_blank')}>{t('options.spending.topUp')}</button>
+        <button className="btn btn--outline" onClick={() => window.open('https://example.com/checkout?plan=pro', '_blank')}>{t('options.spending.upgrade')}</button>
       </div>
     </>
   );
@@ -541,22 +555,21 @@ function Account() {
   const { mode, plan } = useBilling();
   return (
     <>
-      <h3 className="h3" style={{ marginBottom: 10 }}>Account</h3>
-      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>Subscription, top-ups, cancellation, and account deletion.</p>
-      <div className="setting-row"><span>Plan</span><span className="mono meta">{planLabel(mode, plan)}</span></div>
+      <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.account')}</h3>
+      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>{t('options.account.intro')}</p>
+      <div className="setting-row"><span>{t('options.account.plan')}</span><span className="mono meta">{planText(mode, plan)}</span></div>
       {mode === 'byok' && (
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '12px 0 0', maxWidth: '58ch' }}>
-          You&rsquo;re running on your own provider key, so there&rsquo;s no subscription here and
-          nothing to cancel. Billing is between you and your provider.
+          {t('options.account.byokNote')}
         </p>
       )}
       <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 18, marginTop: 18 }}>
-        <div className="lead" style={{ fontSize: 13, marginBottom: 8 }}>Delete account</div>
+        <div className="lead" style={{ fontSize: 13, marginBottom: 8 }}>{t('options.account.delete')}</div>
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 14px', maxWidth: '58ch' }}>
-          Deletes your sign-in, runs history, page memory, collected data, keys, and credits. Credits are forfeit — that&rsquo;s stated here before you confirm, not after.
+          {t('options.account.deleteBody')}
         </p>
         <button className="btn btn--danger" onClick={() => {
-          if (confirm('Delete your account and everything on this machine? Credits are forfeit.')) {
+          if (confirm(t('options.account.deleteConfirm'))) {
             void (async () => {
               await Promise.all([
                 db.runs.clear(), db.steps.clear(), db.gates.clear(), db.pageMemory.clear(), db.keys.clear(), db.audit.clear(),
@@ -564,8 +577,16 @@ function Account() {
               ]);
             })();
           }
-        }}>Delete account</button>
+        }}>{t('options.account.delete')}</button>
       </div>
     </>
   );
+}
+
+// planLabel (shared/types) in the page's language. A paid plan's name comes
+// from the backend and shows as sent.
+function planText(mode: BillingTier, plan: string | undefined): string {
+  if (mode === 'byok') return t('options.account.planByok');
+  if (mode === 'mock') return t('options.account.planMock');
+  return plan ?? t('options.account.planTrial');
 }

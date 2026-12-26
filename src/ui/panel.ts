@@ -6,6 +6,7 @@
 import { send } from '../shared/messages';
 import { refusalFor } from '../shared/concurrency';
 import { taskOrigins } from '../shared/origins';
+import { tm } from '../i18n/core';
 import type { Run, Task } from '../shared/types';
 
 export async function openPanel(): Promise<void> {
@@ -28,7 +29,7 @@ export async function watchRun(runId: string): Promise<void> {
 export async function startAutomation(task: Task, runs?: readonly Run[], opts: { setup?: boolean } = {}): Promise<string | null> {
   if (runs) {
     const refusal = refusalFor(taskOrigins(task), runs);
-    if (refusal) return refusal;
+    if (refusal) return tm(refusal);
   }
   // Open the viewer first: run:start awaits Dexie, tabs.create, the debugger
   // attach and the offscreen handshake, which can outlast the activation.

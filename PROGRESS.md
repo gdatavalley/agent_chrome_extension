@@ -1,8 +1,8 @@
 # Progress
 
-Status as of 25 December 2026: commit `0a0553f` (main) plus uncommitted work
-adding Collect data and the General conversation limit.
-Verification commands: `npm run compile` · `npm test` (150 unit tests, extension
+Status as of 26 December 2026: commit `5ba16db` (main) plus uncommitted work
+adding light mode, a font choice and five more languages.
+Verification commands: `npm run compile` · `npm test` (230 unit tests, extension
 and backend together) · `node scripts/run-e2e.mjs all` (13 scenarios, incl. the
 paid `real`) · `node scripts/run-e2e.mjs shots` (screenshots of the new
 screens) · `cd backend && npx vitest run` (the backend's 15 on their own).
@@ -25,68 +25,50 @@ and verified; the items marked **Open** are §13 scope still missing.
 | **8 — Tier 3, then Tier 1** | ✅ Done + E2E | Screenshot escalation after first miss; fingerprint replay cache with per-step live-menu verification — second run of an automation completes with **0 model calls**. Remembered paths are keyed by automation id (title only for older entries), so renaming keeps them; `replay` E2E renames between runs. |
 | **9 — Store submission** | 🟡 Prep done; blocked on accounts/decisions | `docs/store/` (permission justifications, privacy policy draft, data-disclosure worksheet, submission checklist). Production zip builds clean, no key inlined, no remote code, fonts bundled. The unused `scripting` permission is gone, and the store docs describe Collect data's local storage. |
 
-## Since the last update (`0a0553f` → working tree, uncommitted)
+## Since the last update (`5ba16db` → working tree, uncommitted)
 
-General conversations and per-automation run history, listed here last
-time, are committed (`07e7390`, `0a0553f`). New since then, beyond the spec;
-the design choices are in PROJECT.md's departures table.
+Collect data and the General conversation limit, listed here last time, are
+committed (`5ba16db`). New since then, beyond the spec; the design choices
+are in PROJECT.md's departures table.
 
-- **Collect data, automations.** A toggle with an explanation in New
-  automation. Turning it on asks to confirm the columns first: "OK, find the
-  columns" saves a draft, opens the side panel and starts a setup run. The
-  agent drives to the page, code finds the repeating items, and one label
-  call names their fields. The column picker lets the user rename or untick
-  columns, choose how repeats are spotted, cap new items per run, try the
-  next match or ask for a missing column. Confirm collects the first rows,
-  and only then can the automation be saved; Cancel deletes the draft.
-- **Later runs collect with 0 model calls.** The saved recipe is tried on the
-  start page first, then after the remembered path; only if both fail does
-  the model drive, followed by one repair label call. If that fails too, the
-  card shows Needs attention with "Run and re-learn". A run scrolls until it
-  meets 3 already-saved items in a row, its cap (50 by default), 2 rounds
-  with nothing new, or about 30 seconds.
-- **Data tab** on each automation's page: the table, newest first, with this
-  run's rows marked new; a filter; Download CSV, Download Excel, Images (ZIP);
-  Delete collected data. Images and video stills are kept as 160 px previews
-  plus their links. Cards show "N rows · X new today".
-- **Collect data, General.** The same toggle under both message boxes,
-  applying to whatever is sent while it's on. The column picker appears in
-  the conversation; the Done row offers View data, Download CSV and Save as
-  automation, which carries the confirmed columns over so it saves straight
-  away.
-- **Reminder** on LinkedIn, Facebook, Instagram and X, whose terms forbid
-  automated collection. It never blocks.
-- **Conversation limit.** 500K tokens by default (Settings › Guardrails),
-  counting every token sent and received. A meter and a notice from 80%; at
-  the limit the current step finishes and the conversation is archived, and
-  the panel offers a new one with the same sites and settings.
-- **Privacy.** Collected rows stay on the device and are stored as the page
-  showed them (unredacted; the samples sent to the model are redacted).
-  Deleting the automation, the conversation's table, or the account removes
-  them. Settings › Your data says so. The `scripting` permission is
-  removed; the page script runs in an isolated world over the existing CDP
-  proxy.
-- **Gaps closed along the way:**
-  - Saving an automation with a schedule didn't set its alarm until Chrome
-    restarted. It now does on save.
-  - Delete account didn't touch collected data (new tables); it does now.
-  - A conversation's per-instruction spend (the Done row's tokens and the
-    per-instruction credit cap) restarted from zero whenever its loop
-    resumed: after a gate approval, the column picker or a restart. The
-    starting point is now stored on the instruction row.
-  - "1 steps" in the side panel; the Archived row reused the last step's
-    number.
-- **Dependencies:** `write-excel-file` and `fflate` (both MIT, loaded only
-  when exporting: 61 KB and 12 KB chunks), `happy-dom` for tests.
-  `npm audit fix` applied; 16 findings remain (see Still missing).
-- **Harness:** scenarios `collect`, `general-collect` and `limit` on a new
-  feed fixture (`scripts/feed.html`); a `shots` mode that saves screenshots
-  of the new screens.
+- **Light mode and two dark styles.** A blue-and-white light theme; dark is
+  Navy (new, the default dark) or Black (the original look). Theme follows
+  Chrome by default. Settings › Language and appearance, or the sun/moon
+  button in the Tasks header. Every open page switches at once, and a small
+  startup script applies the choice before the first paint, so pages don't
+  flash.
+- **No red.** The confirm gate keeps its inversion, ⚠ and wording; delete
+  buttons are plain ink with the same confirmations; the toolbar badge is
+  navy or blue.
+- **Font choice.** Space Grotesk with Space Mono (default, the closest free
+  match to the Approach family), Bricolage Grotesque, IBM Plex, Atkinson
+  Hyperlegible. Only latin and latin-ext files ship, which drops the unused
+  Cyrillic, Greek and Vietnamese Plex files (about 0.35 MB). The five
+  dictionaries add about the same, so the build stays at 1.49 MB. Pages
+  load only the language in use; the service worker carries just the
+  shared texts it needs for notifications (`src/i18n/notify.ts`).
+- **Five more languages:** Italian, French, Spanish, German and European
+  Portuguese. The language follows Chrome until the user picks one (Settings,
+  or the first onboarding step). Every screen, the step log, outcomes, dates,
+  numbers and notifications are translated; the agent is asked to write its
+  questions and results in the user's language. Page content, the user's
+  instructions and column names they typed stay as they are. Runs recorded
+  before this change stay in English. CSV exports use `;` outside English,
+  which fixes the "Italian Excel doesn't split the CSV" problem.
+- **Translation review:** `npm run i18n:sheet` writes one spreadsheet per
+  language for reviewers; `docs/i18n/glossary.md` is their brief and the
+  term list.
+- **Harness:** every scenario now pins the extension to English
+  (`--lang`, `--theme` override it); `shots` saves to
+  `e2e-shots/<lang>-<theme>/` and adds the appearance settings and
+  onboarding.
 
 ## E2E suite (real Chrome, `node scripts/run-e2e.mjs all`)
 
-Re-run 25 December 2026 on the uncommitted work, in one session with every
-scenario except `real`:
+Re-run 26 December 2026 on the uncommitted work (light mode, fonts, five
+languages), in one session with every scenario except `real`, all PASS. The
+harness now pins the extension to English, so the checks on log text don't
+depend on the PC's language. Results as on 25 December:
 
 ```
 default          PASS  complete, 3 steps, 8 credits (mock)
@@ -132,9 +114,9 @@ forces `mode: 'byok'` in its command. A green suite says little about UI
 wiring. `shots` renders the new screens, but nobody has clicked through
 them by hand yet.
 
-## Unit tests — 150 passing
+## Unit tests — 230 passing
 
-`npm test` runs both sets. Extension (135): `creditsFor`, fingerprint
+`npm test` runs both sets. Extension (215): `creditsFor`, fingerprint
 normalization/shape, redaction, site matching, the 3-run cap and site locks,
 outcome/cost labels and history figures, ledger folding, General prompts and
 the `ask` schema, remembered path ↔ automation, plus 68 added with this
@@ -143,7 +125,16 @@ images and a pinned post, an invoices table, a list with navigation clutter),
 recipe building and key choice, health checks, repeat keys and the stop rule,
 CSV escaping and the formula guard, Excel values, dates on screen, the reminder list, the
 conversation limit, schedule presets, the collect and label prompts and
-schemas, and the picker's ledger rows. Backend (15): token
+schemas, and the picker's ledger rows; plus 80 added with this update — every
+language has every key, the same {placeholders} and <tags>, no empty text,
+no exclamation marks or "please", and is mostly translated; plural rules per
+language (French 0 is singular); numbers per locale; stored messages render
+in the reader's language and fall back to their English; log verbs and
+targets; language detection (pt-BR → European Portuguese); the CSV
+delimiter; preferences normalised; the startup script reaching the same
+theme as the app for every combination; the service worker's refusal texts
+and translatable errors; notifications from the shared texts alone.
+Backend (15): token
 issue/verify/rotate + replay rejection, atomic debit incl. 3-way concurrency,
 full app flow with a stub upstream (device-code → token → entitled proxy →
 debit → 402).
@@ -192,9 +183,10 @@ debit → 402).
   Marketplace search and a news list. Judge item detection, previews, whether
   the full post text is there or cut at "see more", and the reminder. The
   harness only covers the feed fixture
-- Exports opened in Excel. The CSV uses commas, which Excel in some locales
-  (Italian among them) won't split into columns; Download Excel is the
-  reliable option there
+- Exports opened in Excel in an Italian, French, Spanish, German or
+  Portuguese setup: the CSV now uses semicolons there
+- Language, theme, dark style and font switched in Settings with the side
+  panel open; a General task in Italian, checking the agent answers in Italian
 - A scheduled collecting run at its real time, and General with Collect data
   on a real model (`real` covers automations only)
 
@@ -213,7 +205,13 @@ debit → 402).
   pick-an-element overlay is not implemented
 - Cross-origin iframe targets / flattened mode (§6.4)
 - Source maps in the submission zip (checklist item)
-- `chrome.i18n` string externalization (UI §13 — strings are inline today)
+- Translation review by native speakers before release (all five
+  languages are machine-written; `npm run i18n:sheet`)
+- Store listing and privacy policy in the five languages (only the manifest
+  name, description and toolbar title are translated); both texts wait for
+  the open product questions and the customer database
+- Save the language on the account once the customer database exists, so it
+  follows the user to other computers
 - Gemini provider verification path (keys:add supports OpenAI only)
 - Collect data, not in this change: full-resolution images, video downloads,
   syncing to a folder or Google Sheets; Cancel in Edit doesn't undo

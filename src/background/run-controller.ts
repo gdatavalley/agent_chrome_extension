@@ -5,12 +5,15 @@
 import { db, getSetting } from '../memory/db';
 import { ensureOffscreen } from './offscreen';
 import { refusalFor } from '../shared/concurrency';
+import { fail, UserError } from '../shared/messages';
 import { approvedOrigins, taskOrigins } from '../shared/origins';
 import {
   conversationLimit, DEFAULT_GUARDRAILS, isPaused, isTerminal,
   type DetachReason, type PickerDecision, type Run,
 } from '../shared/types';
 import { deleteDatasets } from '../collect/store';
+import { NOTIFY_DICTIONARIES } from '../i18n/notify';
+import { inLanguage, msg, resolveLanguage, type Msg } from '../i18n/core';
 
 const GATE_DETACH_ALARM = 'gate-detach:'; // §3.4: detach after 3 min on a gate
 
@@ -40,20 +43,20 @@ export async function sendToOffscreen(msg: Record<string, unknown>, attempts = 6
 
 // §3.4 checks, shared by every path that puts a run on a tab. Two runs sharing
 // a cookie jar make each other's element index stale.
-export async function capacityError(origins: string[], exceptRunId?: string): Promise<string | null> {
+export async function capacityError(origins: string[], exceptRunId?: string): Promise<Msg | null> {
   return refusalFor(origins, await db.runs.toArray(), exceptRunId);
 }
 
 export async function startRun(
   taskId: string,
   opts: { scheduled?: boolean; readOnly?: boolean; setup?: boolean } = {},
-): Promise<{ runId?: string; error?: string }> {
+): Promise<{ runId?: string; error?: string; errorMsg?: Msg }> {
   const task = await db.tasks.get(taskId);
-  if (!task) return { error: 'Automation not found' };
+  if (!task) return fail(msg('error.automationNotFound'));
 
   const origins = taskOrigins(task);
   const refusal = await capacityError(origins);
-  if (refusal) return { error: refusal };
+  if (refusal) return fail(refusal);
 
   // Runtime per-site grants (§6.1): no grant → the run parks as blocked and
   // the panel's Blocked screen (UI §9.7) offers Grant access. Park on the first
@@ -95,7 +98,7 @@ export async function startRun(
   }
 
   const tab = await chrome.tabs.create({ url: task.site, active: true });
-  if (tab.id == null) return { error: 'Could not open a tab for the run' };
+  if (tab.id == null) return fail(msg('error.noTabRun'));
   run.tabId = tab.id;
   await db.runs.update(run.id, { tabId: tab.id });
 
@@ -129,11 +132,11 @@ async function addInstruction(runId: string, text: string, collect = false): Pro
 }
 
 // Over its token limit, a conversation is read only: a new one carries on.
-async function archivedReason(run: Run): Promise<string | null> {
-  if (run.archived) return 'This conversation reached its token limit. Start a new one to carry on.';
+async function archivedReason(run: Run): Promise<Msg | null> {
+  if (run.archived) return msg('error.limitReached');
   const guardrails = await getSetting('guardrails', DEFAULT_GUARDRAILS);
   if ((run.tokens ?? 0) >= conversationLimit(guardrails)) {
-    return 'This conversation reached its token limit. Start a new one to carry on.';
+    return msg('error.limitReached');
   }
   return null;
 }
@@ -144,7 +147,7 @@ async function ensureConversationTab(run: Run): Promise<number> {
   const alive = run.tabId != null && (await chrome.tabs.get(run.tabId).catch(() => null)) != null;
   if (alive) return run.tabId!;
   const tab = await chrome.tabs.create({ url: run.activeOrigin ?? 'about:blank', active: true });
-  if (tab.id == null) throw new Error('Could not open a tab for the conversation');
+  if (tab.id == null) throw new UserError(msg('error.noTabConversation'));
   return tab.id;
 }
 
@@ -152,11 +155,11 @@ export async function startGeneral(
   instruction: string,
   readOnly: boolean,
   collect = false,
-): Promise<{ runId?: string; error?: string }> {
+): Promise<{ runId?: string; error?: string; errorMsg?: Msg }> {
   const text = instruction.trim();
-  if (!text) return { error: 'Tell the agent what to do first.' };
+  if (!text) return fail(msg('error.emptyInstruction'));
   const refusal = refusalFor([], await db.runs.toArray());
-  if (refusal) return { error: refusal };
+  if (refusal) return fail(refusal);
 
   const now = Date.now();
   const run: Run = {
@@ -182,7 +185,7 @@ export async function startGeneral(
 
   // A blank tab: the agent opens whichever approved site the instruction needs.
   const tab = await chrome.tabs.create({ url: 'about:blank', active: true });
-  if (tab.id == null) return { error: 'Could not open a tab for the conversation' };
+  if (tab.id == null) return fail(msg('error.noTabConversation'));
   await db.runs.update(run.id, { tabId: tab.id });
   await attachDebugger(tab.id, run.id);
   await ensureOffscreen();
@@ -198,13 +201,13 @@ function loopIsLive(run: Run): boolean {
     || run.state === 'planning' || run.state === 'running' || run.state === 'paused:gate';
 }
 
-export async function sendInstruction(runId: string, text: string): Promise<{ error?: string }> {
+export async function sendInstruction(runId: string, text: string): Promise<{ error?: string; errorMsg?: Msg }> {
   const run = await db.runs.get(runId);
-  if (!run || run.kind !== 'general') return { error: 'Conversation not found' };
+  if (!run || run.kind !== 'general') return fail(msg('error.conversationNotFound'));
   const instruction = text.trim();
-  if (!instruction) return { error: 'Type an instruction first.' };
+  if (!instruction) return fail(msg('error.typeFirst'));
   const archived = await archivedReason(run);
-  if (archived) return { error: archived };
+  if (archived) return fail(archived);
   const collect = !!run.collect;
 
   if (loopIsLive(run)) {
@@ -221,7 +224,7 @@ export async function sendInstruction(runId: string, text: string): Promise<{ er
   // instruction can route around the site it was blocked on): carry on.
   // It needs a slot again, and its current site must be free.
   const refusal = refusalFor(run.activeOrigin ? [run.activeOrigin] : [], await db.runs.toArray(), runId);
-  if (refusal) return { error: refusal };
+  if (refusal) return fail(refusal);
   await addInstruction(runId, instruction, collect);
   return continueConversation(run);
 }
@@ -236,13 +239,13 @@ export async function setConversationCollect(runId: string, on: boolean): Promis
 
 // The user answered the column picker: record it on the picker's step and
 // let the loop carry on from there.
-export async function decideColumns(runId: string, decision: PickerDecision): Promise<{ error?: string }> {
+export async function decideColumns(runId: string, decision: PickerDecision): Promise<{ error?: string; errorMsg?: Msg }> {
   const run = await db.runs.get(runId);
-  if (!run) return { error: 'Run not found' };
+  if (!run) return fail(msg('error.runNotFound'));
   const rows = await db.steps.where('runId').equals(runId).filter((s) => s.kind === 'columns').toArray();
   const step = rows.sort((a, b) => a.id! - b.id!).pop();
-  if (!step?.picker || step.picker.handled || step.id == null) return { error: 'The columns were already confirmed' };
-  if (decision.kind === 'confirm' && decision.columns.length === 0) return { error: 'Keep at least one column.' };
+  if (!step?.picker || step.picker.handled || step.id == null) return fail(msg('error.columnsDone'));
+  if (decision.kind === 'confirm' && decision.columns.length === 0) return fail(msg('error.keepOneColumn'));
   await db.steps.update(step.id, { picker: { ...step.picker, decision } });
   if (run.state !== 'paused:input') return {}; // the loop is live and will read it
   return resumeInput(run);
@@ -250,20 +253,20 @@ export async function decideColumns(runId: string, decision: PickerDecision): Pr
 
 // A run waiting in paused:input holds no slot and no debugger. Taking it up
 // again needs both, and its tab.
-async function resumeInput(run: Run): Promise<{ error?: string }> {
+async function resumeInput(run: Run): Promise<{ error?: string; errorMsg?: Msg }> {
   if (run.kind === 'general') {
     const refusal = refusalFor(run.activeOrigin ? [run.activeOrigin] : [], await db.runs.toArray(), run.id);
-    if (refusal) return { error: refusal };
+    if (refusal) return fail(refusal);
     return continueConversation(run);
   }
   const refusal = await capacityError(run.origins, run.id);
-  if (refusal) return { error: refusal };
+  if (refusal) return fail(refusal);
   let tabId = run.tabId;
   const alive = tabId != null && (await chrome.tabs.get(tabId).catch(() => null)) != null;
   if (!alive) {
     const task = await db.tasks.get(run.taskId);
     const tab = await chrome.tabs.create({ url: task?.site ?? 'about:blank', active: true });
-    if (tab.id == null) return { error: 'Could not open a tab for the run' };
+    if (tab.id == null) return fail(msg('error.noTabRun'));
     tabId = tab.id;
   }
   await db.runs.update(run.id, { tabId, state: 'running' });
@@ -274,7 +277,7 @@ async function resumeInput(run: Run): Promise<{ error?: string }> {
   return {};
 }
 
-async function continueConversation(run: Run): Promise<{ error?: string }> {
+async function continueConversation(run: Run): Promise<{ error?: string; errorMsg?: Msg }> {
   const tabId = await ensureConversationTab(run);
   await db.runs.update(run.id, {
     tabId,
@@ -292,13 +295,13 @@ async function continueConversation(run: Run): Promise<{ error?: string }> {
 }
 
 // After the user grants the site a conversation was blocked on.
-async function resumeBlockedConversation(run: Run): Promise<{ error?: string }> {
+async function resumeBlockedConversation(run: Run): Promise<{ error?: string; errorMsg?: Msg }> {
   const pattern = run.error!.slice('no-access:'.length);
   if (!(await chrome.permissions.contains({ origins: [pattern] }))) {
-    return { error: 'Access not granted yet' };
+    return fail(msg('error.accessNotGranted'));
   }
   const refusal = refusalFor(run.activeOrigin ? [run.activeOrigin] : [], await db.runs.toArray(), run.id);
-  if (refusal) return { error: refusal };
+  if (refusal) return fail(refusal);
   return continueConversation(run);
 }
 
@@ -343,9 +346,9 @@ export async function stopAllRuns(): Promise<void> {
   await Promise.all(active.map((r) => stopRun(r.id)));
 }
 
-export async function resumeRun(runId: string): Promise<{ error?: string }> {
+export async function resumeRun(runId: string): Promise<{ error?: string; errorMsg?: Msg }> {
   const run = await db.runs.get(runId);
-  if (!run) return { error: 'Nothing to resume' };
+  if (!run) return fail(msg('error.nothingToResume'));
 
   // Blocked runs (UI §9.7): parked as queued + no-access error. The Blocked
   // screen's Grant access resolves the permission, then resumes — now we can
@@ -355,21 +358,21 @@ export async function resumeRun(runId: string): Promise<{ error?: string }> {
   }
   if (run.error?.startsWith('no-access:')) {
     const task = await db.tasks.get(run.taskId);
-    if (!task) return { error: 'Automation not found' };
+    if (!task) return fail(msg('error.automationNotFound'));
     // Re-check every allowed origin; park again on the next one still missing.
     for (const origin of taskOrigins(task)) {
       const granted = await chrome.permissions.contains({ origins: [permissionPattern(origin)] });
       if (!granted) {
         await db.runs.update(runId, { error: `no-access:${origin}/*` });
         await refreshBadge();
-        return { error: 'Access not granted yet' };
+        return fail(msg('error.accessNotGranted'));
       }
     }
     // A parked run holds no slot, so the §3.4 checks apply as for a new run.
     const refusal = await capacityError(run.origins, runId);
-    if (refusal) return { error: refusal };
+    if (refusal) return fail(refusal);
     const tab = await chrome.tabs.create({ url: task.site, active: true });
-    if (tab.id == null) return { error: 'Could not open a tab for the run' };
+    if (tab.id == null) return fail(msg('error.noTabRun'));
     await db.runs.update(runId, { tabId: tab.id, error: undefined, state: 'queued' });
     await attachDebugger(tab.id, runId);
     await ensureOffscreen();
@@ -378,10 +381,10 @@ export async function resumeRun(runId: string): Promise<{ error?: string }> {
     return {};
   }
 
-  if (!isPaused(run.state)) return { error: 'Nothing to resume' };
+  if (!isPaused(run.state)) return fail(msg('error.nothingToResume'));
 
-  if (run.state === 'paused:gate') return { error: 'Resolve the approval first' };
-  if (run.state === 'paused:input') return { error: 'Answer the question to carry on' };
+  if (run.state === 'paused:gate') return fail(msg('error.approvalFirst'));
+  if (run.state === 'paused:input') return fail(msg('error.answerFirst'));
 
   // Re-establish a controllable tab (§9.8: target_closed → reopen first).
   if (run.state === 'paused:detached') {
@@ -458,13 +461,14 @@ export async function onDebuggerDetach(tabId: number, reason: DetachReason): Pro
 
   await db.runs.update(runId, { state: 'paused:detached', detachReason: reason });
   await chrome.runtime.sendMessage({ type: 'run:detached', runId, reason }).catch(() => {});
+  const where = { task: run.taskTitle, step: run.stepCount };
   await notify(
-    'Run paused',
+    msg('notify.paused'),
     reason === 'replaced_with_devtools'
-      ? `DevTools took over the tab — "${run.taskTitle}" can resume from step ${run.stepCount}.`
+      ? msg('notify.devtools', where)
       : reason === 'target_closed'
-        ? `The tab was closed — "${run.taskTitle}" can resume from step ${run.stepCount}.`
-        : `Debugging was cancelled — "${run.taskTitle}" can resume from step ${run.stepCount}.`,
+        ? msg('notify.tabClosed', where)
+        : msg('notify.cancelled', where),
   );
   await refreshBadge();
 }
@@ -529,24 +533,30 @@ export async function refreshBadge(): Promise<void> {
   const missed = tasks.filter((t) => t.missedReason).length;
   const running = live.filter((r) => r.state === 'running' || r.state === 'planning' || r.state === 'queued').length;
 
-  // UI spec §4.2: count when running, ! on alarm-red when a gate waits,
-  // ? for stuck/detached/missed and for a conversation waiting on an answer.
+  // UI spec §4.2: count when running, ! when a gate waits, ? for
+  // stuck/detached/missed and for a conversation waiting on an answer. No
+  // red: the waiting "!" is the accent blue, everything else navy.
   if (gated > 0) {
     await chrome.action.setBadgeText({ text: '!' });
-    await chrome.action.setBadgeBackgroundColor({ color: '#C8102E' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#1F5FCC' });
   } else if (detached > 0 || missed > 0 || asking > 0) {
     await chrome.action.setBadgeText({ text: '?' });
-    await chrome.action.setBadgeBackgroundColor({ color: '#000000' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#0B2A4A' });
   } else if (running > 0) {
     await chrome.action.setBadgeText({ text: String(running) });
-    await chrome.action.setBadgeBackgroundColor({ color: '#000000' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#0B2A4A' });
   } else {
     await chrome.action.setBadgeText({ text: '' });
   }
 }
 
-export async function notify(title: string, message: string): Promise<void> {
+// In the language the user chose (the service worker has the shared area of
+// every dictionary, src/i18n/notify.ts).
+export async function notify(title: Msg, message: Msg): Promise<void> {
+  const lang = resolveLanguage(await getSetting<unknown>('ui.language', null));
+  const dict = NOTIFY_DICTIONARIES[lang];
   await chrome.notifications.create({
-    type: 'basic', iconUrl: 'icon/128.png', title, message,
+    type: 'basic', iconUrl: 'icon/128.png',
+    title: inLanguage(title, dict, lang), message: inLanguage(message, dict, lang),
   }).catch(() => {});
 }

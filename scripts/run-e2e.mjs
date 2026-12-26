@@ -18,11 +18,14 @@
 //   limit     a conversation over its token limit is archived; sending more
 //             is refused
 //   shots     not a test: drives the Collect data and limit flows and saves
-//             dark-mode screenshots of the real pages to e2e-shots/ (or
+//             screenshots of the real pages to e2e-shots/<lang>-<theme>/ (or
 //             $E2E_SHOTS). Never part of "all".
 //
-// Usage: node scripts/run-e2e.mjs [scenario|a,b,c|all]   ("all" includes the
-// paid `real` scenario; list the others to skip it)
+// Usage: node scripts/run-e2e.mjs [scenario|a,b,c|all] [--lang=de] [--theme=light|navy|black]
+// ("all" includes the paid `real` scenario; list the others to skip it).
+// The extension's language is pinned to English unless --lang says
+// otherwise, so the checks on log text don't depend on the PC's language.
+// --theme defaults to navy (Chrome is emulated in dark mode).
 import { spawn } from 'node:child_process';
 import { existsSync, rmSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -30,7 +33,13 @@ import { createServer } from 'node:net';
 
 const RESULTS = resolve('spike-results.json');
 const HARNESS = 'http://localhost:8899';
-const SCENARIO = process.argv[2] ?? 'all';
+const ARGS = process.argv.slice(2);
+const flag = (name) => ARGS.find((a) => a.startsWith(`--${name}=`))?.split('=')[1];
+const SCENARIO = ARGS.find((a) => !a.startsWith('--')) ?? 'all';
+const LANG = flag('lang') ?? 'en';
+const THEME = flag('theme') ?? 'navy';
+if (!['en', 'it', 'fr', 'es', 'de', 'pt'].includes(LANG)) throw new Error(`--lang must be en, it, fr, es, de or pt, not ${LANG}`);
+if (!['light', 'navy', 'black'].includes(THEME)) throw new Error(`--theme must be light, navy or black, not ${THEME}`);
 
 // A free CDP port per run — fixed ports get squatted by zombie browsers.
 const CDP_PORT = await new Promise((resolvePort) => {
@@ -517,11 +526,20 @@ async function runLimit() {
   return pass;
 }
 
+// The language and theme every scenario runs in. The agent records the
+// language on each run when it starts, so this must come before any run.
+async function pinAppearance() {
+  await pushCommand({ kind: 'setSetting', setting: 'ui.language', value: LANG });
+  await pushCommand({ kind: 'setSetting', setting: 'ui.theme', value: THEME === 'light' ? 'light' : 'dark' });
+  await pushCommand({ kind: 'setSetting', setting: 'ui.darkStyle', value: THEME === 'black' ? 'black' : 'navy' });
+  console.log(`[e2e] extension language ${LANG}, theme ${THEME}`);
+}
+
 // ------------------------------------------------------------ screenshots ---
-// Opens extension pages as tabs at a fixed size, in dark mode, and saves what
-// they show. The side panel page renders whichever run panel.currentRunId
-// names, so each shot points it at the run first.
-const SHOTS = resolve(process.env.E2E_SHOTS ?? 'e2e-shots');
+// Opens extension pages as tabs at a fixed size and saves what they show, in
+// the --lang and --theme chosen. The side panel page renders whichever run
+// panel.currentRunId names, so each shot points it at the run first.
+const SHOTS = join(resolve(process.env.E2E_SHOTS ?? 'e2e-shots'), `${LANG}-${THEME}`);
 
 async function extensionOrigin() {
   const { target } = await findExtensionTarget();
@@ -654,6 +672,8 @@ async function runShots() {
     const archived = await waitForReport((r) => r.run.kind === 'general' && r.run.archived === true, 90_000, true);
     if (archived) await shoot(panel, '13-archived', { width: 360, height: 900, runId: archived.run.id });
     await shoot(`${ext}/options.html#guardrails`, '14-settings-guardrails', { height: 900 });
+    await shoot(`${ext}/options.html#appearance`, '15-settings-appearance', { height: 1300 });
+    await shoot(`${ext}/onboarding.html`, '16-onboarding', { height: 900 });
     return true;
   } catch (err) {
     console.error('[e2e] shots error:', String(err));
@@ -781,6 +801,7 @@ try {
   await waitForExtension();
   stopWatching = await watchConsoles();
   await sleep(4000); // SW + first paint settle
+  await pinAppearance();
 
   // "all", one name, or a comma-separated list run in one browser session
   // (replay needs default before it; "all" includes the paid `real`).

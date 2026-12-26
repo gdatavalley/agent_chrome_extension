@@ -1,6 +1,6 @@
 /* ============================================================
    Browser Agent Extension — design tokens & components
-   v0.2 — 3 September 2026
+   v0.3 — 26 December 2026: light, navy and black themes; no red; font pairs
    Companion to browser-agent-extension-ui-spec.md
 
    This file is the single source of truth for colour, type,
@@ -8,25 +8,83 @@
    it rather than re-deriving values from the mockups.
    ============================================================ */
 
+@import './fonts.css';
+
 /* ---------- 1. TOKENS ---------- */
 
-:root {
-  /* Colour. Seven values, six monochrome.
-     --alarm is used ONLY on irreversible confirmations,
-     and never as the sole carrier of meaning. */
-  --ink:      #000000;
-  --ink-60:   #666666;
-  --ink-35:   #A6A6A6;
-  --rule:     #E4E4E4;
-  --wash:     #F6F6F6;
-  --paper:    #FFFFFF;
-  --alarm:    #C8102E;
+/* Colour. Eight tokens, in three sets that share the same names, so every
+   screen changes theme without code changes. No red anywhere: something
+   that needs you is shown by inversion (an --ink block), a sign and plain
+   words, never by colour alone. --accent marks what you can act on: links,
+   primary buttons, switches that are on, the focus ring.
+   The set is chosen by data-theme on <html> (src/ui/prefs.tsx, and
+   public/prefs-boot.js before first paint). */
+:root,
+[data-theme="light"] {
+  --page:      #F6F9FE;  /* behind cards on full pages */
+  --paper:     #FFFFFF;  /* cards, side panel, inputs */
+  --wash:      #EEF4FC;  /* fills: notices, table headers, hover */
+  --rule:      #D6E2F1;  /* hairlines, borders, switch off */
+  --ink:       #0B2A4A;  /* text; inverted blocks that need you - 14.5:1 */
+  --ink-60:    #48627F;  /* secondary text - 6.3:1 */
+  --ink-35:    #8FA6C2;  /* decoration only, never information */
+  --accent:    #1F5FCC;  /* 5.9:1 */
+  --on-accent: #FFFFFF;
+  color-scheme: light;
+}
 
-  /* Type. Both families MUST be bundled as WOFF2 subsets.
-     Never load from a CDN — it leaks a request on every panel
-     open, which contradicts the product's positioning. */
-  --font-ui:   "IBM Plex Sans", system-ui, -apple-system, sans-serif;
-  --font-data: "IBM Plex Mono", ui-monospace, "SF Mono", monospace;
+/* Dark, navy - the default dark style. */
+[data-theme="navy"] {
+  --page:      #070D18;
+  --paper:     #0A1220;
+  --wash:      #121D30;
+  --rule:      #24324C;
+  --ink:       #F3F7FD;  /* 17.4:1 */
+  --ink-60:    #9DB0CA;  /* 8.5:1 */
+  --ink-35:    #62779A;
+  --accent:    #7AB0FF;  /* 8.5:1 */
+  --on-accent: #0A1220;
+  color-scheme: dark;
+}
+
+/* Dark, black - the original dark theme, unchanged. --paper is #0A0A0A
+   rather than pure black: a pure-black panel against Chrome's own dark
+   chrome reads as edgeless. Its accent is white, as the primary was. */
+[data-theme="black"] {
+  --page:      #0A0A0A;
+  --paper:     #0A0A0A;
+  --wash:      #161616;
+  --rule:      #2A2A2A;
+  --ink:       #FFFFFF;
+  --ink-60:    #A0A0A0;
+  --ink-35:    #6B6B6B;
+  --accent:    #FFFFFF;
+  --on-accent: #0A0A0A;
+  color-scheme: dark;
+}
+
+/* Before preferences load (or if they never do), follow Chrome and use
+   the default dark style. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --page:      #070D18;
+    --paper:     #0A1220;
+    --wash:      #121D30;
+    --rule:      #24324C;
+    --ink:       #F3F7FD;
+    --ink-60:    #9DB0CA;
+    --ink-35:    #62779A;
+    --accent:    #7AB0FF;
+    --on-accent: #0A1220;
+  }
+}
+
+:root {
+  /* Type. Every family is bundled as WOFF2 (src/ui/fonts.css). Never
+     load from a CDN - it leaks a request on every panel open, which
+     contradicts the product's positioning. data-font picks the pair. */
+  --font-ui:   "Space Grotesk", system-ui, -apple-system, sans-serif;
+  --font-data: "Space Mono", ui-monospace, "SF Mono", monospace;
 
   --fs-meta: 11px;   /* timestamps, indices, counts — never smaller */
   --fs-body: 13px;   /* default */
@@ -52,28 +110,19 @@
   --r-page: 12px;    /* onboarding pages */
 }
 
-/* Dark mode is mandatory — Chrome side panels follow the browser theme.
-   --paper is #0A0A0A rather than pure black: a pure-black panel against
-   Chrome's own dark chrome reads as edgeless. This is the single
-   deliberate exception to true black and white. */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ink:    #FFFFFF;
-    --ink-60: #A0A0A0;
-    --ink-35: #6B6B6B;
-    --rule:   #2A2A2A;
-    --wash:   #161616;
-    --paper:  #0A0A0A;
-    --alarm:  #FF6B7A;
-  }
-}
+/* Font pairs (Settings > Language and appearance). Chrome only fetches
+   the files of the pair in use. */
+[data-font="space"]     { --font-ui: "Space Grotesk", system-ui, sans-serif;              --font-data: "Space Mono", ui-monospace, monospace; }
+[data-font="bricolage"] { --font-ui: "Bricolage Grotesque", system-ui, sans-serif;        --font-data: "Space Mono", ui-monospace, monospace; }
+[data-font="plex"]      { --font-ui: "IBM Plex Sans", system-ui, sans-serif;              --font-data: "IBM Plex Mono", ui-monospace, monospace; }
+[data-font="atkinson"]  { --font-ui: "Atkinson Hyperlegible Next", system-ui, sans-serif; --font-data: "Atkinson Hyperlegible Mono", ui-monospace, monospace; }
 
 /* ---------- 2. BASE ---------- */
 
 /* Lets Chrome draw native control parts (number arrows, select lists,
    checkboxes, scrollbars) and default field text in the matching scheme;
    without it they render light-mode black on the dark page. */
-:root { color-scheme: light dark; }
+:root:not([data-theme]) { color-scheme: light dark; }
 
 *, *::before, *::after { box-sizing: border-box; }
 
@@ -84,9 +133,13 @@ body {
   font-weight: 400;
   line-height: 1.5;
   color: var(--ink);
-  background: var(--paper);
+  background: var(--page);
   -webkit-font-smoothing: antialiased;
 }
+
+a { color: var(--accent); }
+a:not([class]):hover { color: var(--ink); }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
 .mono {
   font-family: var(--font-data);
@@ -103,7 +156,7 @@ body {
 
 /* Focus ring — never remove. */
 :focus-visible {
-  outline: 2px solid var(--ink);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -168,16 +221,16 @@ body {
   background: none; color: var(--ink); cursor: pointer;
   transition: background-color 80ms ease;
 }
-.btn--solid   { background: var(--ink); color: var(--paper); }
+.btn--solid   { background: var(--accent); color: var(--on-accent); }
 .btn--solid:hover { opacity: .9; }
 .btn--outline { border-color: var(--rule); }
 .btn--outline:hover { border-color: var(--ink); }
 .btn--ghost   { color: var(--ink-60); }
 .btn--block   { width: 100%; }
 .btn:active   { transform: scale(.98); }
-/* Destructive text action — the only non-gate use of --alarm colour,
-   and it is always paired with a confirmation dialog. */
-.btn--danger  { color: var(--alarm); }
+/* Destructive text action. No colour: the wording names exactly what is
+   deleted, and it is always paired with a confirmation dialog. */
+.btn--danger  { color: var(--ink); }
 
 .input, .textarea {
   width: 100%; font-family: inherit; font-size: var(--fs-body);
@@ -199,8 +252,8 @@ body {
   padding: 0 2px; cursor: pointer;
 }
 .toggle__knob { width: 11px; height: 11px; border-radius: 50%; background: var(--ink-35); }
-.toggle--on { background: var(--ink); border-color: var(--ink); justify-content: flex-end; }
-.toggle--on .toggle__knob { background: var(--paper); }
+.toggle--on { background: var(--accent); border-color: var(--accent); justify-content: flex-end; }
+.toggle--on .toggle__knob { background: var(--on-accent); }
 
 .stepper {
   border: 1px solid var(--rule); border-radius: var(--r-ctrl);
@@ -227,13 +280,13 @@ body {
   height: 4px; border-radius: 2px; background: var(--wash); overflow: hidden;
   margin-bottom: 6px;
 }
-.meter__fill { height: 100%; background: var(--ink); }
+.meter__fill { height: 100%; background: var(--accent); }
 .meter__label {
   font-family: var(--font-data); font-size: var(--fs-meta);
   color: var(--ink-60); line-height: 1.6;
 }
 /* At >85% consumed, append a second label line. Do NOT recolour the
-   bar — that is what --alarm is reserved from. */
+   bar — colour never carries a warning. */
 
 /* ---------- 6. THE LEDGER ---------- */
 
@@ -286,9 +339,10 @@ body {
   font-family: var(--font-data); font-size: var(--fs-meta);
   opacity: .72; line-height: 1.6; margin-bottom: var(--space-3);
 }
-/* --alarm as a 2px rule, always accompanied by the words
-   "This can't be undone." Colour never carries meaning alone. */
-.gate__rule { height: 2px; background: var(--alarm); margin: var(--space-2) 0 var(--space-3); }
+/* A 2px rule in the block's own text colour, always under the words
+   "This can't be undone." No red: inversion, the sign and the words
+   carry the warning. */
+.gate__rule { height: 2px; background: var(--paper); margin: var(--space-2) 0 var(--space-3); }
 .gate__actions { display: flex; gap: var(--space-2); }
 .gate .btn--outline { border-color: var(--paper); color: var(--paper); }
 .gate .btn--ghost { color: var(--paper); opacity: .75; }
@@ -339,12 +393,12 @@ body {
 
 /* ---------- 9. OPTIONS NAV ---------- */
 
-.options { display: flex; border: 1px solid var(--rule); border-radius: var(--r-page); overflow: hidden; }
+.options { display: flex; background: var(--paper); border: 1px solid var(--rule); border-radius: var(--r-page); overflow: hidden; }
 .nav { width: 152px; flex: none; border-right: 1px solid var(--rule); padding: var(--space-4) 0; }
 .nav__item { font-size: var(--fs-body); padding: 7px var(--space-4); color: var(--ink-60); cursor: pointer; }
 .nav__item--active {
   color: var(--ink); font-weight: 500;
-  background: var(--wash); border-left: 2px solid var(--ink);
+  background: var(--wash); border-left: 2px solid var(--accent);
   padding-left: 14px;
 }
 .options__content { flex: 1; min-width: 0; padding: var(--space-5) var(--space-5); }

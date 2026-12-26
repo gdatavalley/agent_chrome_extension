@@ -18,14 +18,17 @@ import {
 import { openPanel, startAutomation, watchRun } from '../../src/ui/panel';
 import { instructionFor } from '../../src/ui/segments';
 import { DataTable, useDataset } from '../../src/ui/DataTable';
-import { COLLECT_INFO_AUTOMATION, InfoButton } from '../../src/ui/InfoButton';
+import { collectInfoAutomation, InfoButton } from '../../src/ui/InfoButton';
 import { send } from '../../src/shared/messages';
 import { getSetting } from '../../src/memory/db';
-import { costLabel, isLive, stepsLabel } from '../../src/shared/run-stats';
+import { costLabel, formatUsdFixed, isLive, stepsLabel } from '../../src/shared/run-stats';
 import { automationDatasetId } from '../../src/collect/store';
 import { dayChoice, daysFor, type DayChoice } from '../../src/shared/schedule';
 import { DEFAULT_COLLECT_LIMITS } from '../../src/collect/dedupe';
-import { firstRestricted, restrictedReminder } from '../../src/collect/restricted';
+import { firstRestricted } from '../../src/collect/restricted';
+import { formatNumber, locale, t, tm, tn, type Key } from '../../src/i18n/core';
+import { rich } from '../../src/i18n/rich';
+import { errorText, missedReasonText } from '../../src/i18n/log';
 import { DEFAULT_GUARDRAILS, type GuardrailDefaults, type Run, type Task, type TaskCollect } from '../../src/shared/types';
 import { AutomationDetail } from './AutomationDetail';
 import { GeneralSection } from './General';
@@ -108,23 +111,26 @@ function Home() {
   // Billing-aware, like the panel footer and Spending: a BYOK user has no
   // credit allowance, so quoting one is simply untrue.
   const headerStatus = waiting > 0
-    ? `${waiting} waiting on you`
+    ? tn('tasks.status.waiting', waiting)
     : liveRuns.length > 0
-      ? `${liveRuns.length} running`
+      ? tn('tasks.status.running', liveRuns.length)
       : mode === 'byok'
-        ? `${Math.round((meter?.byokTokens ?? 0) / 1000)}K tokens · $${(meter?.byokCostUsd ?? 0).toFixed(2)} this month`
+        ? t('tasks.status.byok', {
+          tokens: formatNumber(Math.round((meter?.byokTokens ?? 0) / 1000)),
+          usd: formatUsdFixed(meter?.byokCostUsd ?? 0),
+        })
         : mode === 'mock'
-          ? 'mock provider'
+          ? t('tasks.status.mock')
           : creditHeadline(remaining, allowance);
 
   return (
     <>
       <GeneralSection runs={runs ?? []} status={headerStatus} />
-      <h2 className="h3" style={{ marginBottom: 14 }}>Automations</h2>
+      <h2 className="h3" style={{ marginBottom: 14 }}>{t('tasks.automations')}</h2>
       {notice && <div className="alert" style={{ marginBottom: 14 }}>{notice}</div>}
       {(tasks ?? []).length === 0 && (
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 20px' }}>
-          Start with something you&rsquo;d otherwise do by hand twice a week. Reading and summarising is a safer first try than submitting.
+          {t('tasks.empty')}
         </p>
       )}
       <div className="grid-2">
@@ -139,7 +145,7 @@ function Home() {
         ))}
         <a className="add-card" href="#compose" style={{ textDecoration: 'none' }}>
           <span aria-hidden style={{ fontSize: 21 }}>+</span>
-          <span>New automation</span>
+          <span>{t('tasks.newAutomation')}</span>
         </a>
       </div>
       {/* The rolling-average estimate is denominated in credits, so it only
@@ -192,33 +198,33 @@ function AutomationCard({
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7 }}>
         <a className="card__title" href={href} onClick={stop} style={{ flex: 1, color: 'inherit', textDecoration: 'none' }}>{task.title}</a>
         {attention
-          ? <span className="pill">Needs attention</span>
-          : task.missedReason && <span className="pill">Didn&rsquo;t run</span>}
+          ? <span className="pill">{t('tasks.card.needsAttention')}</span>
+          : task.missedReason && <span className="pill">{t('tasks.card.didntRun')}</span>}
       </div>
       {needsYou && (
         <div style={{ marginTop: 10 }}>
           <span className="pill" style={{ padding: '6px 9px' }}>
-            {run?.state === 'paused:input' ? 'Waiting for you to choose the columns' : 'Action awaiting your approval'}
+            {run?.state === 'paused:input' ? t('tasks.card.chooseColumns') : t('tasks.card.awaitingApproval')}
           </span>
         </div>
       )}
       {attention && (
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '10px 0 0' }}>
-          {attention.reason} Run it once to re-learn the page.
+          {t('tasks.card.attention', { reason: tm(attention.reasonMsg, attention.reason) })}
         </p>
       )}
       <div className="card__foot">
         <span className="card__meta" style={{ lineHeight: 1.8 }}>
           {running
-            ? `step ${stepsLabel(run)} · ${costLabel(run)}`
+            ? t('tasks.card.runningMeta', { steps: stepsLabel(run), cost: costLabel(run) })
             : (
               <>
                 {runs.length > 0 && (
-                  <><a href={href} onClick={stop} style={{ color: 'var(--ink)' }}>{runs.length === 1 ? '1 run' : `${runs.length} runs`}</a>{' · '}</>
+                  <><a href={href} onClick={stop} style={{ color: 'var(--ink)' }}>{tn('count.runs', runs.length)}</a>{' · '}</>
                 )}
                 {task.missedReason
-                  ? `${scheduleLabel(task)} · ${task.missedReason}`
-                  : `${lastCompleted != null ? `last completed ${compactWhen(lastCompleted)}` : relTime(task.lastRunAt)} · ${scheduleLabel(task)}`}
+                  ? `${scheduleLabel(task)} · ${missedReasonText(task.missedReason)}`
+                  : `${lastCompleted != null ? t('tasks.card.lastCompleted', { when: compactWhen(lastCompleted) }) : relTime(task.lastRunAt)} · ${scheduleLabel(task)}`}
               </>
             )}
           {hasTable && <CardRows taskId={task.id} datasetId={task.collect!.datasetId} onClick={stop} />}
@@ -227,19 +233,18 @@ function AutomationCard({
           {/* Controls are hidden while running, never disabled (UI §7.2) —
               a disabled control invites a click that does nothing. */}
           {attention ? (
-            <button className="btn btn--solid" style={{ height: 30, padding: '0 12px' }} onClick={() => onPlay(true)}>Run and re-learn</button>
+            <button className="btn btn--solid" style={{ height: 30, padding: '0 12px' }} onClick={() => onPlay(true)}>{t('tasks.card.runRelearn')}</button>
           ) : !running && !needsYou && (
             <>
-              <button aria-label="Delete automation" className="icon-trash" style={iconBtn} onClick={() => {
-                const what = hasTable ? 'Its schedule, its run history, its remembered path and the data it collected go with it.' : 'Its schedule, its run history and its remembered path go with it.';
-                if (confirm(`Delete "${task.title}"? ${what}`)) onDelete();
+              <button aria-label={t('tasks.card.delete')} className="icon-trash" style={iconBtn} onClick={() => {
+                if (confirm(t(hasTable ? 'tasks.card.confirmDeleteData' : 'tasks.card.confirmDelete', { title: task.title }))) onDelete();
               }}>🗑</button>
-              <a aria-label="Edit automation" href={`#compose/${task.id}`} style={{ ...iconBtn, textDecoration: 'none' }}>✎</a>
-              <button aria-label="Run automation" style={iconBtn} onClick={() => onPlay()}>▶</button>
+              <a aria-label={t('tasks.card.edit')} href={`#compose/${task.id}`} style={{ ...iconBtn, textDecoration: 'none' }}>✎</a>
+              <button aria-label={t('tasks.card.run')} style={iconBtn} onClick={() => onPlay()}>▶</button>
             </>
           )}
           {run && (
-            <button aria-label="Watch run" style={iconBtn} onClick={() => void watchRun(run.id)}>◉</button>
+            <button aria-label={t('tasks.card.watch')} style={iconBtn} onClick={() => void watchRun(run.id)}>◉</button>
           )}
         </span>
       </div>
@@ -262,9 +267,9 @@ function CardRows({ taskId, datasetId, onClick }: { taskId: string; datasetId: s
   return (
     <span style={{ display: 'block' }}>
       <a href={`#automation/${taskId}/data`} onClick={onClick} style={{ color: 'var(--ink)' }}>
-        {counts.rows === 1 ? '1 row' : `${counts.rows} rows`}
+        {tn('count.rows', counts.rows)}
       </a>
-      {counts.today > 0 ? ` · ${counts.today} new today` : ''}
+      {counts.today > 0 ? ` · ${tn('tasks.card.newToday', counts.today)}` : ''}
     </span>
   );
 }
@@ -280,7 +285,7 @@ function ComposeRoute({ taskId }: { taskId?: string }) {
   const task = useLiveQuery(() => (taskId ? db.tasks.get(taskId).then((t) => t ?? null) : null), [taskId]);
   if (taskId && task === undefined) return null; // loading
   if (taskId && task === null) {
-    return <p className="prose" style={{ color: 'var(--ink-60)' }}>This automation no longer exists. <a href="#">Back to automations</a></p>;
+    return <p className="prose" style={{ color: 'var(--ink-60)' }}>{rich('tasks.gone.automation', { a: (c) => <a href="#">{c}</a> })}</p>;
   }
   return <Compose key={taskId ?? 'new'} existing={task ?? undefined} />;
 }
@@ -304,7 +309,7 @@ function ComposeFromConversation({ runId, stepId }: { runId: string; stepId: num
   }, [runId, stepId]);
   if (prefill === undefined) return null;
   if (prefill === null) {
-    return <p className="prose" style={{ color: 'var(--ink-60)' }}>That conversation no longer exists. <a href="#compose">Start a new automation</a></p>;
+    return <p className="prose" style={{ color: 'var(--ink-60)' }}>{rich('tasks.gone.conversation', { a: (c) => <a href="#compose">{c}</a> })}</p>;
   }
   return <Compose key={`${runId}/${stepId}`} prefill={prefill} />;
 }
@@ -319,22 +324,22 @@ function ConversationData({ datasetId }: { datasetId: string }) {
   }, [table?.runId, datasetId]);
   if (table === undefined) return null;
   if (table === null) {
-    return <p className="prose" style={{ color: 'var(--ink-60)' }}>That table no longer exists. <a href="#">Back to General and automations</a></p>;
+    return <p className="prose" style={{ color: 'var(--ink-60)' }}>{rich('tasks.gone.table', { a: (c) => <a href="#">{c}</a> })}</p>;
   }
   if (table.taskId) {
-    return <p className="prose" style={{ color: 'var(--ink-60)' }}>This table now belongs to an automation. <a href={`#automation/${table.taskId}/data`}>Open it there</a></p>;
+    return <p className="prose" style={{ color: 'var(--ink-60)' }}>{rich('tasks.table.movedToAutomation', { a: (c) => <a href={`#automation/${table.taskId}/data`}>{c}</a> })}</p>;
   }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <a href="#" style={{ color: 'var(--ink-60)', textDecoration: 'none', alignSelf: 'flex-start' }}>&larr; General and automations</a>
+        <a href="#" style={{ color: 'var(--ink-60)', textDecoration: 'none', alignSelf: 'flex-start' }}>{t('tasks.backHome')}</a>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 20, flexWrap: 'wrap' }}>
           <h1 className="h3" style={{ flex: '1 1 420px', lineHeight: 1.4 }}>{table.title}</h1>
           {done != null && (
-            <a className="btn btn--outline" href={`#compose-from/${table.runId}/${done}`} style={{ textDecoration: 'none', flex: 'none' }}>Save as automation</a>
+            <a className="btn btn--outline" href={`#compose-from/${table.runId}/${done}`} style={{ textDecoration: 'none', flex: 'none' }}>{t('tasks.table.saveAsAutomation')}</a>
           )}
         </div>
-        <span className="meta" style={{ color: 'var(--ink-60)' }}>Collected in a General conversation</span>
+        <span className="meta" style={{ color: 'var(--ink-60)' }}>{t('tasks.table.fromConversation')}</span>
       </div>
       <DataTable dataset={table} title={table.title} />
     </div>
@@ -361,7 +366,10 @@ function parseOrigins(raw: string): { origins: string[]; bad: string[] } {
 }
 
 // The schedule picker: presets first, then single days (Monday first).
-const DAY_NAMES = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
+const dayName = (d: number) => {
+  const name = t(`schedule.day${d}` as Key);
+  return name.charAt(0).toLocaleUpperCase(locale()) + name.slice(1);
+};
 
 interface Prefill {
   title: string;
@@ -373,11 +381,11 @@ interface Prefill {
 function Toggle({ on, label, onChange }: { on: boolean; label: string; onChange: (on: boolean) => void }) {
   return (
     <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-      <span className="mono meta">{on ? 'on' : 'off'}</span>
+      <span className="mono meta">{t(on ? 'tasks.on' : 'tasks.off')}</span>
       <button
         className={`toggle${on ? ' toggle--on' : ''}`}
         aria-pressed={on}
-        aria-label={`${label}, ${on ? 'on' : 'off'}`}
+        aria-label={t('tasks.toggleAria', { label, state: t(on ? 'tasks.on' : 'tasks.off') })}
         onClick={() => onChange(!on)}
         style={{ border: 'none' }}
       ><span className="toggle__knob" /></button>
@@ -445,19 +453,19 @@ function Compose({ existing, prefill }: { existing?: Task; prefill?: Prefill }) 
   // The automation as the form describes it, or null with the reason shown.
   const build = (): Task | null => {
     if (!title.trim()) {
-      setError('Describe the automation first.');
+      setError(t('tasks.compose.needDescription'));
       return null;
     }
     let origin: string;
     try {
       origin = new URL(site.startsWith('http') ? site : `https://${site}`).origin;
     } catch {
-      setError('The site needs to be a URL, like https://expenses.example.com');
+      setError(t('tasks.compose.badSite'));
       return null;
     }
     const { origins: extraOrigins, bad } = parseOrigins(extra);
     if (bad.length > 0) {
-      setError(`These don't look like site URLs: ${bad.join(', ')}`);
+      setError(t('tasks.compose.badSites', { list: bad.join(', ') }));
       return null;
     }
     return {
@@ -500,7 +508,7 @@ function Compose({ existing, prefill }: { existing?: Task; prefill?: Prefill }) 
     setError(null);
     const task = build();
     if (!task) return;
-    if (collectOn && !confirmed) return setError('Confirm the columns first.');
+    if (collectOn && !confirmed) return setError(t('tasks.compose.confirmFirst'));
     const collect: TaskCollect | undefined = collectOn
       ? { enabled: true, datasetId, maxNewPerRun: stored?.collect?.maxNewPerRun ?? DEFAULT_COLLECT_LIMITS.maxNew }
       : undefined;
@@ -530,34 +538,34 @@ function Compose({ existing, prefill }: { existing?: Task; prefill?: Prefill }) 
 
   return (
     <>
-      <h2 className="h3" style={{ marginBottom: 18 }}>{isNew ? 'New automation' : 'Edit automation'}</h2>
+      <h2 className="h3" style={{ marginBottom: 18 }}>{isNew ? t('tasks.newAutomation') : t('tasks.compose.edit')}</h2>
       {prefill && (
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 14px' }}>
-          Filled in from your conversation. Check the sites: it starts on the first one it used.
+          {t('tasks.compose.prefilled')}
         </p>
       )}
       <textarea
         className="textarea"
         style={{ marginBottom: 16 }}
-        aria-label="Automation description"
-        placeholder="Describe what the automation should do. It repeats this every time it runs."
+        aria-label={t('tasks.compose.description')}
+        placeholder={t('tasks.compose.placeholder')}
         value={title}
         onChange={(e) => setTitle(e.target.value)}
       />
       {writeHint && readOnly && (
         <div className="alert" style={{ marginBottom: 14 }}>
-          This description sounds like it changes something — it probably needs read only turned off. Your call; the default stays on.
+          {t('tasks.compose.writeHint')}
         </div>
       )}
       <div className="setting-row">
-        <span>Start on</span>
-        <input className="input mono" style={{ width: 260, fontSize: 12 }} placeholder="https://" value={site} onChange={(e) => setSite(e.target.value)} aria-label="Start site URL" />
+        <span>{t('tasks.compose.startOn')}</span>
+        <input className="input mono" style={{ width: 260, fontSize: 12 }} placeholder="https://" value={site} onChange={(e) => setSite(e.target.value)} aria-label={t('tasks.compose.startOnAria')} />
       </div>
       <div className="setting-row" style={{ alignItems: 'flex-start' }}>
         <span style={{ paddingTop: 8 }}>
-          Also allowed
+          {t('tasks.compose.alsoAllowed')}
           <span className="meta" style={{ display: 'block', color: 'var(--ink-60)', maxWidth: '30ch' }}>
-            Other sites this automation may use. One per line.
+            {t('tasks.compose.alsoAllowedNote')}
           </span>
         </span>
         <textarea
@@ -566,12 +574,12 @@ function Compose({ existing, prefill }: { existing?: Task; prefill?: Prefill }) 
           placeholder="https://another.example.com"
           value={extra}
           onChange={(e) => setExtra(e.target.value)}
-          aria-label="Additional allowed sites"
+          aria-label={t('tasks.compose.alsoAllowedAria')}
         />
       </div>
       <div className="setting-row">
-        <span>Read only</span>
-        <Toggle on={readOnly} label="Read only" onChange={setReadOnly} />
+        <span>{t('tasks.compose.readOnly')}</span>
+        <Toggle on={readOnly} label={t('tasks.compose.readOnly')} onChange={setReadOnly} />
       </div>
 
       {/* Collect data (approved canvas: "New automation with Collect data
@@ -579,119 +587,119 @@ function Compose({ existing, prefill }: { existing?: Task; prefill?: Prefill }) 
       <div style={{ padding: '12px 0', borderTop: '1px solid var(--rule)', display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            Collect data
-            <InfoButton open={info} label="What Collect data does" onClick={() => setInfo(!info)} />
+            {t('tasks.compose.collect')}
+            <InfoButton open={info} label={t('tasks.compose.collectInfo')} onClick={() => setInfo(!info)} />
           </span>
           <Toggle
             on={collectOn}
-            label="Collect data"
+            label={t('tasks.compose.collect')}
             onChange={(on) => {
               setCollectOn(on);
               if (on && !confirmed) setInfo(true);
             }}
           />
         </div>
-        {info && <p id="collect-info" className="prose" style={{ margin: 0, maxWidth: '62ch', color: 'var(--ink-60)', lineHeight: 1.65 }}>{COLLECT_INFO_AUTOMATION}</p>}
+        {info && <p id="collect-info" className="prose" style={{ margin: 0, maxWidth: '62ch', color: 'var(--ink-60)', lineHeight: 1.65 }}>{collectInfoAutomation()}</p>}
 
         {collectOn && confirmed && !settingUp && (
           <div style={{ background: 'var(--wash)', borderRadius: 'var(--r-ctrl)', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
-              <span style={{ fontWeight: 500 }}>{visible.length} {visible.length === 1 ? 'column' : 'columns'} confirmed</span>
-              <button style={linkButton} disabled={busy} onClick={() => void findColumns()}>Change columns</button>
+              <span style={{ fontWeight: 500 }}>{tn('tasks.compose.columnsConfirmed', visible.length)}</span>
+              <button style={linkButton} disabled={busy} onClick={() => void findColumns()}>{t('tasks.compose.changeColumns')}</button>
             </div>
             <div className="mono" style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{visible.map((f) => f.name).join('  ')}</div>
             <div style={{ color: 'var(--ink-60)' }}>
-              {rows > 0 && (stored?.draft || prefill?.datasetId
-                ? `${rows === 1 ? '1 item' : `${rows} items`} found so far ${rows === 1 ? 'is' : 'are'} kept as the first rows. `
-                : `${rows === 1 ? '1 row' : `${rows} rows`} collected so far. `)}
-              Repeats are spotted by {keyName ?? 'all the values together'}; each run saves at most {cap} new items.
+              {rows > 0 && `${tn(stored?.draft || prefill?.datasetId ? 'tasks.compose.keptFirst' : 'tasks.compose.collectedSoFar', rows)} `}
+              {t('tasks.compose.repeats', { key: keyName ?? t('tasks.compose.allValues'), cap })}
             </div>
           </div>
         )}
 
         {collectOn && settingUp && (
           <div role="status" style={{ borderLeft: '2px solid var(--ink)', background: 'var(--wash)', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontWeight: 500 }}>Setting up the columns in the side panel</div>
+            <div style={{ fontWeight: 500 }}>{t('tasks.compose.settingUp')}</div>
             <p className="prose" style={{ margin: 0, maxWidth: '62ch', color: 'var(--ink-60)', lineHeight: 1.65 }}>
               {setupRun?.state === 'paused:input'
-                ? 'Choose the columns in the side panel. Save is enabled as soon as you confirm them.'
-                : 'The agent is finding the repeating items on the start page.'}
+                ? t('tasks.compose.chooseInPanel')
+                : t('tasks.compose.finding')}
             </p>
-            <div><button className="btn btn--outline" style={{ height: 30, padding: '0 12px' }} onClick={() => void watchRun(setupRun!.id)}>Show the side panel</button></div>
+            <div><button className="btn btn--outline" style={{ height: 30, padding: '0 12px' }} onClick={() => void watchRun(setupRun!.id)}>{t('tasks.compose.showPanel')}</button></div>
           </div>
         )}
 
         {collectOn && !confirmed && !settingUp && (
           <div role="status" style={{ borderLeft: '2px solid var(--ink)', background: 'var(--wash)', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontWeight: 500 }}>Confirm the columns before saving</div>
+            <div style={{ fontWeight: 500 }}>{t('tasks.compose.confirmBefore')}</div>
             <p className="prose" style={{ margin: 0, maxWidth: '62ch', color: 'var(--ink-60)', lineHeight: 1.65 }}>
-              When you click OK, the agent opens the start page, finds the repeating items and shows what it can save from each one. You choose the columns in the side panel. Nothing is saved until you confirm them.
+              {t('tasks.compose.howSetupWorks')}
             </p>
             {setupRun && setupRun.state !== 'complete' && (
               <p className="prose" style={{ margin: 0, maxWidth: '62ch', lineHeight: 1.65 }}>
-                The last try stopped{setupRun.error && !setupRun.error.startsWith('no-access:') ? `: ${setupRun.error}` : '.'} Try again, or open the page with the list as the start page.
+                {setupRun.error && !setupRun.error.startsWith('no-access:')
+                  ? t('tasks.compose.lastTryError', { error: errorText(setupRun) })
+                  : t('tasks.compose.lastTry')}
               </p>
             )}
             {restricted && (
               <p className="prose" style={{ margin: 0, maxWidth: '62ch', lineHeight: 1.65, paddingTop: 10, borderTop: '1px solid var(--rule)' }}>
-                {restrictedReminder(restricted)}
+                {t('tasks.compose.restricted', { site: restricted })}
               </p>
             )}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', paddingTop: 2 }}>
-              <button className="btn btn--solid" style={{ height: 32, padding: '0 14px' }} disabled={busy} onClick={() => void findColumns()}>OK, find the columns</button>
-              <button className="btn btn--ghost" style={{ height: 32, padding: '0 12px' }} onClick={() => setCollectOn(false)}>Turn Collect data off</button>
+              <button className="btn btn--solid" style={{ height: 32, padding: '0 14px' }} disabled={busy} onClick={() => void findColumns()}>{t('tasks.compose.findColumns')}</button>
+              <button className="btn btn--ghost" style={{ height: 32, padding: '0 12px' }} onClick={() => setCollectOn(false)}>{t('tasks.compose.collectOff')}</button>
             </div>
           </div>
         )}
 
         {!collectOn && existing?.collect?.recipe && (
           <p className="meta" style={{ margin: 0, color: 'var(--ink-60)' }}>
-            Off: runs stop collecting. The rows already collected are kept until you delete them.
+            {t('tasks.compose.collectOffNote')}
           </p>
         )}
       </div>
 
       <div className="setting-row">
-        <span>Max steps</span>
+        <span>{t('tasks.compose.maxSteps')}</span>
         <span className="stepper">
           <input
-            className="mono" aria-label="Max steps" type="number" min={1} max={200}
+            className="mono" aria-label={t('tasks.compose.maxSteps')} type="number" min={1} max={200}
             value={maxSteps} onChange={(e) => setMaxSteps(Number(e.target.value))}
           />
         </span>
       </div>
       <div className="setting-row" style={{ borderBottom: scheduled ? undefined : '1px solid var(--rule)', marginBottom: scheduled ? 0 : 20 }}>
-        <span>Run automatically</span>
-        <Toggle on={scheduled} label="Run automatically" onChange={setScheduled} />
+        <span>{t('tasks.compose.schedule')}</span>
+        <Toggle on={scheduled} label={t('tasks.compose.schedule')} onChange={setScheduled} />
       </div>
       {scheduled && (
         <div style={{ marginBottom: 20, paddingBottom: 12, borderBottom: '1px solid var(--rule)' }}>
           <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
-            <select className="input" value={day} onChange={(e) => setDay(e.target.value as DayChoice)} aria-label="Days">
-              <option value="every">Every day</option>
-              <option value="weekdays">Weekdays</option>
-              {[1, 2, 3, 4, 5, 6, 0].map((d) => <option key={d} value={String(d)}>{DAY_NAMES[d]}</option>)}
+            <select className="input" value={day} onChange={(e) => setDay(e.target.value as DayChoice)} aria-label={t('tasks.compose.days')}>
+              <option value="every">{t('tasks.compose.everyDay')}</option>
+              <option value="weekdays">{t('tasks.compose.weekdays')}</option>
+              {[1, 2, 3, 4, 5, 6, 0].map((d) => <option key={d} value={String(d)}>{dayName(d)}</option>)}
               {day === 'custom' && (
-                <option value="custom">{(existing?.schedule?.days ?? []).map((d) => DAY_NAMES[d]).join(', ')}</option>
+                <option value="custom">{(existing?.schedule?.days ?? []).map(dayName).join(', ')}</option>
               )}
             </select>
-            <input className="input mono" style={{ width: 120 }} type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label="Time" />
+            <input className="input mono" style={{ width: 120 }} type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label={t('tasks.compose.time')} />
           </div>
           <div style={{ background: 'var(--wash)', borderRadius: 'var(--r-ctrl)', padding: '12px 13px' }}>
             <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 10px' }}>
-              Scheduled automations only run while Chrome is open. If Chrome is closed at the time, the run is marked as missed and waits for you.
+              {t('tasks.compose.chromeOpen')}
             </p>
             <p className="prose" style={{ color: 'var(--ink-60)', margin: 0 }}>
-              Because nobody is watching, scheduled runs stay read only. Anything needing approval pauses and notifies you instead.
+              {t('tasks.compose.staysReadOnly')}
             </p>
           </div>
         </div>
       )}
       {error && <div className="alert" style={{ marginBottom: 14 }}>{error}</div>}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <button className="btn btn--solid" style={{ padding: '0 18px' }} disabled={busy || (collectOn && !confirmed)} onClick={() => void save()}>Save</button>
-        <button className="btn btn--ghost" onClick={() => void cancel()}>Cancel</button>
-        {collectOn && !confirmed && <span style={{ color: 'var(--ink-60)' }}>Confirm the columns to save this automation.</span>}
+        <button className="btn btn--solid" style={{ padding: '0 18px' }} disabled={busy || (collectOn && !confirmed)} onClick={() => void save()}>{t('tasks.compose.save')}</button>
+        <button className="btn btn--ghost" onClick={() => void cancel()}>{t('tasks.compose.cancel')}</button>
+        {collectOn && !confirmed && <span style={{ color: 'var(--ink-60)' }}>{t('tasks.compose.confirmToSave')}</span>}
       </div>
     </>
   );

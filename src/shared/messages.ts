@@ -3,6 +3,7 @@
 // router and holds no state (§2.1). Live UI state flows through Dexie
 // liveQuery, not through messages — messages are commands and CDP transport.
 import type { GateKind, LLMProviderId, PickedColumn, RunState, Task } from './types';
+import { inEnglish, tm, type Msg } from '../i18n/core';
 
 export type Request =
   | { type: 'cdp:exec'; runId: string; tabId: number; method: string; params?: Record<string, unknown> }
@@ -53,16 +54,40 @@ export type Request =
     }
   | { type: 'dev:report'; payload: unknown };
 
+// errorMsg, when there is one, is the error as a key, so the page shows it
+// in its own language; error is the English, for logs and old pages.
 export type Response<T = unknown> =
   | { ok: true; result: T }
-  | { ok: false; error: string };
+  | { ok: false; error: string; errorMsg?: Msg };
+
+// An error meant for the user. The service worker throws it, or returns
+// fail() from a command; the page that sent the command reads it translated.
+export class UserError extends Error {
+  constructor(readonly msg: Msg) {
+    super(inEnglish(msg));
+  }
+}
+
+export interface Failure {
+  error?: string;
+  errorMsg?: Msg;
+}
+
+export function fail(m: Msg): { error: string; errorMsg: Msg } {
+  return { error: inEnglish(m), errorMsg: m };
+}
+
+// A command's { error } result as something to throw.
+export function failure(out: Failure): Error {
+  return out.errorMsg ? new UserError(out.errorMsg) : new Error(out.error);
+}
 
 export async function send<T = unknown>(msg: Request): Promise<T> {
   const res = (await chrome.runtime.sendMessage(msg)) as Response<T>;
   if (!res || typeof res !== 'object' || !('ok' in res)) {
     throw new Error(`no response for ${msg.type}`);
   }
-  if (!res.ok) throw new Error(res.error);
+  if (!res.ok) throw new Error(tm(res.errorMsg, res.error));
   return res.result;
 }
 

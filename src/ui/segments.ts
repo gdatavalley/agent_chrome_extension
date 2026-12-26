@@ -2,6 +2,7 @@
 // of instructions, each followed by the steps it caused; an automation run is
 // one segment with no instruction. Pure, so the folding rules are unit-tested.
 import type { Step } from '../shared/types';
+import { t, tn } from '../i18n/core';
 
 export interface Segment {
   key: string;
@@ -52,27 +53,28 @@ export function foldSegment(segment: Segment, finished: boolean): FoldedSegment 
 
 function foldLabel(folded: readonly Step[]): string {
   const numbered = folded.map((s) => s.n).filter((n) => n > 0);
-  if (numbered.length === 0) return folded.length === 1 ? 'Show 1 earlier row' : `Show ${folded.length} earlier rows`;
+  if (numbered.length === 0) return tn('ui.fold.rows', folded.length);
   const lo = String(Math.min(...numbered)).padStart(2, '0');
   const hi = String(Math.max(...numbered)).padStart(2, '0');
-  return lo === hi ? `Show step ${lo}` : `Show steps ${lo} to ${hi}`;
+  return lo === hi ? t('ui.fold.step', { step: lo }) : t('ui.fold.steps', { from: lo, to: hi });
 }
 
 // A column-picker row once it's out of the way: what was found and what the
-// user did with it. The picker itself is drawn by the side panel.
+// user did with it, in the reader's language. The picker itself is drawn by
+// the side panel.
 export function columnsRow(step: Step): { verb: string; target: string; note?: string } {
   const p = step.picker;
   const cand = p?.candidates[p.index];
-  const target = cand ? `${cand.count} items` : 'a list';
+  const target = cand ? tn('ui.columns.items', cand.count) : t('ui.columns.aList');
   const d = p?.decision;
   let note: string | undefined;
-  if (d?.kind === 'confirm') note = `${d.columns.length} ${d.columns.length === 1 ? 'column' : 'columns'} confirmed`;
-  else if (d?.kind === 'next') note = 'tried the next match';
-  else if (d?.kind === 'hint') note = `looked for “${d.hint}”`;
-  else if (d?.kind === 'cancel') note = 'setup cancelled';
-  else if (p?.handled) note = 'replaced by a new instruction';
-  else note = 'waiting for you to choose the columns';
-  return { verb: 'Found', target, note };
+  if (d?.kind === 'confirm') note = tn('ui.columns.confirmed', d.columns.length);
+  else if (d?.kind === 'next') note = t('ui.columns.next');
+  else if (d?.kind === 'hint') note = t('ui.columns.hint', { hint: d.hint });
+  else if (d?.kind === 'cancel') note = t('ui.columns.cancelled');
+  else if (p?.handled) note = t('ui.columns.replaced');
+  else note = t('ui.columns.waiting');
+  return { verb: t('ui.columns.found'), target, note };
 }
 
 // The instruction text a Done row answered — for "Save as automation".

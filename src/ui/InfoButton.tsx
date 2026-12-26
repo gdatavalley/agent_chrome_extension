@@ -1,9 +1,11 @@
 // The small "i" beside Collect data (approved canvas): opens a sentence or two
 // about what the setting does. One component for Compose, General and the panel.
+import { t } from '../i18n/core';
 
-export const COLLECT_INFO_AUTOMATION = 'Turn this on if the automation should save what it finds into a table, such as posts, listings or prices. The first run learns the page and asks you to confirm the columns. Later runs reuse what it learned instead of asking the model each time. The data stays on this device and can be exported to CSV or Excel.';
+// Functions, not constants: the text is read in the page's language when shown.
+export const collectInfoAutomation = (): string => t('data.info.automation');
 
-export const COLLECT_INFO_GENERAL = 'While this is on, what you ask for is saved into a table, such as posts, listings or prices. The agent finds the repeating items on the page and asks you to confirm the columns. The data stays on this device and can be exported to CSV or Excel.';
+export const collectInfoGeneral = (): string => t('data.info.general');
 
 export function InfoButton({ open, onClick, label }: { open: boolean; onClick: () => void; label: string }) {
   return (

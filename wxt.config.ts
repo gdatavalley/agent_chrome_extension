@@ -23,8 +23,12 @@ export default defineConfig({
     chromiumArgs: [`--remote-debugging-port=${process.env.SPIKE_CDP_PORT ?? '9223'}`],
   },
   manifest: {
-    name: 'Browser Agent (dev)',
-    description: 'An AI agent that works through tasks in your own browser, showing every step.',
+    // Text lives in public/_locales (en, it, fr, es, de, pt_PT); Chrome picks
+    // the one matching its own language. The in-product language is separate
+    // (Settings › Language and appearance).
+    default_locale: 'en',
+    name: '__MSG_extName__',
+    description: '__MSG_extDescription__',
     minimum_chrome_version: '116',
     permissions: [
       'debugger', 'sidePanel', 'storage', 'unlimitedStorage',
@@ -32,12 +36,12 @@ export default defineConfig({
     ],
     host_permissions: isDev ? ['http://localhost/*', 'https://api.openai.com/*'] : [],
     optional_host_permissions: ['https://*/*', 'http://localhost/*'],
-    action: { default_title: 'Open General and Automations' },
+    action: { default_title: '__MSG_actionTitle__' },
     options_ui: { page: 'options.html', open_in_tab: true },
     commands: {
       'halt-agent': {
         suggested_key: { default: 'Ctrl+Shift+Period', mac: 'Command+Shift+Period' },
-        description: 'Stop the agent immediately',
+        description: '__MSG_haltCommand__',
       },
     },
     content_security_policy: {

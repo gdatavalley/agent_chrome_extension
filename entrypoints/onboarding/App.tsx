@@ -6,6 +6,10 @@ import { useEffect, useState } from 'react';
 import { send } from '../../src/shared/messages';
 import { isEeaChUk } from '../../src/shared/crypto';
 import { getSetting } from '../../src/memory/db';
+import { detectLanguage, LANGS, LANGUAGE_NAMES, t, type Lang } from '../../src/i18n/core';
+import { rich } from '../../src/i18n/rich';
+import { usePrefs } from '../../src/ui/mount';
+import { savePref } from '../../src/ui/prefs';
 
 type Path = 'hosted' | 'byok' | null;
 
@@ -16,7 +20,10 @@ export function App() {
   return (
     <div style={{ maxWidth: 560, margin: '48px auto', padding: '0 24px' }}>
       <div className="page page--onboarding" style={{ margin: '0 auto' }}>
-        <div className="step-count mono">{step} of 6</div>
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+          <div className="step-count mono">{t('onboarding.stepOf', { n: step, total: 6 })}</div>
+          {step === 1 && <LanguagePicker />}
+        </div>
         {step === 1 && <Welcome onNext={() => setStep(2)} />}
         {step === 2 && <ProviderChoice onPick={(p) => { setPath(p); setStep(3); }} />}
         {step === 3 && path === 'hosted' && <HostedSignIn onDone={() => setStep(4)} />}
@@ -29,17 +36,48 @@ export function App() {
   );
 }
 
+// Chrome's language until you pick another. Picking the detected one goes
+// back to following Chrome; the page re-renders in the new language itself.
+function LanguagePicker() {
+  const { prefs, lang } = usePrefs();
+  const detected = detectLanguage();
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+      <label htmlFor="language" style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--ink-60)' }}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M3 12h18M12 3c2.6 2.6 3.9 5.6 3.9 9s-1.3 6.4-3.9 9c-2.6-2.6-3.9-5.6-3.9-9S9.4 5.6 12 3Z" />
+        </svg>
+        {t('onboarding.language')}
+      </label>
+      <select
+        id="language" className="input" style={{ height: 32, minWidth: 190, width: 'auto', fontSize: 13 }}
+        value={prefs.language ?? lang}
+        onChange={(e) => {
+          const code = e.target.value as Lang;
+          void savePref('language', code === detected ? null : code);
+        }}
+      >
+        {LANGS.map((code) => <option key={code} value={code}>{LANGUAGE_NAMES[code]}</option>)}
+      </select>
+      {prefs.language == null && (
+        <span className="mono meta" style={{ color: 'var(--ink-60)' }}>{t('onboarding.languageDetected')}</span>
+      )}
+    </div>
+  );
+}
+
 function Welcome({ onNext }: { onNext: () => void }) {
   return (
     <>
-      <h1 className="h1" style={{ margin: '20px 0 18px' }}>Your browser, working on its own</h1>
+      <h1 className="h1" style={{ margin: '20px 0 18px' }}>{t('onboarding.welcome.title')}</h1>
       <p className="prose" style={{ color: 'var(--ink-60)', fontSize: 15, margin: '0 0 12px' }}>
-        Describe a task. The agent works through it in your own browser, using the accounts you&rsquo;re already signed in to.
+        {t('onboarding.welcome.body')}
       </p>
       <p className="prose" style={{ color: 'var(--ink-60)', fontSize: 15, margin: '0 0 24px' }}>
-        It shows you every step and stops before anything it can&rsquo;t undo.
+        {t('onboarding.welcome.stops')}
       </p>
-      <button className="btn btn--solid" style={{ padding: '0 22px' }} onClick={onNext}>Get started</button>
+      <button className="btn btn--solid" style={{ padding: '0 22px' }} onClick={onNext}>{t('onboarding.welcome.start')}</button>
     </>
   );
 }
@@ -47,20 +85,20 @@ function Welcome({ onNext }: { onNext: () => void }) {
 function ProviderChoice({ onPick }: { onPick: (p: 'hosted' | 'byok') => void }) {
   return (
     <>
-      <h2 className="h2" style={{ margin: '18px 0 20px' }}>How should the agent get its intelligence?</h2>
+      <h2 className="h2" style={{ margin: '18px 0 20px' }}>{t('onboarding.provider.title')}</h2>
       <div style={{ border: '1px solid var(--ink-35)', borderRadius: 'var(--r-card)', padding: 18, marginBottom: 16 }}>
-        <div className="lead" style={{ marginBottom: 9 }}>We handle it</div>
+        <div className="lead" style={{ marginBottom: 9 }}>{t('onboarding.provider.hosted')}</div>
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 16px' }}>
-          Nothing to set up, and 500 free credits to start — about six typical tasks. Page content passes through our servers to OpenAI, which doesn&rsquo;t train on API data.
+          {t('onboarding.provider.hostedBody')}
         </p>
-        <button className="btn btn--solid" style={{ padding: '0 22px' }} onClick={() => onPick('hosted')}>Continue</button>
+        <button className="btn btn--solid" style={{ padding: '0 22px' }} onClick={() => onPick('hosted')}>{t('onboarding.continue')}</button>
       </div>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: 0 }}>
-        Already have an API key?{' '}
-        <b style={{ color: 'var(--ink)', fontWeight: 500, cursor: 'pointer' }} onClick={() => onPick('byok')}>
-          Use your own key instead
-        </b>{' '}
-        — free, and nothing passes through us.
+        {rich('onboarding.provider.byok', {
+          b: (chunk) => (
+            <b style={{ color: 'var(--ink)', fontWeight: 500, cursor: 'pointer' }} onClick={() => onPick('byok')}>{chunk}</b>
+          ),
+        })}
       </p>
     </>
   );
@@ -70,7 +108,7 @@ function ProviderChoice({ onPick }: { onPick: (p: 'hosted' | 'byok') => void }) 
 // success advances without a button press — the poll resolving IS the confirmation.
 function HostedSignIn({ onDone }: { onDone: () => void }) {
   const [code, setCode] = useState<string | null>(null);
-  const [status, setStatus] = useState('Waiting for confirmation…');
+  const [status, setStatus] = useState(() => t('onboarding.hosted.waiting'));
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -101,13 +139,13 @@ function HostedSignIn({ onDone }: { onDone: () => void }) {
           await refreshEntitlementSnapshot().catch(() => {});
           const { setLlmMode } = await import('../../src/llm/resolve');
           await setLlmMode('hosted');
-          setStatus('Signed in');
+          setStatus(t('onboarding.hosted.signedIn'));
           if (!cancelled) onDone();
           return;
         }
-        if (!cancelled) setError('The code expired. Get a new one to try again.');
+        if (!cancelled) setError(t('onboarding.hosted.expired'));
       } catch (err) {
-        if (!cancelled) setError(`Couldn't reach the sign-in server — ${err instanceof Error ? err.message : String(err)}`);
+        if (!cancelled) setError(t('onboarding.hosted.unreachable', { error: err instanceof Error ? err.message : String(err) }));
       }
     })();
     return () => { cancelled = true; };
@@ -115,22 +153,22 @@ function HostedSignIn({ onDone }: { onDone: () => void }) {
 
   return (
     <>
-      <h2 className="h2" style={{ margin: '18px 0 20px' }}>Confirm your sign-in</h2>
+      <h2 className="h2" style={{ margin: '18px 0 20px' }}>{t('onboarding.hosted.title')}</h2>
       {error ? (
         <>
           <div className="alert" style={{ marginBottom: 16 }}>{error}</div>
-          <button className="btn btn--solid" onClick={() => location.reload()}>Get a new code</button>
+          <button className="btn btn--solid" onClick={() => location.reload()}>{t('onboarding.hosted.newCode')}</button>
         </>
       ) : (
         <>
           <p className="prose" style={{ color: 'var(--ink-60)', fontSize: 15, margin: '0 0 20px' }}>
-            A tab just opened — sign in there and enter this code.
+            {t('onboarding.hosted.tabOpened')}
           </p>
           <div className="mono" style={{ fontSize: 22, letterSpacing: 2, marginBottom: 16, userSelect: 'all' }}>
             {code ?? '········'}
           </div>
           <div className="mono meta" style={{ marginBottom: 20 }}>{status}</div>
-          <button className="btn btn--ghost" onClick={() => window.open('https://example.com/verify', '_blank')}>Open the tab again</button>
+          <button className="btn btn--ghost" onClick={() => window.open('https://example.com/verify', '_blank')}>{t('onboarding.hosted.openAgain')}</button>
         </>
       )}
     </>
@@ -174,31 +212,31 @@ function KeyEntry({ onDone }: { onDone: () => void }) {
 
   return (
     <>
-      <h2 className="h2" style={{ margin: '18px 0 20px' }}>Your API key</h2>
+      <h2 className="h2" style={{ margin: '18px 0 20px' }}>{t('onboarding.key.title')}</h2>
       <div className="setting-row" style={{ borderTop: 'none' }}>
-        <span>Provider</span>
-        <select className="input" style={{ width: 180 }} value={provider} onChange={(e) => setProvider(e.target.value as 'openai' | 'gemini')} aria-label="Provider">
+        <span>{t('onboarding.key.provider')}</span>
+        <select className="input" style={{ width: 180 }} value={provider} onChange={(e) => setProvider(e.target.value as 'openai' | 'gemini')} aria-label={t('onboarding.key.provider')}>
           <option value="openai">OpenAI</option>
           <option value="gemini">Google Gemini</option>
         </select>
       </div>
       <div style={{ display: 'flex', gap: 8, margin: '12px 0 16px' }}>
-        <input className="input" type="password" aria-label="API key" value={key} onChange={(e) => { setKey(e.target.value); setVerified(false); }} placeholder="sk-…" />
+        <input className="input" type="password" aria-label={t('onboarding.key.keyAria')} value={key} onChange={(e) => { setKey(e.target.value); setVerified(false); }} placeholder="sk-…" />
         <button className="btn btn--outline" style={{ flex: 'none' }} disabled={testing || key.length < 8} onClick={() => void test()}>
-          {testing ? 'Testing…' : verified ? 'Works' : 'Test'}
+          {testing ? t('onboarding.key.testing') : verified ? t('onboarding.key.works') : t('onboarding.key.test')}
         </button>
       </div>
       {needsGeminiConfirm && (
         <>
           <label style={{ display: 'flex', gap: 9, alignItems: 'flex-start', marginBottom: 14, cursor: 'pointer' }}>
             <input type="checkbox" checked={billingConfirmed} onChange={(e) => setBillingConfirmed(e.target.checked)} style={{ marginTop: 3 }} />
-            <span>This is a billing-enabled Google Cloud project</span>
+            <span>{t('onboarding.key.billingConfirm')}</span>
           </label>
           {(warned || !billingConfirmed) && (
             <div className="alert" style={{ marginBottom: 20 }}>
-              <div className="lead" style={{ fontSize: 13, marginBottom: 6 }}>Free Gemini keys aren&rsquo;t private</div>
+              <div className="lead" style={{ fontSize: 13, marginBottom: 6 }}>{t('onboarding.key.geminiTitle')}</div>
               <p className="prose" style={{ color: 'var(--ink-60)', margin: 0 }}>
-                On Google&rsquo;s free tier, page content the agent reads may be used to train Google&rsquo;s models, and reviewers may read it. Use a billing-enabled project.
+                {t('onboarding.key.geminiBody')}
               </p>
             </div>
           )}
@@ -206,13 +244,13 @@ function KeyEntry({ onDone }: { onDone: () => void }) {
       )}
       {error && <div className="alert" style={{ marginBottom: 16 }}>{error}</div>}
       <div style={{ background: 'var(--wash)', borderRadius: 'var(--r-ctrl)', padding: '12px 13px', marginBottom: 20 }}>
-        <div className="lead" style={{ fontSize: 13, marginBottom: 6 }}>Where this is stored</div>
+        <div className="lead" style={{ fontSize: 13, marginBottom: 6 }}>{t('onboarding.key.storedTitle')}</div>
         <p className="prose" style={{ color: 'var(--ink-60)', margin: 0, fontSize: 13 }}>
-          Encrypted on this machine with Web Crypto and never sent anywhere except the provider you chose. Clearing browser data removes it.
+          {t('onboarding.key.storedBody')}
         </p>
       </div>
-      <button className="btn btn--solid" style={{ padding: '0 22px' }} onClick={cont}>Continue</button>
-      <button className="btn btn--ghost" style={{ marginLeft: 8 }} onClick={onDone}>Skip for now</button>
+      <button className="btn btn--solid" style={{ padding: '0 22px' }} onClick={cont}>{t('onboarding.continue')}</button>
+      <button className="btn btn--ghost" style={{ marginLeft: 8 }} onClick={onDone}>{t('onboarding.skip')}</button>
     </>
   );
 }
@@ -220,25 +258,25 @@ function KeyEntry({ onDone }: { onDone: () => void }) {
 function PermissionExplainer({ onNext }: { onNext: () => void }) {
   return (
     <>
-      <h2 className="h2" style={{ margin: '18px 0 24px' }}>Two things Chrome will ask you about</h2>
+      <h2 className="h2" style={{ margin: '18px 0 24px' }}>{t('onboarding.permissions.title')}</h2>
       <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 14, marginBottom: 22 }}>
-        <div className="lead" style={{ marginBottom: 8 }}>Site access</div>
+        <div className="lead" style={{ marginBottom: 8 }}>{t('onboarding.permissions.siteAccess')}</div>
         <p className="prose" style={{ color: 'var(--ink-60)', margin: 0 }}>
-          The agent needs permission for each site you use it on. You grant them one at a time, and you can revoke any of them later. We never ask for access to all sites.
+          {t('onboarding.permissions.siteAccessBody')}
         </p>
       </div>
       <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 14, marginBottom: 24 }}>
-        <div className="lead" style={{ marginBottom: 12 }}>The debugging banner</div>
+        <div className="lead" style={{ marginBottom: 12 }}>{t('onboarding.permissions.banner')}</div>
         <div style={{ background: 'var(--wash)', border: '1px solid var(--rule)', borderRadius: 'var(--r-ctrl)', padding: '9px 12px', display: 'flex', alignItems: 'center', gap: 9, marginBottom: 13 }}>
           <span aria-hidden>ℹ</span>
-          <span style={{ flex: 1 }}>Browser Agent started debugging this browser</span>
-          <span className="muted">Cancel</span>
+          <span style={{ flex: 1 }}>{t('onboarding.permissions.bannerText', { name: 'Browser Agent' })}</span>
+          <span className="muted">{t('onboarding.permissions.bannerCancel')}</span>
         </div>
         <p className="prose" style={{ color: 'var(--ink-60)', margin: 0 }}>
-          Chrome shows this bar whenever the agent is controlling a page. It&rsquo;s how Chrome tells you something has real control — we can&rsquo;t hide it, and you shouldn&rsquo;t want us to. It disappears when the run ends.
+          {t('onboarding.permissions.bannerBody')}
         </p>
       </div>
-      <button className="btn btn--solid" style={{ padding: '0 20px' }} onClick={onNext}>Makes sense</button>
+      <button className="btn btn--solid" style={{ padding: '0 20px' }} onClick={onNext}>{t('onboarding.permissions.ok')}</button>
     </>
   );
 }
@@ -262,30 +300,30 @@ function FirstSite({ onNext }: { onNext: () => void }) {
     try {
       origin = new URL(raw.startsWith('http') ? raw : `https://${raw}`).origin;
     } catch {
-      setError('That doesn&rsquo;t look like a site URL.');
+      setError(t('onboarding.site.badUrl'));
       return;
     }
     const pattern = `${origin}/*`;
     const r = await send<{ granted: boolean }>({ type: 'permissions:request', origin: pattern });
     if (r.granted) onNext();
-    else setError('Chrome turned that down. You can grant it later from an automation instead.');
+    else setError(t('onboarding.site.refused'));
   };
 
   return (
     <>
-      <h2 className="h2" style={{ margin: '18px 0 18px' }}>Which site first?</h2>
-      <input className="input" placeholder="https://" style={{ marginBottom: 12 }} aria-label="Site URL"
+      <h2 className="h2" style={{ margin: '18px 0 18px' }}>{t('onboarding.site.title')}</h2>
+      <input className="input" placeholder="https://" style={{ marginBottom: 12 }} aria-label={t('onboarding.site.urlAria')}
              value={site} onChange={(e) => { setSite(e.target.value); setUseCurrent(false); }} />
       {currentOrigin && (
         <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 20, cursor: 'pointer' }}>
           <input type="radio" name="site" checked={useCurrent} onChange={() => setUseCurrent(true)} />
           <span className="mono" style={{ fontSize: 12 }}>{currentOrigin.replace(/^https?:\/\//, '')}</span>
-          <span className="meta">(this tab)</span>
+          <span className="meta">{t('onboarding.site.thisTab')}</span>
         </label>
       )}
       {error && <div className="alert" style={{ marginBottom: 14 }}>{error}</div>}
-      <button className="btn btn--solid" style={{ padding: '0 20px' }} onClick={() => void grant()}>Grant access</button>
-      <button className="btn btn--ghost" style={{ marginLeft: 8 }} onClick={onNext}>Skip for now</button>
+      <button className="btn btn--solid" style={{ padding: '0 20px' }} onClick={() => void grant()}>{t('onboarding.site.grant')}</button>
+      <button className="btn btn--ghost" style={{ marginLeft: 8 }} onClick={onNext}>{t('onboarding.skip')}</button>
     </>
   );
 }
@@ -293,12 +331,12 @@ function FirstSite({ onNext }: { onNext: () => void }) {
 function Handoff() {
   return (
     <>
-      <h2 className="h2" style={{ margin: '18px 0 18px' }}>Ready</h2>
+      <h2 className="h2" style={{ margin: '18px 0 18px' }}>{t('onboarding.ready.title')}</h2>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 12px' }}>
-        Create your first automation, then run it whenever you like.
+        {t('onboarding.ready.body')}
       </p>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 24px' }}>
-        Start with something small and reversible — reading and summarising rather than submitting.
+        {t('onboarding.ready.tip')}
       </p>
       <button
         className="btn btn--solid" style={{ padding: '0 20px' }}
@@ -306,7 +344,7 @@ function Handoff() {
           void chrome.tabs.create({ url: chrome.runtime.getURL('tasks.html') + '#compose' });
           window.close();
         }}
-      >Create an automation</button>
+      >{t('onboarding.ready.create')}</button>
     </>
   );
 }

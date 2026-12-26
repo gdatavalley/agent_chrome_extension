@@ -2,6 +2,7 @@
 // the user pays in, and the summary figures across an automation's runs.
 // Pure — the Tasks tab, Settings › Runs and the tests all share one wording.
 import { isTerminal, type Gate, type Run, type Step } from './types';
+import { locale, t, tn } from '../i18n/core';
 
 // The loop writes this when the step cap stops a run (loop.ts).
 export const STEP_LIMIT_PREFIX = 'Stopped after ';
@@ -15,21 +16,21 @@ export function wasReplayed(run: Run): boolean {
 
 export function outcomeLabel(run: Run): string {
   switch (run.state) {
-    case 'complete': return wasReplayed(run) ? 'Completed, replayed' : 'Completed';
-    case 'stopped:stuck': return 'Stopped, stuck';
-    case 'stopped:user': return 'Stopped by you';
+    case 'complete': return wasReplayed(run) ? t('outcome.replayed') : t('outcome.completed');
+    case 'stopped:stuck': return t('outcome.stuck');
+    case 'stopped:user': return t('outcome.byUser');
     case 'stopped:cap':
-      if (run.error?.startsWith(STEP_LIMIT_PREFIX)) return 'Hit the step limit';
-      if (run.error === CREDIT_CAP_NOTE) return 'Hit the credit cap';
-      return 'Stopped, error';
-    case 'paused:gate': return 'Waiting for approval';
-    case 'paused:detached': return 'Paused, tab detached';
-    case 'paused:credits': return 'Paused, out of credits';
-    case 'paused:auth': return 'Paused, sign-in needed';
-    case 'paused:input': return 'Waiting on you';
+      if (run.error?.startsWith(STEP_LIMIT_PREFIX)) return t('outcome.stepLimit');
+      if (run.error === CREDIT_CAP_NOTE) return t('outcome.creditCap');
+      return t('outcome.error');
+    case 'paused:gate': return t('outcome.gate');
+    case 'paused:detached': return t('outcome.detached');
+    case 'paused:credits': return t('outcome.credits');
+    case 'paused:auth': return t('outcome.auth');
+    case 'paused:input': return t('outcome.input');
     case 'queued':
-      return run.error?.startsWith('no-access:') ? 'Blocked, needs site access' : 'Starting';
-    default: return 'Working';
+      return run.error?.startsWith('no-access:') ? t('outcome.blocked') : t('outcome.starting');
+    default: return t('outcome.working');
   }
 }
 
@@ -43,10 +44,23 @@ export function formatTokens(n: number): string {
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
+// Dollars in the reader's format: "$1.50" in English, "1,50 $" in German.
 export function formatUsd(usd: number): string {
-  if (usd === 0) return '$0';
-  if (usd < 0.01) return `$${usd.toFixed(4)}`;
-  return `$${usd.toFixed(2)}`;
+  if (usd === 0) return money(0, 0);
+  if (usd < 0.01) return money(usd, 4);
+  return money(usd, 2);
+}
+
+// Always two decimals: prices and the month's running total.
+export function formatUsdFixed(usd: number): string {
+  return money(usd, 2);
+}
+
+function money(usd: number, digits: number): string {
+  return usd.toLocaleString(locale(), {
+    style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol',
+    minimumFractionDigits: digits, maximumFractionDigits: digits,
+  });
 }
 
 // Cost in the unit the user pays in for that run: credits on hosted, tokens and
@@ -54,17 +68,17 @@ export function formatUsd(usd: number): string {
 export function costLabel(run: Run): string {
   const tokens = run.tokens ?? 0;
   switch (run.billing) {
-    case 'hosted': return `${run.creditsUsed.toLocaleString('en-US')} credits`;
-    case 'byok': return `${formatTokens(tokens)} tokens · ${formatUsd(run.costUsd ?? 0)}`;
-    case 'mock': return `${formatTokens(tokens)} tokens · mock`;
+    case 'hosted': return tn('cost.credits', run.creditsUsed);
+    case 'byok': return t('cost.byok', { tokens: formatTokens(tokens), usd: formatUsd(run.costUsd ?? 0) });
+    case 'mock': return t('cost.mock', { tokens: formatTokens(tokens) });
     default:
       // Runs recorded before billing was stored on the run.
-      return run.creditsUsed > 0 ? `${run.creditsUsed.toLocaleString('en-US')} credits` : '—';
+      return run.creditsUsed > 0 ? tn('cost.credits', run.creditsUsed) : '—';
   }
 }
 
 export function stepsLabel(run: Run): string {
-  return run.maxSteps > 0 ? `${run.stepCount} of ${run.maxSteps}` : String(run.stepCount);
+  return run.maxSteps > 0 ? t('count.stepsOfMax', { n: run.stepCount, max: run.maxSteps }) : String(run.stepCount);
 }
 
 function median(values: number[]): number | undefined {

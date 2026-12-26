@@ -2,15 +2,21 @@
 // back to the same columns (repair). Pure.
 import type { Candidate, CandidateField, FieldKind, LabelAnswer, PickedColumn, Recipe, RecipeField } from '../shared/types';
 import { KEY_MIN_FILL } from './health';
+import { locale, t, type Key } from '../i18n/core';
 
 export type { PickedColumn };
 
-const KIND_NAMES: Record<FieldKind, string> = {
-  text: 'Text', link: 'Link', image: 'Image', video: 'Video', date: 'Date', number: 'Number',
+// A column the model didn't name is called after its kind, in the reader's
+// language ("Text", "Bild"): the picker runs in the page, so that's the
+// language the user confirms it in.
+const KIND_KEYS: Record<FieldKind, Key> = {
+  text: 'ui.kind.text', link: 'ui.kind.link', image: 'ui.kind.image',
+  video: 'ui.kind.video', date: 'ui.kind.date', number: 'ui.kind.number',
 };
 
 export function defaultName(kind: FieldKind): string {
-  return KIND_NAMES[kind];
+  const name = t(KIND_KEYS[kind]);
+  return name.charAt(0).toLocaleUpperCase(locale()) + name.slice(1);
 }
 
 function cleanName(name: string, kind: FieldKind): string {

@@ -2,8 +2,15 @@
 // layout; when they do, the selectors keep "working" but return nothing, or
 // return blanks. These checks catch that before bad rows are saved.
 import type { Recipe, RecipeField } from '../shared/types';
+import { inEnglish, msg, type Key, type Msg, type Params } from '../i18n/core';
 
-export type Health = { ok: true } | { ok: false; reason: string };
+// reason is English (the model's history); reasonMsg is what screens show.
+export type Health = { ok: true } | { ok: false; reason: string; reasonMsg: Msg };
+
+function unhealthy(key: Key, params?: Params): Health {
+  const reasonMsg = msg(key, params);
+  return { ok: false, reason: inEnglish(reasonMsg), reasonMsg };
+}
 
 // A key column must be filled on nearly every item to be trusted.
 export const KEY_MIN_FILL = 0.9;
@@ -35,18 +42,18 @@ export function checkHealth(
   recipe: Pick<Recipe, 'fields' | 'keyField' | 'golden'>,
   rows: Array<Record<string, string>>,
 ): Health {
-  if (rows.length === 0) return { ok: false, reason: 'No items were found on the page.' };
+  if (rows.length === 0) return unhealthy('health.noItems');
   const fill = fillRates(rows, recipe.fields);
   if (recipe.keyField) {
     const key = recipe.fields.find((f) => f.id === recipe.keyField);
     if ((fill[recipe.keyField] ?? 0) < KEY_MIN_FILL) {
-      return { ok: false, reason: `The ${key?.name ?? 'key'} column is empty on most items.` };
+      return key ? unhealthy('health.keyEmpty', { column: key.name }) : unhealthy('health.keyEmptyUnnamed');
     }
   }
   for (const f of recipe.fields) {
     const was = recipe.golden.fill[f.id] ?? 0;
     if (was > 0 && (fill[f.id] ?? 0) < was * COLUMN_MIN_SHARE) {
-      return { ok: false, reason: `The ${f.name} column is mostly empty now.` };
+      return unhealthy('health.columnEmpty', { column: f.name });
     }
   }
   return { ok: true };

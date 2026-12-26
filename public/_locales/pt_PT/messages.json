@@ -1,0 +1,18 @@
+{
+  "extName": {
+    "message": "Browser Agent (dev)",
+    "description": "Product name; not translated until the name is final."
+  },
+  "extDescription": {
+    "message": "Um agente de IA que realiza tarefas no seu próprio navegador e mostra cada passo.",
+    "description": "Store and chrome://extensions description, 132 characters at most."
+  },
+  "actionTitle": {
+    "message": "Abrir Geral e automatizações",
+    "description": "Toolbar button tooltip."
+  },
+  "haltCommand": {
+    "message": "Parar o agente imediatamente",
+    "description": "Keyboard shortcut label in chrome://extensions/shortcuts."
+  }
+}

@@ -9,6 +9,7 @@ import { isSubmitControl } from './act';
 import type { IndexedElement } from './perceive';
 import type { AgentAction } from '../llm/schemas';
 import type { GateKind } from '../shared/types';
+import { msg, type Msg } from '../i18n/core';
 
 const GATE_PATTERNS: Array<{ kind: GateKind; re: RegExp; irreversible: boolean }> = [
   { kind: 'payment', re: /\b(pay|purchase|checkout|buy|order now|place order)\b/i, irreversible: true },
@@ -44,11 +45,9 @@ export async function readOnlyBlockReason(
   action: AgentAction,
   el: IndexedElement | undefined,
   submitCheck: (el: IndexedElement) => Promise<boolean>,
-): Promise<string | null> {
-  if (action.action === 'type') return 'typing is blocked in read-only mode';
-  if (action.action === 'click' && el && (await submitCheck(el))) {
-    return 'submit controls are blocked in read-only mode';
-  }
+): Promise<Msg | null> {
+  if (action.action === 'type') return msg('log.noTyping');
+  if (action.action === 'click' && el && (await submitCheck(el))) return msg('log.noSubmit');
   return null;
 }
 

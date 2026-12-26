@@ -11,12 +11,15 @@ import { PickerBox, pendingPicker, usePicker } from '../../src/ui/ColumnPicker';
 import type { Segment } from '../../src/ui/segments';
 import { send } from '../../src/shared/messages';
 import { displayOrigin } from '../../src/shared/origins';
-import { costLabel, formatTokens } from '../../src/shared/run-stats';
+import { costLabel, formatTokens, formatUsdFixed } from '../../src/shared/run-stats';
 import { DEFAULT_COLLECT_LIMITS } from '../../src/collect/dedupe';
 import { conversationUsage, formatTokens as formatLimitTokens, type ConversationUsage } from '../../src/collect/limit';
-import { dateLabel, exportFileName, toCsv } from '../../src/collect/export';
+import { csvDelimiter, dateLabel, exportFileName, toCsv } from '../../src/collect/export';
+import { formatNumber, language, t, tn } from '../../src/i18n/core';
+import { errorText, gateApproveText, gateDetailText, noteText, outcomeText } from '../../src/i18n/log';
+import { rich } from '../../src/i18n/rich';
 import { getSetting } from '../../src/memory/db';
-import { COLLECT_INFO_GENERAL, InfoButton } from '../../src/ui/InfoButton';
+import { collectInfoGeneral, InfoButton } from '../../src/ui/InfoButton';
 import {
   DEFAULT_GUARDRAILS, conversationLimit, isTerminal,
   type DataRow, type Dataset, type Gate, type GuardrailDefaults, type Run, type Step,
@@ -62,7 +65,7 @@ export function App() {
     return (
       <div className="panel" style={{ minHeight: '100vh', border: 'none', borderRadius: 0 }}>
         <div className="panel__body">
-          <p className="prose" style={{ color: 'var(--ink-60)' }}>No run to show yet.</p>
+          <p className="prose" style={{ color: 'var(--ink-60)' }}>{t('panel.noRun')}</p>
         </div>
       </div>
     );
@@ -78,14 +81,8 @@ export function App() {
   return (
     <div className="panel" style={{ minHeight: '100vh', border: 'none', borderRadius: 0 }}>
       <div className="panel__header">
-        <span className="panel__title">{run.setup ? 'Setting up the columns' : run.taskTitle}</span>
-        <a
-          href={chrome.runtime.getURL('options.html')}
-          target="_blank"
-          rel="noreferrer"
-          aria-label="Settings"
-          style={{ color: 'var(--ink-60)', textDecoration: 'none', fontSize: 16 }}
-        >⚙</a>
+        <span className="panel__title">{run.setup ? t('panel.setup.title') : run.taskTitle}</span>
+        <SettingsLink />
       </div>
       <div className="panel__body">
         {run.error?.startsWith('no-access:') ? (
@@ -106,7 +103,7 @@ function Body({ run, steps, gate }: { run: Run; steps: Step[]; gate?: Gate }) {
     case 'queued':
       return (
         <>
-          {run.state !== 'running' && <div className="lead" style={{ marginBottom: 18 }}>Reading the page…</div>}
+          {run.state !== 'running' && <div className="lead" style={{ marginBottom: 18 }}>{t('panel.reading')}</div>}
           <Ledger steps={steps} activeN={run.stepCount} scroll />
           {gate && <ConfirmGate gate={gate} />}
         </>
@@ -140,7 +137,7 @@ function Body({ run, steps, gate }: { run: Run; steps: Step[]; gate?: Gate }) {
       return (
         <>
           <Ledger steps={steps} activeN={run.stepCount} scroll />
-          <div className="lead" style={{ marginTop: 12 }}>Working on it…</div>
+          <div className="lead" style={{ marginTop: 12 }}>{t('panel.working')}</div>
         </>
       );
     case 'stopped:stuck':
@@ -151,8 +148,8 @@ function Body({ run, steps, gate }: { run: Run; steps: Step[]; gate?: Gate }) {
       return (
         <>
           <Ledger steps={steps} activeN={run.stepCount} scroll />
-          <div className="lead" style={{ margin: '12px 0 8px' }}>Stopped after {stepsLabel(run.stepCount)}</div>
-          {run.error && <p className="prose" style={{ color: 'var(--ink-60)', margin: 0 }}>{run.error}</p>}
+          <div className="lead" style={{ margin: '12px 0 8px' }}>{t('panel.stoppedAfter', { steps: stepsLabel(run.stepCount) })}</div>
+          {run.error && <p className="prose" style={{ color: 'var(--ink-60)', margin: 0 }}>{errorText(run)}</p>}
         </>
       );
   }
@@ -164,7 +161,7 @@ function Body({ run, steps, gate }: { run: Run; steps: Step[]; gate?: Gate }) {
 // footer, where Stop is while a run works.
 
 function PickerPanel({ run, steps, step }: { run: Run; steps: Step[]; step: Step }) {
-  const task = useLiveQuery(() => db.tasks.get(run.taskId).then((t) => t ?? null), [run.taskId]);
+  const task = useLiveQuery(() => db.tasks.get(run.taskId).then((found) => found ?? null), [run.taskId]);
   if (task === undefined) return null; // loading: the cap starts from the saved one
   return <PickerPanelBody run={run} steps={steps} step={step} maxNew={task?.collect?.maxNewPerRun ?? DEFAULT_COLLECT_LIMITS.maxNew} draft={task?.draft === true} />;
 }
@@ -177,18 +174,12 @@ function PickerPanelBody({
   return (
     <div className="panel" style={{ minHeight: '100vh', border: 'none', borderRadius: 0 }}>
       <div className="panel__header">
-        <span className="panel__title">{run.setup ? 'Setting up the columns' : run.taskTitle}</span>
-        <a
-          href={chrome.runtime.getURL('options.html')}
-          target="_blank"
-          rel="noreferrer"
-          aria-label="Settings"
-          style={{ color: 'var(--ink-60)', textDecoration: 'none', fontSize: 16 }}
-        >⚙</a>
+        <span className="panel__title">{run.setup ? t('panel.setup.title') : run.taskTitle}</span>
+        <SettingsLink />
       </div>
       <div className="mono meta" style={{ padding: '12px 16px', borderBottom: '1px solid var(--rule)', color: 'var(--ink-60)', lineHeight: 1.7 }}>
         <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{page}</div>
-        <div>read only {run.readOnly ? 'on' : 'off'} / {draft ? 'nothing saved yet' : 'nothing changes until you confirm'}</div>
+        <div>{readOnlyText(run)} / {t(draft ? 'panel.setup.nothingSaved' : 'panel.setup.untilConfirm')}</div>
       </div>
       <div className="panel__body">
         <Ledger steps={steps.filter((s) => s.id !== step.id)} activeN={run.stepCount} />
@@ -196,11 +187,11 @@ function PickerPanelBody({
       </div>
       <div className="panel__footer" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <button className="btn btn--solid btn--block" disabled={m.busy || m.kept === 0} onClick={m.confirm}>
-          Confirm {m.kept} {m.kept === 1 ? 'column' : 'columns'}
+          {tn('ui.picker.confirm', m.kept)}
         </button>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-          <button className="btn btn--ghost" style={{ padding: 0 }} disabled={m.busy} onClick={m.cancel}>Cancel setup</button>
-          <span className="mono meta" style={{ whiteSpace: 'pre' }}>{`${run.stepCount} ${run.stepCount === 1 ? 'step' : 'steps'}  ${costLabel(run)}`}</span>
+          <button className="btn btn--ghost" style={{ padding: 0 }} disabled={m.busy} onClick={m.cancel}>{t('panel.setup.cancel')}</button>
+          <span className="mono meta" style={{ whiteSpace: 'pre' }}>{`${stepsLabel(run.stepCount)}  ${costLabel(run)}`}</span>
         </div>
       </div>
     </div>
@@ -222,7 +213,7 @@ function NewRows({ run }: { run: Run }) {
   const [lead, main] = previewColumns(data.table, data.rows);
   return (
     <div style={{ marginTop: 16, borderTop: '1px solid var(--rule)', paddingTop: 12 }}>
-      <div className="mono meta" style={{ color: 'var(--ink-60)', marginBottom: 8 }}>new in this run</div>
+      <div className="mono meta" style={{ color: 'var(--ink-60)', marginBottom: 8 }}>{t('panel.newRows')}</div>
       {data.rows.map((r: DataRow, i) => (
         <div key={r.id} style={{
           display: 'flex', gap: 10, padding: '8px 0', borderTop: '1px solid var(--rule)',
@@ -254,20 +245,20 @@ function previewColumns(table: Dataset, rows: DataRow[]): [string | undefined, s
 function DetachedNotice({ run }: { run: Run }) {
   return (
     <>
-      <div className="lead" style={{ marginBottom: 12 }}>Paused</div>
+      <div className="lead" style={{ marginBottom: 12 }}>{t('panel.paused')}</div>
       <div className="alert" style={{ marginBottom: 18 }}>
         <p style={{ margin: 0, lineHeight: 1.55 }}>
-          {run.detachReason === 'replaced_with_devtools'
-            ? 'DevTools took over this tab, so the agent lost control.'
+          {t(run.detachReason === 'replaced_with_devtools'
+            ? 'panel.detached.devtools'
             : run.detachReason === 'target_closed'
-              ? 'The tab was closed, so the agent lost control.'
-              : 'The debugging bar was dismissed, so the agent lost control.'}
-          {' '}Nothing was lost — it can pick up from step {run.stepCount}.
+              ? 'panel.detached.closed'
+              : 'panel.detached.dismissed')}
+          {' '}{t('panel.detached.nothingLost', { n: run.stepCount })}
         </p>
       </div>
       <div style={{ display: 'flex', gap: 8 }}>
-        <button className="btn btn--solid" onClick={() => void send({ type: 'run:resume', runId: run.id })}>Resume</button>
-        <button className="btn btn--outline" onClick={() => void send({ type: 'run:stop', runId: run.id })}>Stop</button>
+        <button className="btn btn--solid" onClick={() => void send({ type: 'run:resume', runId: run.id })}>{t('panel.resume')}</button>
+        <button className="btn btn--outline" onClick={() => void send({ type: 'run:stop', runId: run.id })}>{t('panel.stop')}</button>
       </div>
     </>
   );
@@ -276,11 +267,11 @@ function DetachedNotice({ run }: { run: Run }) {
 function SignInNotice({ run }: { run: Run }) {
   return (
     <>
-      <div className="lead" style={{ marginBottom: 12 }}>Sign-in needed</div>
+      <div className="lead" style={{ marginBottom: 12 }}>{t('panel.signIn.title')}</div>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 16px' }}>
-        Your session expired. The run is paused at step {run.stepCount} and resumes once you sign in again.
+        {t('panel.signIn.body', { n: run.stepCount })}
       </p>
-      <a className="btn btn--solid" href={chrome.runtime.getURL('options.html') + '#account'} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>Sign in</a>
+      <a className="btn btn--solid" href={chrome.runtime.getURL('options.html') + '#account'} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>{t('panel.signIn.button')}</a>
     </>
   );
 }
@@ -297,7 +288,7 @@ function useConversationLimit(): number {
 }
 
 function GeneralPanel({ run, steps, gate }: { run: Run; steps: Step[]; gate?: Gate }) {
-  const sites = run.origins.length > 0 ? run.origins.map(displayOrigin).join('  ') : 'no approved sites yet';
+  const sites = run.origins.length > 0 ? run.origins.map(displayOrigin).join('  ') : t('panel.general.noSites');
   const limit = useConversationLimit();
   const usage = conversationUsage(run.tokens, limit);
   // The column picker sits in the conversation, in place of its ledger row.
@@ -308,25 +299,19 @@ function GeneralPanel({ run, steps, gate }: { run: Run; steps: Step[]; gate?: Ga
     <div className="panel" style={{ minHeight: '100vh', border: 'none', borderRadius: 0 }}>
       <div className="panel__header">
         <span style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <span className="panel__title">General</span>
-          {run.archived && <span className="pill">Archived</span>}
+          <span className="panel__title">{t('panel.general.title')}</span>
+          {run.archived && <span className="pill">{t('panel.general.archived')}</span>}
         </span>
-        <a
-          href={chrome.runtime.getURL('options.html')}
-          target="_blank"
-          rel="noreferrer"
-          aria-label="Settings"
-          style={{ color: 'var(--ink-60)', textDecoration: 'none', fontSize: 16 }}
-        >⚙</a>
+        <SettingsLink />
       </div>
       <div className="mono meta" style={{ padding: '12px 16px', borderBottom: '1px solid var(--rule)', color: 'var(--ink-60)', lineHeight: 1.7 }}>
-        <div style={{ whiteSpace: 'pre-wrap' }}>can use  {sites}</div>
-        <div>read only {run.readOnly ? 'on' : 'off'} / no step limit / {run.collect ? 'collect data on' : 'approvals on'}</div>
+        <div style={{ whiteSpace: 'pre-wrap' }}>{t('panel.general.canUse', { sites })}</div>
+        <div>{readOnlyText(run)} / {t('panel.general.noStepLimit')} / {t(run.collect ? 'panel.general.collectOn' : 'panel.general.approvalsOn')}</div>
         {usage.warn ? (
           <>
             <div
               role="meter"
-              aria-label="Tokens used"
+              aria-label={t('panel.general.tokensUsed')}
               aria-valuemin={0}
               aria-valuemax={limit}
               aria-valuenow={usage.used}
@@ -334,10 +319,10 @@ function GeneralPanel({ run, steps, gate }: { run: Run; steps: Step[]; gate?: Ga
             >
               <div style={{ width: `${usage.fraction * 100}%`, height: '100%', background: 'var(--ink)' }} />
             </div>
-            <div style={{ marginTop: 4, color: 'var(--ink)' }}>{limitTokens(usage.used)} of {limitTokens(limit)} tokens</div>
+            <div style={{ marginTop: 4, color: 'var(--ink)' }}>{t('panel.general.tokens', { used: limitTokens(usage.used), limit: limitTokens(limit) })}</div>
           </>
         ) : (
-          <div>{limitTokens(usage.used)} of {limitTokens(limit)} tokens</div>
+          <div>{t('panel.general.tokens', { used: limitTokens(usage.used), limit: limitTokens(limit) })}</div>
         )}
       </div>
       <div className="panel__body">
@@ -380,21 +365,21 @@ function AfterDone({ run, done, segment }: { run: Run; done: Step; segment: Segm
   const since = segment.instruction?.ts ?? run.startedAt;
   const tasksUrl = chrome.runtime.getURL('tasks.html');
   const save = done.id != null && (
-    <a href={tasksUrl + `#compose-from/${run.id}/${done.id}`} target="_blank" rel="noreferrer">Save as automation</a>
+    <a href={tasksUrl + `#compose-from/${run.id}/${done.id}`} target="_blank" rel="noreferrer">{t('panel.done.saveAsAutomation')}</a>
   );
   return (
     <>
       <div className="mono meta" style={{ marginTop: 4, color: 'var(--ink-60)', whiteSpace: 'pre' }}>
-        {`${actions} step${actions === 1 ? '' : 's'}  ${duration(since, done.ts)}`}
-        {done.tokens != null ? `  ${formatTokens(done.tokens)} tokens` : ''}
+        {`${stepsLabel(actions)}  ${duration(since, done.ts)}`}
+        {done.tokens != null ? `  ${t('count.tokens', { n: formatTokens(done.tokens) })}` : ''}
       </div>
       {done.datasetId ? (
         <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 6 }}>
-          <a href={tasksUrl + `#data/${encodeURIComponent(done.datasetId)}`} target="_blank" rel="noreferrer">View data</a>
+          <a href={tasksUrl + `#data/${encodeURIComponent(done.datasetId)}`} target="_blank" rel="noreferrer">{t('panel.viewData')}</a>
           <button
             style={{ background: 'none', border: 0, padding: 0, color: 'var(--ink)', font: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}
             onClick={() => void downloadCsv(done.datasetId!).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))}
-          >Download CSV</button>
+          >{t('panel.done.downloadCsv')}</button>
           {save}
         </div>
       ) : (
@@ -410,9 +395,9 @@ async function downloadCsv(datasetId: string): Promise<void> {
     db.datasets.get(datasetId),
     db.rows.where('datasetId').equals(datasetId).toArray(),
   ]);
-  if (!table) throw new Error('That table no longer exists.');
+  if (!table) throw new Error(t('panel.done.tableGone'));
   rows.sort((a, b) => b.collectedAt - a.collectedAt || (a.id ?? 0) - (b.id ?? 0));
-  const url = URL.createObjectURL(new Blob([toCsv(table.columns, rows)], { type: 'text/csv;charset=utf-8' }));
+  const url = URL.createObjectURL(new Blob([toCsv(table.columns, rows, csvDelimiter(language()))], { type: 'text/csv;charset=utf-8' }));
   const a = document.createElement('a');
   a.href = url;
   a.download = exportFileName(table.title, 'csv');
@@ -426,9 +411,7 @@ function GeneralStatus({ run, picking }: { run: Run; picking: boolean }) {
   const line = (text: string) => <p className="prose" style={{ color: 'var(--ink-60)', margin: '12px 0 0' }}>{text}</p>;
   switch (run.state) {
     case 'paused:input':
-      return picking
-        ? line(`Paused at step ${run.stepCount}. Nothing is saved until you confirm, or say below what to change.`)
-        : line(`Paused at step ${run.stepCount}. Nothing is lost: it carries on from there when you answer, and leaves the tab alone until then.`);
+      return line(t(picking ? 'panel.status.picking' : 'panel.status.waiting', { n: run.stepCount }));
     case 'paused:detached':
       return <div style={{ marginTop: 16 }}><DetachedNotice run={run} /></div>;
     case 'paused:credits':
@@ -436,11 +419,11 @@ function GeneralStatus({ run, picking }: { run: Run; picking: boolean }) {
     case 'paused:auth':
       return <div style={{ marginTop: 16 }}><SignInNotice run={run} /></div>;
     case 'stopped:user':
-      return line(`Stopped at step ${run.stepCount}. Send another instruction to carry on.`);
+      return line(t('panel.status.stopped', { n: run.stepCount }));
     case 'stopped:stuck':
-      return line("Couldn't make progress. Rephrase it, or say what to try, below.");
+      return line(t('panel.status.stuck'));
     case 'stopped:cap':
-      return run.error ? line(run.error) : null;
+      return run.error ? line(errorText(run)) : null;
     default:
       return null;
   }
@@ -461,12 +444,12 @@ function Composer({ run, usage }: { run: Run; usage: ConversationUsage }) {
   const collect = run.collect === true;
 
   const submit = async () => {
-    const t = text.trim();
-    if (!t || sending) return;
+    const instruction = text.trim();
+    if (!instruction || sending) return;
     setError(null);
     setSending(true);
     try {
-      await send({ type: 'general:send', runId: run.id, text: t });
+      await send({ type: 'general:send', runId: run.id, text: instruction });
       setText('');
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -482,14 +465,15 @@ function Composer({ run, usage }: { run: Run; usage: ConversationUsage }) {
   };
 
   const meta = working
-    ? `step ${run.stepCount}  ${costLabel(run)}`
-    : `${run.stepCount} step${run.stepCount === 1 ? '' : 's'}  ${costLabel(run)}`;
+    ? `${t('panel.stepN', { n: run.stepCount })}  ${costLabel(run)}`
+    : `${stepsLabel(run.stepCount)}  ${costLabel(run)}`;
+  const prompt = t(waiting ? 'panel.composer.answer' : working ? 'panel.composer.changeCourse' : 'panel.composer.another');
 
   return (
     <div className="panel__footer" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       {usage.warn && !usage.over && (
         <div role="status" style={{ borderLeft: '2px solid var(--ink)', background: 'var(--wash)', padding: '10px 12px', fontSize: 12, lineHeight: 1.6 }}>
-          This conversation has used {limitTokens(usage.used)} of its {limitTokens(usage.limit)} tokens. At {limitTokens(usage.limit)} it&rsquo;s archived and you start a new one. Each step resends the conversation so far, so a new one also costs less.
+          {t('panel.composer.limitWarning', { used: limitTokens(usage.used), limit: limitTokens(usage.limit) })}
         </div>
       )}
       {error && <div className="alert">{error}</div>}
@@ -498,12 +482,12 @@ function Composer({ run, usage }: { run: Run; usage: ConversationUsage }) {
         outline: waiting ? '2px solid var(--ink)' : undefined, outlineOffset: 2,
         borderRadius: 'var(--r-ctrl)', padding: '8px 10px', display: 'flex', alignItems: 'flex-end', gap: 8,
       }}>
-        <label htmlFor="add" className="sr-only">{waiting ? 'Answer, or give a new instruction' : 'Add an instruction'}</label>
+        <label htmlFor="add" className="sr-only">{t(waiting ? 'panel.composer.answer' : 'panel.composer.add')}</label>
         <textarea
           id="add"
           rows={2}
           value={text}
-          placeholder={waiting ? 'Answer, or give a new instruction' : working ? 'Add to the instruction, or change course' : 'Give another instruction'}
+          placeholder={prompt}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -514,30 +498,30 @@ function Composer({ run, usage }: { run: Run; usage: ConversationUsage }) {
           style={{ flex: 1, minWidth: 0, background: 'transparent', border: 0, outline: 'none', color: 'var(--ink)', font: 'inherit', lineHeight: 1.5, resize: 'none', padding: 0 }}
         />
         {working && (
-          <button className="btn btn--outline" style={{ height: 28, padding: '0 10px', flex: 'none' }} disabled={sending} onClick={() => void submit()}>Send</button>
+          <button className="btn btn--outline" style={{ height: 28, padding: '0 10px', flex: 'none' }} disabled={sending} onClick={() => void submit()}>{t('panel.composer.send')}</button>
         )}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <button
           className={`toggle${collect ? ' toggle--on' : ''}`}
           aria-pressed={collect}
-          aria-label={`Collect data, ${collect ? 'on' : 'off'}`}
+          aria-label={t(collect ? 'panel.collect.ariaOn' : 'panel.collect.ariaOff')}
           onClick={toggleCollect}
           style={{ border: 'none' }}
         ><span className="toggle__knob" /></button>
-        <span>Collect data — {collect ? 'on' : 'off'}</span>
-        <InfoButton open={info} label="What Collect data does" onClick={() => setInfo(!info)} />
+        <span>{t(collect ? 'panel.collect.on' : 'panel.collect.off')}</span>
+        <InfoButton open={info} label={t('panel.collect.infoLabel')} onClick={() => setInfo(!info)} />
       </div>
-      {info && <p className="meta" style={{ margin: 0, color: 'var(--ink-60)', lineHeight: 1.6 }}>{COLLECT_INFO_GENERAL}</p>}
+      {info && <p className="meta" style={{ margin: 0, color: 'var(--ink-60)', lineHeight: 1.6 }}>{collectInfoGeneral()}</p>}
       {working ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <button className="btn btn--solid" style={{ flex: 1 }} onClick={() => void send({ type: 'run:stop', runId: run.id })}>Stop</button>
+          <button className="btn btn--solid" style={{ flex: 1 }} onClick={() => void send({ type: 'run:stop', runId: run.id })}>{t('panel.stop')}</button>
           <span className="mono meta" style={{ flex: 'none', whiteSpace: 'pre' }}>{meta}</span>
         </div>
       ) : (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <span className="mono meta" style={{ whiteSpace: 'pre' }}>{meta}</span>
-          <button className="btn btn--solid" style={{ padding: '0 16px' }} disabled={sending} onClick={() => void submit()}>Send</button>
+          <button className="btn btn--solid" style={{ padding: '0 16px' }} disabled={sending} onClick={() => void submit()}>{t('panel.composer.send')}</button>
         </div>
       )}
     </div>
@@ -551,12 +535,12 @@ function ArchivedFooter({ run }: { run: Run }) {
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const start = async () => {
-    const t = text.trim();
-    if (!t || sending) return;
+    const instruction = text.trim();
+    if (!instruction || sending) return;
     setError(null);
     setSending(true);
     try {
-      const out = await send<{ runId: string }>({ type: 'general:start', instruction: t, readOnly: run.readOnly, collect: run.collect === true });
+      const out = await send<{ runId: string }>({ type: 'general:start', instruction, readOnly: run.readOnly, collect: run.collect === true });
       await send({ type: 'panel:watch', runId: out.runId });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -566,15 +550,15 @@ function ArchivedFooter({ run }: { run: Run }) {
   };
   return (
     <div className="panel__footer" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <p style={{ margin: 0, color: 'var(--ink-60)' }}>You can still read this conversation and download its data, but not send to it.</p>
+      <p style={{ margin: 0, color: 'var(--ink-60)' }}>{t('panel.archived.note')}</p>
       {error && <div className="alert">{error}</div>}
       <div style={{ border: '1px solid var(--rule)', borderRadius: 'var(--r-ctrl)', padding: '8px 10px' }}>
-        <label htmlFor="new-conversation" className="sr-only">Start a new conversation</label>
+        <label htmlFor="new-conversation" className="sr-only">{t('panel.archived.newConversation')}</label>
         <textarea
           id="new-conversation"
           rows={2}
           value={text}
-          placeholder="Start a new conversation"
+          placeholder={t('panel.archived.newConversation')}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -586,15 +570,15 @@ function ArchivedFooter({ run }: { run: Run }) {
         />
       </div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <span style={{ fontSize: 12, color: 'var(--ink-60)' }}>Same sites and settings, without this history.</span>
-        <button className="btn btn--solid" style={{ padding: '0 16px', flex: 'none' }} disabled={sending} onClick={() => void start()}>Start</button>
+        <span style={{ fontSize: 12, color: 'var(--ink-60)' }}>{t('panel.archived.sameSettings')}</span>
+        <button className="btn btn--solid" style={{ padding: '0 16px', flex: 'none' }} disabled={sending} onClick={() => void start()}>{t('panel.archived.start')}</button>
       </div>
     </div>
   );
 }
 
 // Confirm gate (UI §9.3): inline in the ledger, role=alertdialog, names the
-// literal element, --alarm rule + "This can't be undone.", outcome-named
+// literal element, a --paper rule (no red) + "This can't be undone.", outcome-named
 // buttons, no timeout, no default action. Enforced in code — this UI only
 // renders what loop.ts already decided.
 function ConfirmGate({ gate }: { gate: Gate }) {
@@ -605,18 +589,19 @@ function ConfirmGate({ gate }: { gate: Gate }) {
   const resolve = (approved: boolean) => void send({ type: 'gate:resolve', gateId: gate.id, approved });
 
   return (
-    <div className="gate" role="alertdialog" aria-label="Needs your approval" ref={ref}>
+    <div className="gate" role="alertdialog" aria-label={t('panel.gate.title')} ref={ref}>
       <div className="gate__title">
         <span aria-hidden>⚠</span>
-        <span>Needs your approval</span>
+        <span>{t('panel.gate.title')}</span>
       </div>
-      <div className="gate__detail">{gate.detail}</div>
+      <div className="gate__detail">{gateDetailText(gate)}</div>
       <div className="gate__ref">{gate.ref}</div>
-      {gate.irreversible && <div className="gate__detail" style={{ marginBottom: 0 }}>This can&rsquo;t be undone.</div>}
+      {gate.irreversible && <div className="gate__detail" style={{ marginBottom: 0 }}>{t('panel.gate.irreversible')}</div>}
       <div className="gate__rule" />
       <div className="gate__actions">
-        <button className="btn btn--outline" style={{ flex: 1 }} onClick={() => resolve(true)}>{gate.approveLabel}</button>
-        <button className="btn btn--ghost" style={{ flex: 1 }} onClick={() => resolve(false)}>{gate.stopLabel}</button>
+        <button className="btn btn--outline" style={{ flex: 1 }} onClick={() => resolve(true)}>{gateApproveText(gate)}</button>
+        {/* The loop always stores "Stop here"; anything else shows as stored. */}
+        <button className="btn btn--ghost" style={{ flex: 1 }} onClick={() => resolve(false)}>{gate.stopLabel === 'Stop here' ? t('panel.gate.stop') : gate.stopLabel}</button>
       </div>
     </div>
   );
@@ -627,18 +612,18 @@ function Stuck({ run, steps }: { run: Run; steps: Step[] }) {
   return (
     <>
       <Ledger steps={steps} activeN={run.stepCount} scroll />
-      <div className="lead" style={{ margin: '14px 0' }}>Stopped after {stepsLabel(run.stepCount)}</div>
-      <div className="meta" style={{ marginBottom: 7 }}>What I tried</div>
+      <div className="lead" style={{ margin: '14px 0' }}>{t('panel.stoppedAfter', { steps: stepsLabel(run.stepCount) })}</div>
+      <div className="meta" style={{ marginBottom: 7 }}>{t('panel.stuck.tried')}</div>
       <div style={{ borderLeft: '2px solid var(--rule)', paddingLeft: 10, color: 'var(--ink-60)', lineHeight: 1.55, marginBottom: 16 }}>
-        {last?.note ?? 'Looked for the element the task needs'}<br />
-        Waited and retried
+        {last?.note != null ? noteText(last) : t('panel.stuck.triedDefault')}<br />
+        {t('panel.stuck.retried')}
       </div>
-      <div className="meta" style={{ marginBottom: 7 }}>What would help</div>
-      <div style={{ lineHeight: 1.55, marginBottom: 18 }}>Show me where to click, or describe it differently.</div>
+      <div className="meta" style={{ marginBottom: 7 }}>{t('panel.stuck.help')}</div>
+      <div style={{ lineHeight: 1.55, marginBottom: 18 }}>{t('panel.stuck.helpText')}</div>
       <div style={{ display: 'flex', gap: 7 }}>
-        <button className="btn btn--solid" onClick={() => void send({ type: 'run:show-me', runId: run.id }).catch(() => {})}>Show me</button>
-        <button className="btn btn--outline" onClick={() => void send({ type: 'run:resume', runId: run.id }).catch(() => {})}>Rephrase</button>
-        <button className="btn btn--ghost" onClick={() => window.close()}>Done</button>
+        <button className="btn btn--solid" onClick={() => void send({ type: 'run:show-me', runId: run.id }).catch(() => {})}>{t('panel.stuck.showMe')}</button>
+        <button className="btn btn--outline" onClick={() => void send({ type: 'run:resume', runId: run.id }).catch(() => {})}>{t('panel.stuck.rephrase')}</button>
+        <button className="btn btn--ghost" onClick={() => window.close()}>{t('panel.done')}</button>
       </div>
     </>
   );
@@ -647,23 +632,23 @@ function Stuck({ run, steps }: { run: Run; steps: Step[] }) {
 function OutOfCredits({ run }: { run: Run }) {
   return (
     <>
-      <div className="lead" style={{ marginBottom: 12 }}>You&rsquo;re out of credits</div>
+      <div className="lead" style={{ marginBottom: 12 }}>{t('panel.credits.title')}</div>
       <p style={{ color: 'var(--ink-60)', lineHeight: 1.55, margin: '0 0 16px' }}>
-        This run stopped at step {run.stepCount}. Nothing was lost — it resumes from there once you top up.
+        {t('panel.credits.body', { n: run.stepCount })}
       </p>
       <a className="btn btn--solid btn--block" style={{ marginBottom: 8, textDecoration: 'none' }}
-         href={chrome.runtime.getURL('options.html') + '#spending'} target="_blank" rel="noreferrer">Top up — 3,000 for $5</a>
+         href={chrome.runtime.getURL('options.html') + '#spending'} target="_blank" rel="noreferrer">{t('panel.credits.topUp', { credits: formatNumber(3000), price: '$5' })}</a>
       <a className="btn btn--outline btn--block" style={{ marginBottom: 16, textDecoration: 'none' }}
-         href={chrome.runtime.getURL('options.html') + '#spending'} target="_blank" rel="noreferrer">Upgrade to Pro — 14,000/mo</a>
+         href={chrome.runtime.getURL('options.html') + '#spending'} target="_blank" rel="noreferrer">{t('panel.credits.upgrade', { credits: formatNumber(14000) })}</a>
       <p style={{ color: 'var(--ink-60)', lineHeight: 1.55, margin: 0, paddingTop: 14, borderTop: '1px solid var(--rule)' }}>
-        Or <b style={{ color: 'var(--ink)', fontWeight: 500 }}>use your own API key</b> and run without credits.
+        {rich('panel.credits.ownKey', { b: (chunk) => <b style={{ color: 'var(--ink)', fontWeight: 500 }}>{chunk}</b> })}
       </p>
     </>
   );
 }
 
 function Complete({ run }: { run: Run }) {
-  const task = useLiveQuery(() => db.tasks.get(run.taskId).then((t) => t ?? null), [run.taskId]);
+  const task = useLiveQuery(() => db.tasks.get(run.taskId).then((found) => found ?? null), [run.taskId]);
   const [notice, setNotice] = useState<string | null>(null);
   const log = chrome.runtime.getURL('tasks.html') + `#automation/${run.taskId}/run/${run.id}`;
   const again = async () => {
@@ -679,15 +664,15 @@ function Complete({ run }: { run: Run }) {
     <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
         <span aria-hidden>✓</span>
-        <span className="lead">Done</span>
+        <span className="lead">{t('panel.done')}</span>
       </div>
-      {run.outcome && <p style={{ lineHeight: 1.55, margin: '0 0 10px' }}>{run.outcome}</p>}
+      {run.outcome && <p style={{ lineHeight: 1.55, margin: '0 0 10px' }}>{outcomeText(run)}</p>}
       <div className="mono meta" style={{ color: 'var(--ink-60)', marginBottom: 14 }}>
         {stepsLabel(run.stepCount)} · {duration(run.startedAt, run.endedAt)} · {costLabel(run)}
       </div>
       {task?.draft && (
         <div className="alert" style={{ marginBottom: 14 }}>
-          The automation isn&rsquo;t saved yet. Go back to the New automation tab and click Save.
+          {t('panel.complete.notSaved')}
         </div>
       )}
       {run.collected && <NewRows run={run} />}
@@ -695,14 +680,14 @@ function Complete({ run }: { run: Run }) {
       {run.collected && task ? (
         <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
           <a className="btn btn--solid" style={{ flex: 1, textDecoration: 'none' }}
-             href={chrome.runtime.getURL('tasks.html') + `#automation/${run.taskId}/data`} target="_blank" rel="noreferrer">View data</a>
-          {!task.draft && <button className="btn btn--outline" onClick={() => void again()}>Run again</button>}
+             href={chrome.runtime.getURL('tasks.html') + `#automation/${run.taskId}/data`} target="_blank" rel="noreferrer">{t('panel.viewData')}</a>
+          {!task.draft && <button className="btn btn--outline" onClick={() => void again()}>{t('panel.complete.runAgain')}</button>}
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 16 }}>
           {/* Deep link to THIS run on its automation's history page. */}
           <a className="btn btn--outline btn--block" style={{ textDecoration: 'none' }}
-             href={log} target="_blank" rel="noreferrer">View full log</a>
+             href={log} target="_blank" rel="noreferrer">{t('panel.complete.fullLog')}</a>
         </div>
       )}
     </>
@@ -723,15 +708,15 @@ function Blocked({ run, origin }: { run: Run; origin: string }) {
     <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
         <span aria-hidden>🔒</span>
-        <span className="lead">No access to this site</span>
+        <span className="lead">{t('panel.blocked.title')}</span>
       </div>
       <p style={{ lineHeight: 1.55, margin: '0 0 12px' }}>
-        {general
-          ? <>The agent wants to open <span className="mono" style={{ fontSize: 12 }}>{host}</span>, which isn&rsquo;t one of your approved sites. It waits here until you decide.</>
-          : <>This automation needs permission for <span className="mono" style={{ fontSize: 12 }}>{host}</span> before it can run.</>}
+        {rich(general ? 'panel.blocked.general' : 'panel.blocked.automation', {
+          host: (chunk) => <span className="mono" style={{ fontSize: 12 }}>{chunk}</span>,
+        }, { host })}
       </p>
       <p style={{ color: 'var(--ink-60)', lineHeight: 1.55, margin: '0 0 18px' }}>
-        You can revoke it any time in Settings.{general ? ' Or say below what it should do instead.' : ''}
+        {t(general ? 'panel.blocked.revokeGeneral' : 'panel.blocked.revoke')}
       </p>
       <button
         className="btn btn--solid btn--block"
@@ -741,17 +726,17 @@ function Blocked({ run, origin }: { run: Run; origin: string }) {
             if (r.granted) void send({ type: 'run:resume', runId: run.id });
           });
         }}
-      >Grant access</button>
+      >{t('panel.blocked.grant')}</button>
       {general && (
         <button
           className="btn btn--ghost btn--block"
           style={{ marginBottom: 20 }}
           onClick={() => void send({ type: 'run:stop', runId: run.id })}
-        >Not now</button>
+        >{t('panel.blocked.notNow')}</button>
       )}
       {granted.length > 0 && (
         <>
-          <div className="meta" style={{ paddingTop: 14, borderTop: '1px solid var(--rule)', marginBottom: 8 }}>Already granted</div>
+          <div className="meta" style={{ paddingTop: 14, borderTop: '1px solid var(--rule)', marginBottom: 8 }}>{t('panel.blocked.granted')}</div>
           <div className="mono meta" style={{ color: 'var(--ink-60)', lineHeight: 1.8 }}>
             {granted.map((o) => <div key={o}>{o.replace(/^https?:\/\//, '').replace(/\/$/, '')}</div>)}
           </div>
@@ -768,9 +753,9 @@ function Footer({ run }: { run: Run }) {
     return (
       <div className="panel__footer" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <button className="btn btn--solid" style={{ padding: '0 18px' }}
-                onClick={() => void send({ type: 'run:stop', runId: run.id })}>Stop</button>
+                onClick={() => void send({ type: 'run:stop', runId: run.id })}>{t('panel.stop')}</button>
         <span className="mono meta">
-          {run.stepCount === 0 ? 'not started' : `step ${run.stepCount} of ${run.maxSteps} · ${costLabel(run)}`}
+          {run.stepCount === 0 ? t('panel.footer.notStarted') : t('panel.footer.progress', { n: run.stepCount, max: run.maxSteps, cost: costLabel(run) })}
         </span>
       </div>
     );
@@ -791,12 +776,12 @@ function MeterStrip({ meter }: { meter: ReturnType<typeof useMeter> }) {
   if (mode === 'byok') {
     return (
       <div className="meter__label">
-        {Math.round((meter?.byokTokens ?? 0) / 1000)}K tokens · ${(meter?.byokCostUsd ?? 0).toFixed(2)} this month<br />your key
+        {t('panel.meter.byok', { tokens: formatNumber(Math.round((meter?.byokTokens ?? 0) / 1000)), usd: formatUsdFixed(meter?.byokCostUsd ?? 0) })}<br />{t('panel.meter.yourKey')}
       </div>
     );
   }
   if (mode === 'mock') {
-    return <div className="meter__label">mock provider<br />nothing is being spent</div>;
+    return <div className="meter__label">{t('panel.meter.mock')}<br />{t('panel.meter.nothingSpent')}</div>;
   }
   return (
     <>
@@ -811,5 +796,21 @@ function MeterStrip({ meter }: { meter: ReturnType<typeof useMeter> }) {
 }
 
 function stepsLabel(n: number): string {
-  return `${n} ${n === 1 ? 'step' : 'steps'}`;
+  return tn('count.steps', n);
+}
+
+function readOnlyText(run: Run): string {
+  return t(run.readOnly ? 'panel.readOnlyOn' : 'panel.readOnlyOff');
+}
+
+function SettingsLink() {
+  return (
+    <a
+      href={chrome.runtime.getURL('options.html')}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={t('panel.settings')}
+      style={{ color: 'var(--ink-60)', textDecoration: 'none', fontSize: 16 }}
+    >⚙</a>
+  );
 }

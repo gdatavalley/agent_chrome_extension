@@ -550,7 +550,8 @@
     var el = found.filter(rendered)[arg.index || 0];
     if (!el) return false;
     el.setAttribute('data-ba-outline', el.style.outline || '');
-    el.style.outline = '3px solid #FF6B7A';
+    // The product's accent blue (no red anywhere, PROJECT.md departures).
+    el.style.outline = '3px solid #1F5FCC';
     el.style.outlineOffset = '2px';
     if (el.scrollIntoView) el.scrollIntoView({ block: 'center' });
     return true;

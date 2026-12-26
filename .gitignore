@@ -30,3 +30,6 @@ spike-results.json
 *.sln
 *.sw?
 e2e-shots/
+
+# Translation review sheets (npm run i18n:sheet)
+docs/i18n/review/

@@ -38,7 +38,7 @@ entrypoints/            WXT entrypoints (one per surface)
                         automation's run history and collected data
   options/              settings, 8 sections incl. Keys; Runs lists every run and links to
                         the automation's history page (full tab)
-  onboarding/           6-step first-run flow incl. device-code hosted path
+  onboarding/           6-step first-run flow incl. device-code hosted path; language picker on step 1
 src/
   agent/                loop.ts (THE AGENT LOOP, automations and conversations), cdp.ts (SW proxy
                         client), perceive.ts, act.ts, verify.ts, guardrails.ts, escalation.ts,
@@ -59,7 +59,16 @@ src/
                         origins.ts (site allowlist matching), concurrency.ts (3-run cap, site
                         locks, refusal text), run-stats.ts (outcome/cost labels, history summary),
                         schedule.ts (day presets and labels)
-  ui/                   tokens.css (verbatim copy — single source of truth),
+  i18n/                 core.ts (t, tn, tm, Msg, detectLanguage, locale), en.ts + en/*.ts (the
+                        English source, one file per area), it/fr/es/de/pt.ts (typed against
+                        en), load.ts (pages: one language, lazily), all.ts (tests: all),
+                        notify.ts (the SW: the shared area of each, for notifications),
+                        log.ts (step verbs, notes, outcomes and gates in the reader's language),
+                        rich.tsx (<b>/<link> tags inside a text)
+  ui/                   tokens.css (verbatim copy — single source of truth; light, navy and
+                        black token sets), fonts.css (the four font choices), prefs.ts (theme,
+                        dark style, font, language), mount.tsx (every page's root:
+                        PrefsProvider, usePrefs, remount on language change), ThemeToggle.tsx,
                         shared.ts (liveQuery hooks, billing display, formatters),
                         Ledger.tsx (the one step list), segments.ts (fold by instruction),
                         panel.ts (open/watch the side panel from a click), ColumnPicker.tsx,
@@ -70,10 +79,14 @@ backend/                SEPARATE PACKAGE — hono app (hosted tier, spec §8)
   schema.sql            Supabase schema incl. atomic debit() / top_up() — not applied anywhere yet
   wrangler.toml
 tests/                  extension unit tests (vitest); fixtures/collect.ts (page fixtures, happy-dom)
-scripts/                run-e2e.mjs (E2E), serve.mjs (harness server + spike.html portal +
+public/                 _locales/ (manifest name, description, toolbar title per language),
+                        prefs-boot.js (applies theme/font/lang before first paint)
+scripts/                i18n-sheet.mjs (translation review sheets → docs/i18n/review/),
+                        run-e2e.mjs (E2E), serve.mjs (harness server + spike.html portal +
                         feed.html, the Collect data fixture), spike-collect.mjs (Phase 1 spike),
                         sw-console.mjs / ext-errors.mjs (debugging), run-spike.mjs (M0 spike)
 docs/store/             CWS submission docs
+docs/i18n/              glossary.md (terms per language, copy rules, reviewer brief)
 Instructions/           the specs + feasibility review — read them
 ```
 
@@ -108,6 +121,10 @@ when you make another one.
 | Generic tasks, no site templates | Collect data is generic too. A reminder (never a block) appears when it targets a site whose terms forbid automated collection: LinkedIn, Facebook, Instagram, X/Twitter (`src/collect/restricted.ts`). |
 | Conversations have no step limit (row above) | They have a token limit instead: `conversationTokenLimit` in Guardrails, default 500K, counting every token sent and received, cached included. A notice shows at 80%. At the limit the current step finishes, an "Archived" row is written, `Run.archived` is set and sending is refused; the panel offers a new conversation with the same sites and settings. |
 | Weekly schedule on one day (UI spec Compose) | Every day, Weekdays, any single day, or a custom set of days (`src/shared/schedule.ts`). The scheduler already supported several days. |
+| Monochrome palette; state by inversion, not colour (UI spec §1.4, §2.1) | A **blue-and-white light theme** and two dark styles: **Navy** (default dark) and **Black** (the original monochrome). Theme is Match Chrome, Light or Dark (Settings › Language and appearance, or the sun/moon button in the Tasks header). One accent (`--accent`) marks primary buttons, links, switches that are on, focus rings and meters. State is still shown by inversion. |
+| `--alarm` red for gates and destructive actions (UI spec §2.1) | **No red anywhere.** The gate keeps its inversion, ⚠ and wording, with a `--paper` rule; delete buttons are plain ink with the same confirmations; the toolbar badge is navy (running) or blue (waiting). |
+| IBM Plex Sans / Plex Mono (UI spec §2.2) | A **font choice**: Space Grotesk + Space Mono (default, the closest free match to the Approach family), Bricolage Grotesque, IBM Plex, Atkinson Hyperlegible. Fontsource, latin and latin-ext only; `[data-font]` swaps `--font-ui`/`--font-data`, and Chrome downloads only the font in use. |
+| Use `chrome.i18n` for strings (general spec) | **Own dictionaries** (`src/i18n/`) in en, it, fr, es, de and pt-PT, because `chrome.i18n` follows Chrome's language and can't switch inside the extension. `chrome.i18n` is used only for the manifest (`public/_locales`). The language follows Chrome until the user picks one. Text written by the agent's code is stored as a `Msg` (key + params) next to its English, so it shows in the reader's language; the model's history stays English. The model's instructions stay English and add one line asking for answers in the user's language, so prompt caching is shared. CSV exports use `;` outside English, as Excel expects there. Runs recorded before this change stay in English. |
 | Manifest permissions (§6.3) | `scripting` removed: nothing used it. The collect page script runs through `Runtime.evaluate` in an isolated world (`Page.createIsolatedWorld`) over the existing CDP proxy, so page scripts can't tamper with it. |
 
 ## Not built yet: the customer side
@@ -149,7 +166,8 @@ persists customers today.
   redirect, an outbound link) is not. Conversations do park on Blocked in that
   case. Deciding how sign-in redirects should behave comes first.
 - Everything else (strict read-only §5.1, dismiss-overlay routine, Show-me
-  picker, Ollama, Gemini verification, iframes, i18n) is tracked in `PROGRESS.md`.
+  picker, Ollama, Gemini verification, iframes, translation review) is tracked
+  in `PROGRESS.md`.
 
 ## Architecture rules you must not break
 
@@ -184,18 +202,33 @@ persists customers today.
    history → current page state (always last).
 10. **UI copy and styling follow the UI spec exactly** — tokens.css values,
     sentence case, no "successfully"/"please", the agent never says "I".
+11. **No UI text outside the dictionaries.** New text goes into
+    `src/i18n/en/<area>.ts` and into all five other languages (tsc fails on a
+    missing key; `tests/i18n.test.ts` fails on a lost `{placeholder}`). Read it
+    with `t()`/`tn()` at render time, never at module level, which would freeze
+    English. Text the agent's code writes into runs, steps, gates or
+    notifications is stored as a `Msg` next to its English (`say()`/`msg()` in
+    `loop.ts`), and shown with the helpers in `src/i18n/log.ts`. Errors the
+    service worker returns to a page use `fail(msg(…))` / `UserError`
+    (`shared/messages.ts`), so `send()` throws them in the page's language.
+    Colours come from tokens only; never hard-code a hex in a component.
+    The exceptions can't read CSS: the theme preview swatches
+    (`options/Appearance.tsx`), the toolbar badge and the outline the page
+    script draws on a website.
 
 ## Commands
 
 ```bash
 npm run build            # production build → .output/chrome-mv3
 npm run compile          # tsc --noEmit (must stay clean)
-npm test                 # all 150 unit tests: tests/ + backend/src/*.test.ts (vitest)
+npm test                 # all 230 unit tests: tests/ + backend/src/*.test.ts (vitest)
 node scripts/run-e2e.mjs all      # 13 scenarios on real Chrome, incl. the paid `real` (see below)
 node scripts/run-e2e.mjs default,replay,general   # any comma-separated subset
 node scripts/run-e2e.mjs real     # live OpenAI run (needs .env key; spends on it)
 node scripts/run-e2e.mjs hosted   # full backend flow (spawns local Worker)
-node scripts/run-e2e.mjs shots    # screenshots of the new screens → e2e-shots/ (E2E_SHOTS to move)
+node scripts/run-e2e.mjs shots --lang=de --theme=light   # screenshots → e2e-shots/de-light/
+                                  # (any scenario takes --lang/--theme; default en, navy)
+npm run i18n:sheet                # translation review spreadsheets → docs/i18n/review/
 node scripts/sw-console.mjs 30    # stream the SW console of a running dev browser
 cd backend && npm install && npx vitest run   # backend unit tests on their own
 cd backend && npm run dev                     # backend on :8787 (Node, MemoryStore)
@@ -286,7 +319,9 @@ check fails.
 Extension: milestones 1–8 built and E2E-verified on the local harness, with
 the per-milestone open items in `PROGRESS.md` (the 🟡 rows). On top of the
 spec: General conversations, per-automation run history, Collect data and
-the conversation token limit (see the table above). Their UI has been checked by compile and unit tests and the engine by
+the conversation token limit, and light mode, a font choice and five more
+languages (see the table above). The translations are machine-written and
+wait for native-speaker review before release (`docs/i18n/glossary.md`). Their UI has been checked by compile and unit tests and the engine by
 E2E; the UI itself still needs a pass by hand. Backend: the
 hosted flow works end to end against the in-memory store; the customer side
 above is unbuilt. M9 prep done; submission is blocked on the vertical

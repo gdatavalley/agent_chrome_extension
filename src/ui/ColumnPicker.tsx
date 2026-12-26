@@ -11,8 +11,10 @@ import { send } from '../shared/messages';
 import { initialColumns, keyOptions, pickKey } from '../collect/recipe';
 import { DEFAULT_COLLECT_LIMITS } from '../collect/dedupe';
 import { dateLabel } from '../collect/export';
+import { restrictedSite } from '../collect/restricted';
 import type { Candidate, CandidateField, PickerState, Step } from '../shared/types';
 import { clockTime } from './shared';
+import { t, tm, tn, type Key } from '../i18n/core';
 
 // The picker the run is waiting on: the newest 'columns' step, unless it has
 // been handled.
@@ -76,7 +78,7 @@ export function usePicker(runId: string, step: Step, maxNewDefault = DEFAULT_COL
     setKey,
     setMaxNew,
     confirm: () => {
-      if (kept === 0) return setError('Keep at least one column.');
+      if (kept === 0) return setError(t('ui.picker.keepOne'));
       run({
         type: 'collect:confirm', runId,
         columns: cols.filter((c) => c.keep).map((c) => ({ field: c.field, name: c.name.trim() || c.name })),
@@ -94,16 +96,34 @@ const pad = (n: number) => String(n).padStart(2, '0');
 function sampleOf(f: CandidateField, count: number): { text: string; mono?: boolean; picture?: boolean } {
   const first = (f.samples[0] ?? '').trim();
   switch (f.kind) {
-    case 'image': return { text: 'small preview and a link', picture: true };
+    case 'image': return { text: t('ui.picker.preview'), picture: true };
     case 'video': {
       const on = Math.round(f.fill * count);
-      return { text: on < count ? `a still and a link, on ${on} of ${count}` : 'a still and a link' };
+      return { text: on < count ? t('ui.picker.stillOn', { on, count }) : t('ui.picker.still') };
     }
     case 'link': return { text: first.replace(/^https?:\/\/(www\.)?/, ''), mono: true };
     case 'number': return { text: first, mono: true };
     case 'date': return { text: dateLabel(first) };
     default: return { text: first };
   }
+}
+
+const KINDS: Record<CandidateField['kind'], Key> = {
+  text: 'ui.kind.text',
+  link: 'ui.kind.link',
+  image: 'ui.kind.image',
+  video: 'ui.kind.video',
+  date: 'ui.kind.date',
+  number: 'ui.kind.number',
+};
+
+// The terms reminder, in the reader's language. The loop stored it in
+// English from the same page address; an address this version doesn't
+// recognise keeps the stored text.
+function reminderText(picker: PickerState): string | undefined {
+  if (!picker.reminder) return undefined;
+  const site = restrictedSite(picker.pageUrl);
+  return site ? t('ui.picker.reminder', { site }) : picker.reminder;
 }
 
 const ellipsis: React.CSSProperties = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
@@ -128,6 +148,8 @@ export function PickerBox({ model: m, variant }: { model: PickerModel; variant: 
   const fieldOf = (id: string) => m.cand.fields.find((f) => f.id === id)!;
   const headId = `pick-${m.step.id}`;
   const setup = variant === 'setup';
+  const reminder = reminderText(m.picker);
+  const note = tm(m.picker.noteMsg, m.picker.note ?? '');
 
   return (
     <div
@@ -140,14 +162,14 @@ export function PickerBox({ model: m, variant }: { model: PickerModel; variant: 
       }}
     >
       <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--fs-meta)' }}>
-        <span>{m.step.n > 0 ? `${pad(m.step.n)}  ` : ''}needs your choice</span>
+        <span>{m.step.n > 0 ? `${pad(m.step.n)}  ` : ''}{t('ui.picker.needsChoice')}</span>
         <span>{clockTime(m.step.ts)}</span>
       </div>
       <div id={headId}>
-        Found {m.cand.count} items. Choose what to save from each one.
-        {setup ? ' The first one is outlined on the page.' : ''}
+        {tn('ui.picker.found', m.cand.count)}
+        {setup ? ` ${t('ui.picker.outlined')}` : ''}
       </div>
-      {m.picker.note && <div className="meta" style={{ color: 'var(--ink-60)' }}>{m.picker.note}</div>}
+      {note && <div className="meta" style={{ color: 'var(--ink-60)' }}>{note}</div>}
 
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', borderBottom: '1px solid var(--rule)' }}>
         {m.cols.map((c, i) => {
@@ -159,7 +181,7 @@ export function PickerBox({ model: m, variant }: { model: PickerModel; variant: 
                 type="checkbox"
                 checked={c.keep}
                 disabled={m.busy}
-                aria-label={`Save ${c.name}`}
+                aria-label={t('ui.picker.save', { name: c.name })}
                 onChange={(e) => m.setCol(i, { keep: e.target.checked })}
                 style={{ accentColor: 'var(--ink)', width: 14, height: 14, margin: setup ? '3px 0 0' : 0, flex: 'none' }}
               />
@@ -169,7 +191,7 @@ export function PickerBox({ model: m, variant }: { model: PickerModel; variant: 
                     <input
                       value={c.name}
                       disabled={m.busy}
-                      aria-label="Column name"
+                      aria-label={t('ui.picker.columnName')}
                       maxLength={40}
                       onChange={(e) => m.setCol(i, { name: e.target.value })}
                       style={{
@@ -177,7 +199,7 @@ export function PickerBox({ model: m, variant }: { model: PickerModel; variant: 
                         font: 'inherit', fontWeight: 500, padding: '0 0 1px', width: 150, minWidth: 0,
                       }}
                     />
-                    <span className="mono meta" style={{ color: 'var(--ink-60)' }}>{f.kind}</span>
+                    <span className="mono meta" style={{ color: 'var(--ink-60)' }}>{t(KINDS[f.kind])}</span>
                   </div>
                   {sample.picture ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
@@ -208,42 +230,42 @@ export function PickerBox({ model: m, variant }: { model: PickerModel; variant: 
           style={{ display: 'flex', gap: 8 }}
           onSubmit={(e) => {
             e.preventDefault();
-            const t = hintText.trim();
-            if (!t) return;
-            m.hint(t);
+            const text = hintText.trim();
+            if (!text) return;
+            m.hint(text);
             setHinting(false);
             setHintText('');
           }}
         >
-          <label htmlFor={`hint-${m.step.id}`} className="sr-only">The column to look for</label>
+          <label htmlFor={`hint-${m.step.id}`} className="sr-only">{t('ui.picker.hintLabel')}</label>
           <input
             id={`hint-${m.step.id}`}
             className="input"
             autoFocus
             maxLength={200}
-            placeholder="e.g. the number of comments"
+            placeholder={t('ui.picker.hintPlaceholder')}
             value={hintText}
             onChange={(e) => setHintText(e.target.value)}
             style={{ flex: 1, minWidth: 0, height: 28 }}
           />
-          <button type="submit" className="btn btn--outline" style={{ height: 28, padding: '0 10px' }} disabled={m.busy}>Look for it</button>
-          <button type="button" className="btn btn--ghost" style={{ height: 28, padding: '0 6px' }} onClick={() => setHinting(false)}>Cancel</button>
+          <button type="submit" className="btn btn--outline" style={{ height: 28, padding: '0 10px' }} disabled={m.busy}>{t('ui.picker.lookForIt')}</button>
+          <button type="button" className="btn btn--ghost" style={{ height: 28, padding: '0 6px' }} onClick={() => setHinting(false)}>{t('ui.picker.cancel')}</button>
         </form>
       ) : (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <button className="btn btn--outline" style={{ height: 28, padding: '0 10px' }} disabled={m.busy} onClick={() => setHinting(true)}>Add a column</button>
+          <button className="btn btn--outline" style={{ height: 28, padding: '0 10px' }} disabled={m.busy} onClick={() => setHinting(true)}>{t('ui.picker.addColumn')}</button>
           <button
             disabled={m.busy}
             onClick={m.next}
             style={{ background: 'none', border: 0, padding: 0, color: 'var(--ink-60)', font: 'inherit', fontSize: 12, textDecoration: 'underline', cursor: 'pointer' }}
-          >Wrong items? Try the next match</button>
+          >{t('ui.picker.nextMatch')}</button>
         </div>
       )}
 
       {setup && (
         <>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 10, borderTop: '1px solid var(--rule)' }}>
-            <label htmlFor={`key-${m.step.id}`} style={{ color: 'var(--ink-60)' }}>Spot repeats by</label>
+            <label htmlFor={`key-${m.step.id}`} style={{ color: 'var(--ink-60)' }}>{t('ui.picker.spotRepeats')}</label>
             {m.keys.length > 0 ? (
               <select
                 id={`key-${m.step.id}`}
@@ -256,11 +278,11 @@ export function PickerBox({ model: m, variant }: { model: PickerModel; variant: 
                 {m.keys.map((f) => <option key={f.id} value={f.id}>{m.cols.find((c) => c.field === f.id)?.name ?? f.id}</option>)}
               </select>
             ) : (
-              <span id={`key-${m.step.id}`}>All the values</span>
+              <span id={`key-${m.step.id}`}>{t('ui.picker.allValues')}</span>
             )}
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <label htmlFor={`cap-${m.step.id}`} style={{ color: 'var(--ink-60)' }}>New items per run, at most</label>
+            <label htmlFor={`cap-${m.step.id}`} style={{ color: 'var(--ink-60)' }}>{t('ui.picker.maxNew')}</label>
             <span className="stepper">
               <input
                 id={`cap-${m.step.id}`}
@@ -277,16 +299,16 @@ export function PickerBox({ model: m, variant }: { model: PickerModel; variant: 
         </>
       )}
 
-      {m.picker.reminder && (
+      {reminder && (
         <p style={{ margin: 0, padding: '10px 12px', background: 'var(--wash)', borderLeft: '2px solid var(--ink)', fontSize: 12, lineHeight: 1.6 }}>
-          {m.picker.reminder}
+          {reminder}
         </p>
       )}
       {m.error && <div className="alert">{m.error}</div>}
-      {m.busy && <div className="meta" style={{ color: 'var(--ink-60)' }}>Working on it…</div>}
+      {m.busy && <div className="meta" style={{ color: 'var(--ink-60)' }}>{t('ui.picker.working')}</div>}
       {!setup && (
         <button className="btn btn--solid btn--block" disabled={m.busy || m.kept === 0} onClick={m.confirm}>
-          Confirm {m.kept} {m.kept === 1 ? 'column' : 'columns'}
+          {tn('ui.picker.confirm', m.kept)}
         </button>
       )}
     </div>

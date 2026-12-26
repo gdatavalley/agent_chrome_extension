@@ -19,6 +19,8 @@ import {
   costLabel, formatTokens, formatUsd, isLive, outcomeLabel, stepsLabel, stepStats, summarizeRuns, wasReplayed,
 } from '../../src/shared/run-stats';
 import type { AuditEvent, Run, Step, Task } from '../../src/shared/types';
+import { formatNumber, t, tn } from '../../src/i18n/core';
+import { errorText, missedReasonText, noteText, outcomeText } from '../../src/i18n/log';
 
 type Filter = 'all' | 'completed' | 'stopped' | 'missed';
 
@@ -54,8 +56,8 @@ export function AutomationDetail({
   if (task === null) {
     return (
       <>
-        <a href="#" style={backLink}>&larr; Automations</a>
-        <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 16 }}>This automation no longer exists.</p>
+        <a href="#" style={backLink}>{t('tasks.detail.back')}</a>
+        <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 16 }}>{t('tasks.detail.gone')}</p>
       </>
     );
   }
@@ -75,14 +77,14 @@ export function AutomationDetail({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 32 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <a href="#" style={backLink}>&larr; Automations</a>
+        <a href="#" style={backLink}>{t('tasks.detail.back')}</a>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 20, flexWrap: 'wrap' }}>
           <h1 className="h3" style={{ flex: '1 1 420px', lineHeight: 1.4 }}>{task.title}</h1>
           <div style={{ display: 'flex', gap: 8, flex: 'none' }}>
-            <a className="btn btn--outline" href={`#compose/${task.id}`} style={{ textDecoration: 'none' }}>Edit</a>
+            <a className="btn btn--outline" href={`#compose/${task.id}`} style={{ textDecoration: 'none' }}>{t('tasks.detail.edit')}</a>
             {live
-              ? <button className="btn btn--solid" onClick={() => void watchRun(live.id)}>Watch</button>
-              : <button className="btn btn--solid" onClick={() => void run()}>Run</button>}
+              ? <button className="btn btn--solid" onClick={() => void watchRun(live.id)}>{t('tasks.detail.watch')}</button>
+              : <button className="btn btn--solid" onClick={() => void run()}>{t('tasks.detail.run')}</button>}
           </div>
         </div>
         {notice && <div className="alert">{notice}</div>}
@@ -91,19 +93,19 @@ export function AutomationDetail({
       <Setup task={task} path={path ?? null} onRelearn={live ? undefined : () => void run(true)} />
 
       {tabs && (
-        <div role="tablist" aria-label="Automation views" style={{ display: 'flex', gap: 24, borderBottom: '1px solid var(--rule)', marginBottom: -16 }}>
-          <Tab href={`#automation/${task.id}`} selected={!showData} label="Runs" count={String(runs.length)} />
-          <Tab href={`#automation/${task.id}/data`} selected={showData} label="Data" count={`${table?.rowCount ?? 0} ${table?.rowCount === 1 ? 'row' : 'rows'}`} />
+        <div role="tablist" aria-label={t('tasks.detail.views')} style={{ display: 'flex', gap: 24, borderBottom: '1px solid var(--rule)', marginBottom: -16 }}>
+          <Tab href={`#automation/${task.id}`} selected={!showData} label={t('tasks.detail.runsTab')} count={formatNumber(runs.length)} />
+          <Tab href={`#automation/${task.id}/data`} selected={showData} label={t('tasks.detail.dataTab')} count={tn('count.rows', table?.rowCount ?? 0)} />
         </div>
       )}
 
       {showData ? (
         table
           ? <DataTable dataset={table} title={task.title} />
-          : <p className="prose" style={{ color: 'var(--ink-60)', margin: 0 }}>Nothing collected yet. Run it and the table shows up here.</p>
+          : <p className="prose" style={{ color: 'var(--ink-60)', margin: 0 }}>{t('tasks.detail.noData')}</p>
       ) : runs.length === 0 && (missed ?? []).length === 0 ? (
         <p className="prose" style={{ color: 'var(--ink-60)', margin: 0 }}>
-          No runs yet. Run it once and its history shows up here.
+          {t('tasks.detail.noRuns')}
         </p>
       ) : (
         <>
@@ -167,37 +169,37 @@ function Setup({
   const sched = scheduleLabel(task);
   const columns = task.collect?.recipe?.fields.filter((f) => !f.hidden).length ?? 0;
   const pairs: Array<[string, React.ReactNode]> = [
-    ['Starts on', <span className="mono" style={{ fontSize: 12 }}>{displayOrigin(task.site)}</span>],
-    ['Also allowed', extras.length === 0 ? 'None' : <span className="mono" style={{ fontSize: 12 }}>{extras.map(displayOrigin).join(', ')}</span>],
-    ['Read only', task.readOnly ? 'On' : 'Off'],
-    ['Max steps', <span className="mono" style={{ fontSize: 12 }}>{task.maxSteps}</span>],
-    ['Schedule', sched === 'manual' ? 'Manual' : sched],
+    [t('tasks.detail.startsOn'), <span className="mono" style={{ fontSize: 12 }}>{displayOrigin(task.site)}</span>],
+    [t('tasks.detail.alsoAllowed'), extras.length === 0 ? t('tasks.detail.none') : <span className="mono" style={{ fontSize: 12 }}>{extras.map(displayOrigin).join(', ')}</span>],
+    [t('tasks.detail.readOnly'), task.readOnly ? t('tasks.detail.on') : t('tasks.detail.off')],
+    [t('tasks.detail.maxSteps'), <span className="mono" style={{ fontSize: 12 }}>{task.maxSteps}</span>],
+    [t('tasks.detail.schedule'), task.schedule == null ? t('tasks.detail.manual') : sched],
   ];
   if (task.collect) {
-    pairs.push(['Collect data', !task.collect.enabled ? 'Off, rows kept' : (
+    pairs.push([t('tasks.detail.collect'), !task.collect.enabled ? t('tasks.detail.collectOff') : (
       <span style={{ display: 'flex', gap: 12, alignItems: 'baseline', justifyContent: 'flex-end' }}>
-        <span>{columns === 1 ? '1 column' : `${columns} columns`}</span>
+        <span>{tn('tasks.detail.columns', columns)}</span>
         {onRelearn && (
           <button
             style={{ background: 'none', border: 0, padding: 0, color: 'var(--ink)', font: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}
-            title="Run it once to find the items again and confirm the columns"
+            title={t('tasks.detail.relearnTitle')}
             onClick={onRelearn}
-          >Re-learn the page</button>
+          >{t('tasks.detail.relearn')}</button>
         )}
       </span>
     )]);
   }
-  pairs.push(['Remembered path', path ? (
+  pairs.push([t('tasks.detail.path'), path ? (
     <span style={{ display: 'flex', gap: 12, alignItems: 'baseline' }}>
-      <span>From {dayMonth(path.savedAt)}, {clockTime(path.savedAt).slice(0, 5)}</span>
+      <span>{t('tasks.detail.pathFrom', { date: dayMonth(path.savedAt), time: clockTime(path.savedAt).slice(0, 5) })}</span>
       <button
         className="btn--danger"
         style={{ background: 'none', border: 0, padding: 0, font: 'inherit', cursor: 'pointer' }}
-        title="The next run works the page out again and remembers the new path"
+        title={t('tasks.detail.forgetTitle')}
         onClick={() => void send({ type: 'memory:forget', taskId: task.id })}
-      >Forget</button>
+      >{t('tasks.detail.forget')}</button>
     </span>
-  ) : 'None yet']);
+  ) : t('tasks.detail.noneYet')]);
   return (
     <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', columnGap: 32 }}>
       {/* The last row closes with a rule; with an odd count, so does the
@@ -225,24 +227,24 @@ function Figures({ runs, summary }: { runs: Run[]; summary: ReturnType<typeof su
   const first = runs[runs.length - 1];
   const billing = runs.find((r) => r.billing)?.billing;
   let cost = '—';
-  let costTerm = 'typical cost';
+  let costTerm = t('tasks.detail.typicalCost');
   if (summary.completed > 0) {
     if (billing === 'byok') {
       cost = `${formatTokens(summary.medianTokens ?? 0)}  ${formatUsd(summary.medianUsd ?? 0)}`;
-      costTerm = 'typical cost, tokens and dollars';
+      costTerm = t('tasks.detail.typicalCostByok');
     } else if (billing === 'mock') {
-      cost = `${formatTokens(summary.medianTokens ?? 0)} tokens`;
-      costTerm = 'typical cost, mock provider';
+      cost = t('count.tokens', { n: formatTokens(summary.medianTokens ?? 0) });
+      costTerm = t('tasks.detail.typicalCostMock');
     } else {
-      cost = `${Math.round(summary.medianCredits ?? 0).toLocaleString('en-US')}`;
-      costTerm = 'typical cost, credits';
+      cost = formatNumber(Math.round(summary.medianCredits ?? 0));
+      costTerm = t('tasks.detail.typicalCostCredits');
     }
   }
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 24 }}>
-      <Figure value={String(summary.total)} term={first ? `runs since ${dayMonth(first.startedAt)}` : 'runs'} />
-      <Figure value={`${summary.completed} of ${summary.finished}`} term="finished runs completed" />
-      <Figure value={summary.medianDurationMs != null ? duration(0, summary.medianDurationMs) : '—'} term="typical time" />
+      <Figure value={formatNumber(summary.total)} term={first ? t('tasks.detail.runsSince', { date: dayMonth(first.startedAt) }) : t('tasks.detail.runs')} />
+      <Figure value={t('tasks.detail.completedOf', { n: formatNumber(summary.completed), total: formatNumber(summary.finished) })} term={t('tasks.detail.finishedCompleted')} />
+      <Figure value={summary.medianDurationMs != null ? duration(0, summary.medianDurationMs) : '—'} term={t('tasks.detail.typicalTime')} />
       <Figure value={cost} term={costTerm} />
     </div>
   );
@@ -276,14 +278,14 @@ function RunsTable({
   return (
     <section aria-labelledby="h-runs" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-        <h2 id="h-runs" className="lead">Runs</h2>
+        <h2 id="h-runs" className="lead">{t('tasks.runs.title')}</h2>
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--ink-60)' }}>
-          Show
+          {t('tasks.runs.show')}
           <select className="input" style={{ height: 30 }} value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
-            <option value="all">All outcomes</option>
-            <option value="completed">Completed</option>
-            <option value="stopped">Stopped</option>
-            {scheduled && <option value="missed">Didn&rsquo;t run</option>}
+            <option value="all">{t('tasks.runs.allOutcomes')}</option>
+            <option value="completed">{t('tasks.runs.completed')}</option>
+            <option value="stopped">{t('tasks.runs.stopped')}</option>
+            {scheduled && <option value="missed">{t('tasks.runs.didntRun')}</option>}
           </select>
         </label>
       </div>
@@ -291,18 +293,18 @@ function RunsTable({
         <table style={{ width: '100%', minWidth: 720, borderCollapse: 'separate', borderSpacing: 0 }}>
           <thead>
             <tr>
-              <th scope="col" style={{ ...th, width: '20%' }}>Outcome</th>
-              <th scope="col" style={{ ...th, width: '16%' }}>Started</th>
-              <th scope="col" style={{ ...th, width: '9%' }}>Trigger</th>
-              <th scope="col" style={{ ...th, width: '9%' }}>Steps</th>
-              <th scope="col" style={{ ...th, width: '9%' }}>Time</th>
-              <th scope="col" style={{ ...th, width: '14%' }}>Cost</th>
-              <th scope="col" style={{ ...th, width: '23%' }}>Result</th>
+              <th scope="col" style={{ ...th, width: '20%' }}>{t('tasks.runs.outcome')}</th>
+              <th scope="col" style={{ ...th, width: '16%' }}>{t('tasks.runs.started')}</th>
+              <th scope="col" style={{ ...th, width: '9%' }}>{t('tasks.runs.trigger')}</th>
+              <th scope="col" style={{ ...th, width: '9%' }}>{t('tasks.runs.steps')}</th>
+              <th scope="col" style={{ ...th, width: '9%' }}>{t('tasks.runs.time')}</th>
+              <th scope="col" style={{ ...th, width: '14%' }}>{t('tasks.runs.cost')}</th>
+              <th scope="col" style={{ ...th, width: '23%' }}>{t('tasks.runs.result')}</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
-              <tr><td colSpan={7} style={{ padding: '12px 8px', color: 'var(--ink-60)' }}>No runs match that filter.</td></tr>
+              <tr><td colSpan={7} style={{ padding: '12px 8px', color: 'var(--ink-60)' }}>{t('tasks.runs.noMatch')}</td></tr>
             )}
             {rows.map((row) => row.kind === 'missed'
               ? <MissedRow key={`m${row.id}`} at={row.at} reason={row.reason} />
@@ -312,7 +314,7 @@ function RunsTable({
       </div>
       {scheduled && (
         <p className="meta" style={{ margin: 0, color: 'var(--ink-60)' }}>
-          Scheduled runs that didn&rsquo;t happen are listed too, with the reason.
+          {t('tasks.runs.missedNote')}
         </p>
       )}
     </section>
@@ -334,17 +336,17 @@ function RunRow({ taskId, run, selected }: { taskId: string; run: Run; selected:
     <tr onClick={() => { location.hash = href; }} style={{ cursor: 'pointer' }}>
       <td style={cell(selected, selected ? { boxShadow: 'inset 2px 0 0 var(--ink)' } : {})}>
         <a href={href} aria-current={selected ? 'true' : undefined} style={{ color: 'inherit', textDecoration: 'none' }}>
-          {live ? 'Running' : outcomeLabel(run)}
+          {live ? t('tasks.runs.running') : outcomeLabel(run)}
         </a>
       </td>
       <td style={cell(selected, mono)}>{shortWhen(run.startedAt)}</td>
-      <td style={cell(selected, { color: 'var(--ink-60)' })}>{run.scheduled ? 'scheduled' : 'manual'}</td>
+      <td style={cell(selected, { color: 'var(--ink-60)' })}>{run.scheduled ? t('tasks.runs.scheduled') : t('tasks.runs.manual')}</td>
       <td style={cell(selected, mono)}>{stepsLabel(run)}</td>
       <td style={cell(selected, mono)}>{duration(run.startedAt, run.endedAt)}</td>
       <td style={cell(selected, mono)}>{costLabel(run)}</td>
       <td style={cell(selected)}>
         {live
-          ? <a href="#" onClick={(e) => { e.preventDefault(); e.stopPropagation(); void watchRun(run.id); }}>Watch</a>
+          ? <a href="#" onClick={(e) => { e.preventDefault(); e.stopPropagation(); void watchRun(run.id); }}>{t('tasks.runs.watch')}</a>
           : resultText(run)}
       </td>
     </tr>
@@ -353,24 +355,24 @@ function RunRow({ taskId, run, selected }: { taskId: string; run: Run; selected:
 
 function resultText(run: Run): string {
   if (run.state === 'complete') {
-    const outcome = run.outcome ?? 'Done';
-    return wasReplayed(run) ? `${outcome}, no model calls` : outcome;
+    const outcome = outcomeText(run) || t('tasks.runs.done');
+    return wasReplayed(run) ? t('tasks.runs.noModelCalls', { outcome }) : outcome;
   }
   if (run.state === 'stopped:user') return '';
-  return run.error && !run.error.startsWith('no-access:') ? run.error : '';
+  return run.error && !run.error.startsWith('no-access:') ? errorText(run) : '';
 }
 
 function MissedRow({ at, reason }: { at: number; reason: string }) {
   const mono = { fontFamily: 'var(--font-data)', fontSize: 12 };
   return (
     <tr>
-      <td style={cell(false)}>Didn&rsquo;t run</td>
+      <td style={cell(false)}>{t('tasks.runs.didntRun')}</td>
       <td style={cell(false, mono)}>{shortWhen(at)}</td>
-      <td style={cell(false, { color: 'var(--ink-60)' })}>scheduled</td>
+      <td style={cell(false, { color: 'var(--ink-60)' })}>{t('tasks.runs.scheduled')}</td>
       <td style={cell(false, mono)}>—</td>
       <td style={cell(false, mono)}>—</td>
       <td style={cell(false, mono)}>—</td>
-      <td style={cell(false)}>{reason}</td>
+      <td style={cell(false)}>{missedReasonText(reason)}</td>
     </tr>
   );
 }
@@ -383,26 +385,26 @@ function RunDetails({ run }: { run: Run }) {
   const stats = stepStats(steps, gates);
   return (
     <section aria-labelledby="h-run" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <h2 id="h-run" className="lead">Run on {dayMonth(run.startedAt)}, {clockTime(run.startedAt).slice(0, 5)}</h2>
+      <h2 id="h-run" className="lead">{t('tasks.run.title', { date: dayMonth(run.startedAt), time: clockTime(run.startedAt).slice(0, 5) })}</h2>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 32 }}>
         <dl style={{ margin: 0, flex: '1 1 340px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          <Detail term="Result">{isLive(run) ? outcomeLabel(run) : (resultText(run) || outcomeLabel(run))}</Detail>
-          <Detail term="Files produced">
+          <Detail term={t('tasks.run.result')}>{isLive(run) ? outcomeLabel(run) : (resultText(run) || outcomeLabel(run))}</Detail>
+          <Detail term={t('tasks.run.files')}>
             {run.files && run.files.length > 0
               ? <span className="mono" style={{ fontSize: 12 }}>{run.files.join(', ')}</span>
-              : 'None'}
+              : t('tasks.run.none')}
           </Detail>
-          <Detail term="Approvals">{approvalsText(stats)}</Detail>
-          <Detail term="Sites visited">
+          <Detail term={t('tasks.run.approvals')}>{approvalsText(stats)}</Detail>
+          <Detail term={t('tasks.run.sites')}>
             {run.sitesVisited && run.sitesVisited.length > 0
               ? <span className="mono" style={{ fontSize: 12 }}>{run.sitesVisited.map(displayOrigin).join(', ')}</span>
-              : 'Not recorded'}
+              : t('tasks.run.notRecorded')}
           </Detail>
-          <Detail term="How it found its way">{wayText(steps, run)}</Detail>
-          <Detail term="Retries">{firstOf(steps, 'Retried', stats.retries)}</Detail>
-          {stats.blocked > 0 && <Detail term="Blocked">{firstOf(steps, 'Blocked', stats.blocked)}</Detail>}
-          <Detail term="Model and billing">{modelText(run)}</Detail>
-          <Detail term="Guardrails then" last>{guardrailsText(run)}</Detail>
+          <Detail term={t('tasks.run.way')}>{wayText(steps, run)}</Detail>
+          <Detail term={t('tasks.run.retries')}>{firstOf(steps, 'Retried', stats.retries)}</Detail>
+          {stats.blocked > 0 && <Detail term={t('tasks.run.blocked')}>{firstOf(steps, 'Blocked', stats.blocked)}</Detail>}
+          <Detail term={t('tasks.run.model')}>{modelText(run)}</Detail>
+          <Detail term={t('tasks.run.guardrails')} last>{guardrailsText(run)}</Detail>
         </dl>
         <div style={{ flex: '1 1 340px', minWidth: 0 }}>
           <Ledger steps={steps} compact />
@@ -422,64 +424,70 @@ function Detail({ term, children, last }: { term: string; children: React.ReactN
 }
 
 function approvalsText(s: ReturnType<typeof stepStats>): string {
-  if (s.approvalsAsked === 0) return 'None needed';
-  const parts = [`${s.approvalsAsked} asked`];
-  if (s.approvalsGiven > 0) parts.push(`${s.approvalsGiven} approved`);
-  if (s.approvalsRefused > 0) parts.push(`${s.approvalsRefused} refused`);
+  if (s.approvalsAsked === 0) return t('tasks.run.noneNeeded');
+  const parts = [tn('tasks.run.asked', s.approvalsAsked)];
+  if (s.approvalsGiven > 0) parts.push(tn('tasks.run.approved', s.approvalsGiven));
+  if (s.approvalsRefused > 0) parts.push(tn('tasks.run.refused', s.approvalsRefused));
   return parts.join(', ');
 }
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 function wayText(steps: Step[], run: Run): string {
   const actions = steps.filter((s) => s.kind === 'action');
   if (actions.length === 0) {
     // Collect data: the saved columns matched the start page straight away.
-    if (!run.collected || run.setup) return 'No steps taken';
-    return (run.tokens ?? 0) === 0 ? 'Collected with the saved columns, no model calls' : 'Collected after re-matching the columns';
+    if (!run.collected || run.setup) return t('tasks.run.noSteps');
+    return (run.tokens ?? 0) === 0 ? t('tasks.run.collectedSaved') : t('tasks.run.collectedRematched');
   }
   const replayed = actions.filter((s) => s.tier === 1).length;
   const screenshot = actions.filter((s) => s.tier >= 3).length;
   const list = actions.length - replayed - screenshot;
   const parts: string[] = [];
-  if (list > 0) parts.push(`${list} from the page's element list`);
-  if (screenshot > 0) parts.push(`${screenshot} from a screenshot`);
-  if (replayed > 0) parts.push(`${replayed} replayed from memory`);
-  return `${plural(actions.length, 'step', 'steps')}: ${parts.join(', ')}`;
+  if (list > 0) parts.push(tn('tasks.run.fromList', list));
+  if (screenshot > 0) parts.push(tn('tasks.run.fromScreenshot', screenshot));
+  if (replayed > 0) parts.push(tn('tasks.run.replayed', replayed));
+  return `${tn('count.steps', actions.length)}: ${parts.join(', ')}`;
 }
 
 function firstOf(steps: Step[], verb: string, count: number): string {
-  if (count === 0) return 'None';
+  if (count === 0) return t('tasks.run.none');
   const first = steps.find((s) => s.kind === 'failure' && s.verb === verb);
-  const where = first && first.n > 0 ? `, first at step ${pad(first.n)}` : '';
-  const why = first?.note ? `: ${first.note}` : '';
-  return `${count}${where}${why}`;
+  const where = first && first.n > 0 ? `, ${t('tasks.run.firstAt', { step: pad(first.n) })}` : '';
+  const note = first ? noteText(first) : '';
+  const why = note ? `: ${note}` : '';
+  return `${formatNumber(count)}${where}${why}`;
+}
+
+const EFFORT_KEYS = { low: 'options.models.effortLow', medium: 'options.models.effortMedium', high: 'options.models.effortHigh' } as const;
+
+function effortText(effort: string): string {
+  return effort in EFFORT_KEYS ? t(EFFORT_KEYS[effort as keyof typeof EFFORT_KEYS]) : effort;
 }
 
 function modelText(run: Run): React.ReactNode {
-  if (!run.model) return 'Not recorded';
-  const billing = run.billing === 'byok' ? 'your own key'
-    : run.billing === 'hosted' ? 'hosted credits'
-      : run.billing === 'mock' ? 'mock provider' : '';
+  if (!run.model) return t('tasks.run.notRecorded');
+  const billing = run.billing === 'byok' ? t('tasks.run.byok')
+    : run.billing === 'hosted' ? t('tasks.run.hosted')
+      : run.billing === 'mock' ? t('tasks.run.mock') : '';
   return (
     <>
       <span className="mono" style={{ fontSize: 12 }}>{run.model}</span>
-      {run.effort && run.effort !== 'off' ? `, effort ${run.effort}` : ''}
+      {run.effort && run.effort !== 'off' ? `, ${t('tasks.run.effort', { effort: effortText(run.effort) })}` : ''}
       {billing ? `, ${billing}` : ''}
     </>
   );
 }
 
 function guardrailsText(run: Run): string {
+  const state = (on: boolean) => t(on ? 'tasks.on' : 'tasks.off');
   const parts = [
-    `Read only ${run.readOnly ? 'on' : 'off'}`,
-    run.maxSteps > 0 ? `max ${run.maxSteps} steps` : 'no step limit',
+    t('tasks.run.gReadOnly', { state: state(run.readOnly) }),
+    run.maxSteps > 0 ? tn('tasks.run.gMaxSteps', run.maxSteps) : t('tasks.run.gNoLimit'),
   ];
   const g = run.guardrails;
   if (g) {
-    parts.push(`new tabs ${g.allowNewTabs ? 'on' : 'off'}`);
-    parts.push(`other sites ${g.allowOffOrigin ? 'allowed' : 'blocked'}`);
-    if (g.maxCredits != null) parts.push(`max ${g.maxCredits} credits`);
+    parts.push(t('tasks.run.gNewTabs', { state: state(g.allowNewTabs) }));
+    parts.push(t(g.allowOffOrigin ? 'tasks.run.gOtherAllowed' : 'tasks.run.gOtherBlocked'));
+    if (g.maxCredits != null) parts.push(tn('tasks.run.gMaxCredits', g.maxCredits));
   }
   return parts.join(', ');
 }

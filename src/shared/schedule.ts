@@ -1,5 +1,6 @@
 // Schedule wording and the presets Compose offers. Pure.
 import type { Task } from './types';
+import { language, locale, t, type Key } from '../i18n/core';
 
 // Day lists, 0 = Sunday. The scheduler already takes any list of days.
 export const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
@@ -31,10 +32,18 @@ export function daysFor(choice: DayChoice, custom: number[]): number[] {
 }
 
 export function scheduleLabel(task: Pick<Task, 'schedule'>): string {
-  if (!task.schedule) return 'manual';
+  if (!task.schedule) return t('schedule.manual');
   const { days: list, time } = task.schedule;
-  if (sameDays(list, EVERY_DAY)) return `Every day ${time}`;
-  if (sameDays(list, WEEKDAYS)) return `Weekdays ${time}`;
-  const days = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
-  return `${list.map((d) => days[d]).join(', ')} ${time}`;
+  if (sameDays(list, EVERY_DAY)) return t('schedule.everyDay', { time });
+  if (sameDays(list, WEEKDAYS)) return t('schedule.weekdays', { time });
+  // Day names are written to stand alone (a menu option, the start of the
+  // label). Later in a list they start lower-case, except in English:
+  // "Le lundi, le mercredi", "Montags, mittwochs".
+  const days = list
+    .map((d, i) => {
+      const name = t(`schedule.day${d}` as Key);
+      return i > 0 && language() !== 'en' ? name.charAt(0).toLocaleLowerCase(locale()) + name.slice(1) : name;
+    })
+    .join(', ');
+  return t('schedule.days', { days, time });
 }

@@ -1,0 +1,67 @@
+// Screen parts shared by the side panel, General and the run history: the
+// step ledger and the column picker (see common.ts for conventions).
+import type { ui as en } from '../en/ui';
+
+export const ui: { readonly [K in keyof typeof en]: string } = {
+  // Step ledger. "you" marks the user's own instruction where a step number
+  // would be; lower case, like the mono step numbers beside it.
+  'ui.ledger.you': 'Sie',
+  'ui.ledger.needsAnswer': 'Ihre Antwort ist erforderlich',
+  'ui.ledger.needsAnswerLabel': 'Ihre Antwort ist erforderlich',
+  'ui.ledger.noSteps': 'Diese Ausführung hat keine Schritte aufgezeichnet.',
+  'ui.ledger.steps': 'Schritte',
+
+  // A General conversation folds earlier steps behind a link. Step numbers
+  // arrive zero-padded ("01").
+  'ui.fold.rows_one': '{n} frühere Zeile anzeigen',
+  'ui.fold.rows_other': '{n} frühere Zeilen anzeigen',
+  'ui.fold.step': 'Schritt {step} anzeigen',
+  'ui.fold.steps': 'Schritte {from} bis {to} anzeigen',
+
+  // A column-picker row in the step log once the choice is made:
+  // "Found 26 items" / "2 columns confirmed".
+  'ui.columns.found': 'Gefunden',
+  'ui.columns.items_one': '{n} Eintrag',
+  'ui.columns.items_other': '{n} Einträge',
+  'ui.columns.aList': 'eine Liste',
+  'ui.columns.confirmed_one': '{n} Spalte bestätigt',
+  'ui.columns.confirmed_other': '{n} Spalten bestätigt',
+  'ui.columns.next': 'nächsten Treffer versucht',
+  'ui.columns.hint': 'nach “{hint}” gesucht',
+  'ui.columns.cancelled': 'Einrichtung abgebrochen',
+  'ui.columns.replaced': 'durch neue Anweisung ersetzt',
+  'ui.columns.waiting': 'wartet auf Ihre Spaltenwahl',
+
+  // Column picker (Collect data): choose what to save from each item.
+  'ui.picker.needsChoice': 'Ihre Auswahl ist erforderlich',
+  'ui.picker.found_one': '{n} Eintrag gefunden. Wählen Sie, was davon gespeichert werden soll.',
+  'ui.picker.found_other': '{n} Einträge gefunden. Wählen Sie, was von jedem gespeichert werden soll.',
+  'ui.picker.outlined': 'Der erste ist auf der Seite umrandet.',
+  'ui.picker.save': '{name} speichern',
+  'ui.picker.columnName': 'Spaltenname',
+  'ui.picker.preview': 'kleine Vorschau und ein Link',
+  'ui.picker.still': 'ein Standbild und ein Link',
+  'ui.picker.stillOn': 'ein Standbild und ein Link, bei {on} von {count}',
+  'ui.picker.hintLabel': 'Gesuchte Spalte',
+  'ui.picker.hintPlaceholder': 'z. B. die Anzahl der Kommentare',
+  'ui.picker.lookForIt': 'Danach suchen',
+  'ui.picker.cancel': 'Abbrechen',
+  'ui.picker.addColumn': 'Spalte hinzufügen',
+  'ui.picker.nextMatch': 'Falsche Einträge? Nächsten Treffer versuchen',
+  'ui.picker.spotRepeats': 'Duplikate erkennen an',
+  'ui.picker.allValues': 'Alle Werte',
+  'ui.picker.maxNew': 'Neue Einträge pro Ausführung, höchstens',
+  'ui.picker.reminder': 'Zur Erinnerung: Die Nutzungsbedingungen von {site} verbieten das automatische Sammeln von Daten, und Konten, die das tun, können eingeschränkt werden.',
+  'ui.picker.keepOne': 'Behalten Sie mindestens eine Spalte.',
+  'ui.picker.working': 'In Arbeit…',
+  'ui.picker.confirm_one': '{n} Spalte bestätigen',
+  'ui.picker.confirm_other': '{n} Spalten bestätigen',
+
+  // The kind of each column, shown small beside its name.
+  'ui.kind.text': 'Text',
+  'ui.kind.link': 'Link',
+  'ui.kind.image': 'Bild',
+  'ui.kind.video': 'Video',
+  'ui.kind.date': 'Datum',
+  'ui.kind.number': 'Zahl',
+};

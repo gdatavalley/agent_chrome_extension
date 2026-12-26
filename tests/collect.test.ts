@@ -119,19 +119,19 @@ describe('health checks', () => {
   });
 
   it('fails when nothing is found', () => {
-    expect(checkHealth({ fields, keyField: 'c1', golden }, [])).toEqual({ ok: false, reason: 'No items were found on the page.' });
+    expect(checkHealth({ fields, keyField: 'c1', golden }, [])).toMatchObject({ ok: false, reason: 'No items were found on the page.', reasonMsg: { key: 'health.noItems' } });
   });
 
   it('fails when the key column is mostly empty', () => {
     const rows = Array.from({ length: 10 }, (_, i) => ({ c1: i === 0 ? '' : String(i), c2: 'x' }));
     expect(checkHealth({ fields, keyField: 'c1', golden }, rows).ok).toBe(true);
     rows[1]!.c1 = '';
-    expect(checkHealth({ fields, keyField: 'c1', golden }, rows)).toEqual({ ok: false, reason: 'The Link column is empty on most items.' });
+    expect(checkHealth({ fields, keyField: 'c1', golden }, rows)).toMatchObject({ ok: false, reason: 'The Link column is empty on most items.', reasonMsg: { key: 'health.keyEmpty', params: { column: 'Link' } } });
   });
 
   it('fails when a column collapses compared with setup', () => {
     const rows = Array.from({ length: 10 }, (_, i) => ({ c1: String(i), c2: i < 5 ? 'x' : '' }));
-    expect(checkHealth({ fields, keyField: 'c1', golden }, rows)).toEqual({ ok: false, reason: 'The Text column is mostly empty now.' });
+    expect(checkHealth({ fields, keyField: 'c1', golden }, rows)).toMatchObject({ ok: false, reason: 'The Text column is mostly empty now.', reasonMsg: { key: 'health.columnEmpty', params: { column: 'Text' } } });
   });
 });
 

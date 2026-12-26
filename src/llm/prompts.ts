@@ -58,6 +58,10 @@ export interface PromptInput {
   maxSteps: number; // 0 = no step limit
   general?: boolean;
   collect?: boolean; // Collect data: offers the "collect" action
+  // The user's language, in English ("Italian"). The instructions stay in
+  // English so the cached system prompt is shared; only the words the user
+  // reads are asked for in their language.
+  language?: string;
   history: string[]; // one line per prior step, oldest first
   failureRecord: string; // Escalation.failurePrompt()
   menu: string; // current page state — LAST
@@ -80,6 +84,9 @@ export function buildMessages(input: PromptInput): Array<Record<string, unknown>
   const task = [
     `${input.general ? 'Latest instruction' : 'Task'}: ${input.taskTitle}`,
     `Guardrails: ${guard} ${scope}${limit}`,
+    ...(input.language && input.language !== 'English'
+      ? [`Write "question", "options", "outcome", "reason", "tried" and "help" in ${input.language}.`]
+      : []),
   ].join('\n');
 
   const history = input.history.length > 0
@@ -131,6 +138,7 @@ export interface LabelInput {
   passed?: number[]; // 1-based lists the user moved past ("Try the next match")
   hint?: string; // the user's "Add a column" text
   columns?: string[]; // repair: the confirmed column names to find again
+  language?: string; // the user's language, in English, for new column names
 }
 
 const PCT = (n: number) => `${Math.round(n * 100)}%`;
@@ -147,6 +155,9 @@ export function renderCandidates(cands: Candidate[]): string {
 
 export function buildLabelMessages(input: LabelInput): Array<Record<string, unknown>> {
   const asks = [`Task: ${input.taskTitle}`];
+  if (input.language && input.language !== 'English') {
+    asks.push(`If the task's language is unclear, name the columns in ${input.language}.`);
+  }
   if (input.passed && input.passed.length > 0) {
     asks.push(`The user said these lists are not the right ones: ${input.passed.join(', ')}. Pick another, or 0.`);
   }

@@ -4,6 +4,7 @@
 // runs are forced read-only: nobody is watching to answer a confirm gate.
 import { db } from '../memory/db';
 import { startRun, notify, refreshBadge } from './run-controller';
+import { msg, plural } from '../i18n/core';
 
 const SCHEDULE_ALARM = 'sched:';
 
@@ -56,7 +57,7 @@ export async function handleScheduleAlarm(name: string): Promise<void> {
   // is left as the user saved it for manual runs.
   const { error } = await startRun(taskId, { scheduled: true, readOnly: true });
   if (error) {
-    await notify("Scheduled run couldn't start", `${task.title}: ${error}`);
+    await notify(msg('notify.scheduleFailed'), msg('notify.scheduleFailedBody', { task: task.title, error }));
     await db.audit.add({
       ts: Date.now(), taskId, type: 'schedule:missed',
       summary: error, meta: { scheduledFor: Date.now() },
@@ -85,7 +86,7 @@ export async function detectMissedSchedules(): Promise<number> {
     }
   }
   if (missed > 0) {
-    await notify("A scheduled run didn't happen", `${missed} task${missed > 1 ? 's were' : ' was'} missed because Chrome was closed.`);
+    await notify(msg('notify.missed'), plural('notify.missedBody', missed));
   }
   await refreshBadge();
   return missed;
