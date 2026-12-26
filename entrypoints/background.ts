@@ -3,6 +3,7 @@
 import { db, getSetting, setSetting } from '../src/memory/db';
 import { encryptText, decryptText } from '../src/shared/crypto';
 import { DEFAULT_MODEL, isTerminal } from '../src/shared/types';
+import { effectiveMode } from '../src/shared/build';
 import type { KeyRecord, LLMProviderId, Task, TaskCollect } from '../src/shared/types';
 import { automationDatasetId, clearDataset, deleteDatasets } from '../src/collect/store';
 import { DEFAULT_COLLECT_LIMITS } from '../src/collect/dedupe';
@@ -169,141 +170,15 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
     case 'dev:report': {
       // Harness hook (dev builds only): forward run telemetry to the local
       // report server. No-ops when the server isn't there.
+      if (!import.meta.env.DEV) return null;
       await fetch('http://localhost:8899/report', {
         method: 'POST', body: JSON.stringify(msg.payload),
       }).catch(() => {});
       return null;
     }
-    case 'dev:command': {
-      if (!import.meta.env.DEV) throw new Error('dev commands are dev-build only');
-      const cmd = msg.command;
-      if (cmd.kind === 'start' && cmd.task) {
-        const task = {
-          id: crypto.randomUUID(),
-          allowNewTabs: false, allowOffOrigin: false, allowIframes: true,
-          schedule: null, createdAt: Date.now(), maxSteps: 25,
-          readOnly: true, ...cmd.task,
-        } as import('../src/shared/types').Task;
-        await db.tasks.put(task);
-        if (cmd.mode) {
-          const { setLlmMode } = await import('../src/llm/resolve');
-          await setLlmMode(cmd.mode as 'mock' | 'byok' | 'hosted');
-        }
-        const out = await startRun(task.id);
-        if (out.error) throw failure(out);
-        return out;
-      }
-      if (cmd.kind === 'collectSetup' && cmd.task) {
-        // Compose's "OK, find the columns": a draft, then its setup run.
-        const task = {
-          id: crypto.randomUUID(),
-          allowNewTabs: false, allowOffOrigin: false, allowIframes: true,
-          schedule: null, createdAt: Date.now(), maxSteps: 25,
-          readOnly: true, ...cmd.task,
-        } as Task;
-        if (cmd.mode) {
-          const { setLlmMode } = await import('../src/llm/resolve');
-          await setLlmMode(cmd.mode);
-        }
-        await saveDraft(task);
-        const out = await startRun(task.id, { setup: true });
-        if (out.error) throw failure(out);
-        return { ...out, taskId: task.id };
-      }
-      if (cmd.kind === 'collectConfirm') {
-        // The picker's Confirm, with the columns it starts with ticked.
-        const runs = await db.runs.toArray();
-        const run = cmd.runId ? runs.find((r) => r.id === cmd.runId)
-          : runs.filter((r) => r.state === 'paused:input').sort((a, b) => b.startedAt - a.startedAt)[0];
-        if (!run) throw new Error('no run waiting on the column picker');
-        const step = (await db.steps.where('runId').equals(run.id).filter((s) => s.kind === 'columns').toArray())
-          .sort((a, b) => a.id! - b.id!).pop();
-        if (!step?.picker) throw new Error('no column picker on that run');
-        const cand = step.picker.candidates[step.picker.index]!;
-        const columns = cmd.columns ?? initialColumns(cand, step.picker.labels)
-          .filter((c) => c.keep).map(({ field, name }) => ({ field, name }));
-        await checked(decideColumns(run.id, { kind: 'confirm', columns, key: step.picker.labels?.key }));
-        return { runId: run.id, columns: columns.length };
-      }
-      if (cmd.kind === 'collectRun') {
-        // A later run of a collecting automation: Save, then ▶ (or the schedule).
-        const tasks = await db.tasks.toArray();
-        const task = cmd.taskId ? tasks.find((t) => t.id === cmd.taskId)
-          : tasks.filter((t) => t.collect?.recipe).sort((a, b) => b.createdAt - a.createdAt)[0];
-        if (!task) throw new Error('no collecting automation');
-        if (cmd.task) await db.tasks.update(task.id, cmd.task as Partial<Task>);
-        if (task.draft) await saveTask({ ...task, ...(cmd.task as Partial<Task>), draft: false });
-        const out = await startRun(task.id, { scheduled: !!cmd.readOnly, readOnly: cmd.readOnly });
-        if (out.error) throw failure(out);
-        return out;
-      }
-      if (cmd.kind === 'saveTask' && cmd.task) {
-        // Compose's Save, e.g. "Save as automation" from a conversation's table.
-        await saveTask(cmd.task as unknown as Task);
-        const task = await db.tasks.get(String(cmd.task.id));
-        const table = task?.collect ? await db.datasets.get(task.collect.datasetId) : undefined;
-        return { task, table };
-      }
-      if (cmd.kind === 'setSetting' && cmd.setting) {
-        await setSetting(cmd.setting, cmd.value);
-        return null;
-      }
-      if (cmd.kind === 'generalStart' && cmd.instruction) {
-        if (cmd.mode) {
-          const { setLlmMode } = await import('../src/llm/resolve');
-          await setLlmMode(cmd.mode);
-        }
-        const out = await startGeneral(cmd.instruction, cmd.readOnly ?? false, cmd.collect ?? false);
-        if (out.error) throw failure(out);
-        return out;
-      }
-      if (cmd.kind === 'generalSend' && cmd.text) {
-        const runId = cmd.runId ?? (await db.runs.where('kind').equals('general').toArray())
-          .sort((a, b) => b.startedAt - a.startedAt)[0]?.id;
-        if (!runId) throw new Error('no conversation to send to');
-        const out = await sendInstruction(runId, cmd.text);
-        if (out.error) throw failure(out);
-        return { runId };
-      }
-      if (cmd.kind === 'approveGates') {
-        const pending = await db.gates.where('status').equals('pending').toArray();
-        for (const g of pending) await resolveGate(g.id, true);
-        return { approved: pending.length };
-      }
-      if (cmd.kind === 'stopAll') return stopAllRuns();
-      if (cmd.kind === 'hostedSignin') {
-        const worker = 'http://localhost:8787';
-        const d = await (await fetch(`${worker}/auth/device`, { method: 'POST' })).json();
-        await fetch(`${worker}/test/confirm`, {
-          method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ user_code: d.user_code }),
-        });
-        const t = await (await fetch(`${worker}/auth/device/token`, {
-          method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ device_code: d.device_code }),
-        })).json();
-        const { storeTokenPair, refreshEntitlementSnapshot } = await import('../src/llm/entitlement');
-        await storeTokenPair(t);
-        await refreshEntitlementSnapshot();
-        const { setLlmMode } = await import('../src/llm/resolve');
-        await setLlmMode('hosted');
-        const me = await (await fetch(`${worker}/v1/me`, {
-          headers: { authorization: `Bearer ${t.access_token}` },
-        })).json();
-        return { userId: me.user_id, credits: me.credits_remaining };
-      }
-      if (cmd.kind === 'resumeLatest') {
-        const runs = await db.runs.toArray();
-        const run = runs
-          .filter((r) => r.state.startsWith('paused:'))
-          .sort((a, b) => b.startedAt - a.startedAt)[0];
-        if (!run) throw new Error('no paused run to resume');
-        const out = await resumeRun(run.id);
-        if (out.error) throw failure(out);
-        return { runId: run.id };
-      }
-      throw new Error(`unknown dev command: ${cmd.kind}`);
-    }
+    case 'dev:command':
+      if (import.meta.env.DEV) return devCommand(msg.command);
+      throw new Error('dev commands are dev-build only');
     case 'loop:exited': return onLoopExited((msg as unknown as { runId: string }).runId);
     default:
       throw new Error(`unknown message type: ${(msg as { type: string }).type}`);
@@ -528,11 +403,12 @@ async function addKey(
     lastVerifiedAt: Date.now(),
   };
   await db.keys.put(rec);
-  // A verified key that nothing uses is the worst failure mode in the product:
-  // llm.mode stays 'mock', so every run completes against providers/mock.ts and
-  // reads as a success. Adopt BYOK on the first key — but only from 'mock', so
+  // A verified key that nothing uses is the worst failure mode in the product.
+  // Adopt BYOK on the first key unless the user is signed in for credits, so
   // this never overrides a hosted sign-in.
-  if ((await getSetting<string>('llm.mode', 'mock')) === 'mock') {
+  const current = effectiveMode(await getSetting<string | null>('llm.mode', null));
+  const signedIn = !!(await getSetting<string | null>('entitlement.refreshToken', null));
+  if (current === 'mock' || (current === 'hosted' && !signedIn)) {
     await setSetting('llm.mode', 'byok');
   }
   return { keyId: rec.id, label: rec.label };
@@ -560,6 +436,138 @@ db.runs.hook('creating', scheduleBadgeRefresh);
 db.runs.hook('updating', scheduleBadgeRefresh);
 db.runs.hook('deleting', scheduleBadgeRefresh);
 
+
+// The E2E harness commands. Dev builds only: production builds replace
+// import.meta.env.DEV with false, so the call below is dropped and this
+// function, which nothing else references, is left out of the bundle.
+async function devCommand(cmd: Extract<Request, { type: 'dev:command' }>['command']): Promise<unknown> {
+  if (cmd.kind === 'start' && cmd.task) {
+    const task = {
+      id: crypto.randomUUID(),
+      allowNewTabs: false, allowOffOrigin: false, allowIframes: true,
+      schedule: null, createdAt: Date.now(), maxSteps: 25,
+      readOnly: true, ...cmd.task,
+    } as import('../src/shared/types').Task;
+    await db.tasks.put(task);
+    if (cmd.mode) {
+      const { setLlmMode } = await import('../src/llm/resolve');
+      await setLlmMode(cmd.mode as 'mock' | 'byok' | 'hosted');
+    }
+    const out = await startRun(task.id);
+    if (out.error) throw failure(out);
+    return out;
+  }
+  if (cmd.kind === 'collectSetup' && cmd.task) {
+    // Compose's "OK, find the columns": a draft, then its setup run.
+    const task = {
+      id: crypto.randomUUID(),
+      allowNewTabs: false, allowOffOrigin: false, allowIframes: true,
+      schedule: null, createdAt: Date.now(), maxSteps: 25,
+      readOnly: true, ...cmd.task,
+    } as Task;
+    if (cmd.mode) {
+      const { setLlmMode } = await import('../src/llm/resolve');
+      await setLlmMode(cmd.mode);
+    }
+    await saveDraft(task);
+    const out = await startRun(task.id, { setup: true });
+    if (out.error) throw failure(out);
+    return { ...out, taskId: task.id };
+  }
+  if (cmd.kind === 'collectConfirm') {
+    // The picker's Confirm, with the columns it starts with ticked.
+    const runs = await db.runs.toArray();
+    const run = cmd.runId ? runs.find((r) => r.id === cmd.runId)
+      : runs.filter((r) => r.state === 'paused:input').sort((a, b) => b.startedAt - a.startedAt)[0];
+    if (!run) throw new Error('no run waiting on the column picker');
+    const step = (await db.steps.where('runId').equals(run.id).filter((s) => s.kind === 'columns').toArray())
+      .sort((a, b) => a.id! - b.id!).pop();
+    if (!step?.picker) throw new Error('no column picker on that run');
+    const cand = step.picker.candidates[step.picker.index]!;
+    const columns = cmd.columns ?? initialColumns(cand, step.picker.labels)
+      .filter((c) => c.keep).map(({ field, name }) => ({ field, name }));
+    await checked(decideColumns(run.id, { kind: 'confirm', columns, key: step.picker.labels?.key }));
+    return { runId: run.id, columns: columns.length };
+  }
+  if (cmd.kind === 'collectRun') {
+    // A later run of a collecting automation: Save, then ▶ (or the schedule).
+    const tasks = await db.tasks.toArray();
+    const task = cmd.taskId ? tasks.find((t) => t.id === cmd.taskId)
+      : tasks.filter((t) => t.collect?.recipe).sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (!task) throw new Error('no collecting automation');
+    if (cmd.task) await db.tasks.update(task.id, cmd.task as Partial<Task>);
+    if (task.draft) await saveTask({ ...task, ...(cmd.task as Partial<Task>), draft: false });
+    const out = await startRun(task.id, { scheduled: !!cmd.readOnly, readOnly: cmd.readOnly });
+    if (out.error) throw failure(out);
+    return out;
+  }
+  if (cmd.kind === 'saveTask' && cmd.task) {
+    // Compose's Save, e.g. "Save as automation" from a conversation's table.
+    await saveTask(cmd.task as unknown as Task);
+    const task = await db.tasks.get(String(cmd.task.id));
+    const table = task?.collect ? await db.datasets.get(task.collect.datasetId) : undefined;
+    return { task, table };
+  }
+  if (cmd.kind === 'setSetting' && cmd.setting) {
+    await setSetting(cmd.setting, cmd.value);
+    return null;
+  }
+  if (cmd.kind === 'generalStart' && cmd.instruction) {
+    if (cmd.mode) {
+      const { setLlmMode } = await import('../src/llm/resolve');
+      await setLlmMode(cmd.mode);
+    }
+    const out = await startGeneral(cmd.instruction, cmd.readOnly ?? false, cmd.collect ?? false);
+    if (out.error) throw failure(out);
+    return out;
+  }
+  if (cmd.kind === 'generalSend' && cmd.text) {
+    const runId = cmd.runId ?? (await db.runs.where('kind').equals('general').toArray())
+      .sort((a, b) => b.startedAt - a.startedAt)[0]?.id;
+    if (!runId) throw new Error('no conversation to send to');
+    const out = await sendInstruction(runId, cmd.text);
+    if (out.error) throw failure(out);
+    return { runId };
+  }
+  if (cmd.kind === 'approveGates') {
+    const pending = await db.gates.where('status').equals('pending').toArray();
+    for (const g of pending) await resolveGate(g.id, true);
+    return { approved: pending.length };
+  }
+  if (cmd.kind === 'stopAll') return stopAllRuns();
+  if (cmd.kind === 'hostedSignin') {
+    const worker = 'http://localhost:8787';
+    const d = await (await fetch(`${worker}/auth/device`, { method: 'POST' })).json();
+    await fetch(`${worker}/test/confirm`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ user_code: d.user_code }),
+    });
+    const t = await (await fetch(`${worker}/auth/device/token`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ device_code: d.device_code }),
+    })).json();
+    const { storeTokenPair, refreshEntitlementSnapshot } = await import('../src/llm/entitlement');
+    await storeTokenPair(t);
+    await refreshEntitlementSnapshot();
+    const { setLlmMode } = await import('../src/llm/resolve');
+    await setLlmMode('hosted');
+    const me = await (await fetch(`${worker}/v1/me`, {
+      headers: { authorization: `Bearer ${t.access_token}` },
+    })).json();
+    return { userId: me.user_id, credits: me.credits_remaining };
+  }
+  if (cmd.kind === 'resumeLatest') {
+    const runs = await db.runs.toArray();
+    const run = runs
+      .filter((r) => r.state.startsWith('paused:'))
+      .sort((a, b) => b.startedAt - a.startedAt)[0];
+    if (!run) throw new Error('no paused run to resume');
+    const out = await resumeRun(run.id);
+    if (out.error) throw failure(out);
+    return { runId: run.id };
+  }
+  throw new Error(`unknown dev command: ${cmd.kind}`);
+}
 // ---------------------------------------------------------------------------
 // DEV ONLY — E2E harness wiring lives in the offscreen loop host (reporting)
 // and the dev:command message case above (commands). The SW deliberately does

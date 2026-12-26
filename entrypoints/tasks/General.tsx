@@ -3,6 +3,7 @@
 // limit, every approved site — and the latest conversations under it.
 // Conversations play out in the side panel; this is only where they start.
 import { useEffect, useMemo, useState } from 'react';
+import { DEFAULT_WORKER_URL } from '../../src/shared/build';
 import { getSetting } from '../../src/memory/db';
 import { send } from '../../src/shared/messages';
 import { refusalFor } from '../../src/shared/concurrency';
@@ -22,7 +23,7 @@ export function useApprovedSites(): string[] {
   useEffect(() => {
     const refresh = async () => {
       const { origins = [] } = await chrome.permissions.getAll();
-      const worker = await getSetting<string>('backend.workerUrl', 'http://localhost:8787');
+      const worker = await getSetting<string>('backend.workerUrl', DEFAULT_WORKER_URL);
       setSites(approvedOrigins(origins, worker));
     };
     void refresh();

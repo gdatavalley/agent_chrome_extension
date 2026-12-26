@@ -16,8 +16,11 @@ function envKey(name: string): string {
   return '';
 }
 
+// TRIAL_CREDITS overrides the free credits a new account gets (the E2E
+// harness needs more than the real trial to finish a run).
+const trialCredits = Number(process.env.TRIAL_CREDITS);
 const app = createApp({
-  store: new MemoryStore(),
+  store: new MemoryStore(Number.isFinite(trialCredits) && trialCredits >= 0 ? { trialMc: trialCredits * 1000 } : {}),
   jwtSecret: process.env.JWT_SECRET ?? 'dev-secret-change-me',
   openAiKey: envKey('OPENAI_API_KEY'),
   verifyUrl: 'http://localhost:8787',

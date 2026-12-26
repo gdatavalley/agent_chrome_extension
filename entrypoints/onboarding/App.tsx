@@ -3,6 +3,7 @@
 // with a real one-token test round trip and the mandatory Gemini free-tier
 // warning (§6.2b, suppressed for EEA/CH/UK per spec §7.7).
 import { useEffect, useState } from 'react';
+import { DEFAULT_WORKER_URL } from '../../src/shared/build';
 import { send } from '../../src/shared/messages';
 import { isEeaChUk } from '../../src/shared/crypto';
 import { getSetting } from '../../src/memory/db';
@@ -115,7 +116,8 @@ function HostedSignIn({ onDone }: { onDone: () => void }) {
     let cancelled = false;
     void (async () => {
       try {
-        const workerUrl = await getSetting('backend.workerUrl', 'http://localhost:8787');
+        const workerUrl = await getSetting('backend.workerUrl', DEFAULT_WORKER_URL);
+        if (!workerUrl) throw new Error('this build has no credits server (WXT_WORKER_URL)');
         const res = await fetch(`${workerUrl}/auth/device`, { method: 'POST' });
         if (!res.ok) throw new Error(`server returned ${res.status}`);
         const { device_code, user_code, verify_url, interval, expires_in } = await res.json();

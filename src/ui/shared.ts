@@ -1,6 +1,7 @@
 // Shared UI helpers: Dexie live queries, meter formatting, time formatting.
 // All copy follows UI spec §14 (sentence case, contractions, no "successfully").
 import { useLiveQuery } from 'dexie-react-hooks';
+import { DEFAULT_LLM_MODE, effectiveMode } from '../shared/build';
 import { db, getSetting } from '../memory/db';
 import { planAllowance, type BillingTier, type MeterStats, type Run, type Step, type Task } from '../shared/types';
 import { formatNumber, locale, t } from '../i18n/core';
@@ -91,20 +92,23 @@ export function tasksLeftEstimate(creditsRemaining: number, meter: MeterStats | 
     : t('credits.estimateRoughly', { n: formatNumber(n) });
 }
 
+// Credits are billed to the thousandth. One decimal under 100 keeps a small
+// balance (the 10-credit trial) visibly moving; whole numbers above that.
 export function formatCredits(n: number): string {
-  return formatNumber(n);
+  const f = Math.abs(n) < 100 ? 10 : 1;
+  return formatNumber(Math.round(n * f) / f);
 }
 
 // Billing context, read once and shared by every meter surface so the panel,
 // the Tasks header and Spending can never disagree about what tier you're on.
 export function useBilling(): { mode: BillingTier; plan: string; remaining: number; allowance: number } {
-  const mode = useLiveQuery(() => getSetting<BillingTier>('llm.mode', 'mock'), []);
+  const mode = useLiveQuery(async () => effectiveMode(await getSetting<string | null>('llm.mode', null)), []);
   const plan = useLiveQuery(() => getSetting<string>('entitlement.plan', 'trial'), []);
   const remaining = useLiveQuery(() => getSetting<number | null>('entitlement.creditsRemaining', null), []);
   const resolvedPlan = plan ?? 'trial';
   const allowance = planAllowance(resolvedPlan);
   return {
-    mode: mode ?? 'mock',
+    mode: mode ?? DEFAULT_LLM_MODE,
     plan: resolvedPlan,
     remaining: remaining ?? allowance,
     allowance,

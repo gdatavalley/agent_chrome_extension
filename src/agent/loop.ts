@@ -1158,7 +1158,8 @@ export class AgentLoop {
   }
 
   private async account(usage: ModelResult['usage']): Promise<void> {
-    this.run.creditsUsed += creditsFor(usage, this.deps.model);
+    // Kept to the thousandth, as billed, so the stored sum has no float noise.
+    this.run.creditsUsed = Math.round((this.run.creditsUsed + creditsFor(usage, this.deps.model)) * 1000) / 1000;
     this.run.tokens = (this.run.tokens ?? 0) + usage.prompt_tokens + usage.completion_tokens;
     this.run.costUsd = (this.run.costUsd ?? 0) + usdFor(usage, this.deps.model);
     await this.meterUsage(usage);

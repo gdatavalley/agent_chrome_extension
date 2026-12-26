@@ -4,9 +4,10 @@ An MV3 Chrome extension that runs an AI agent inside the user's own browser,
 driving pages they're already logged into. Supervised autonomy: every action
 is a numbered, timestamped ledger row; irreversible actions pause for
 approval; every step is checkpointed so nothing is lost when Chrome kills
-something. Two billing modes: hosted credits (proxied through our Worker)
-and bring-your-own-key (browser → provider directly, we see nothing). A third
-mode, `mock`, runs a scripted provider for development and E2E.
+something. Two billing modes: hosted credits (proxied through our backend,
+moving to Google Cloud Run) and bring-your-own-key (browser → provider
+directly, we see nothing; a one-time licence). A third mode, `mock`, runs a
+scripted provider in **dev builds only** for development and E2E.
 
 Two ways to use it. **Automations** are saved, repeatable instructions with
 their own sites, schedule and run history (the code still calls them `Task`).
@@ -58,7 +59,8 @@ src/
   shared/               types.ts, messages.ts (the command contract), meter.ts, crypto.ts,
                         origins.ts (site allowlist matching), concurrency.ts (3-run cap, site
                         locks, refusal text), run-stats.ts (outcome/cost labels, history summary),
-                        schedule.ts (day presets and labels)
+                        schedule.ts (day presets and labels), build.ts (dev vs production
+                        defaults: billing mode, server address)
   i18n/                 core.ts (t, tn, tm, Msg, detectLanguage, locale), en.ts + en/*.ts (the
                         English source, one file per area), it/fr/es/de/pt.ts (typed against
                         en), load.ts (pages: one language, lazily), all.ts (tests: all),
@@ -74,17 +76,19 @@ src/
                         panel.ts (open/watch the side panel from a click), ColumnPicker.tsx,
                         DataTable.tsx (table + exports), InfoButton.tsx
 backend/                SEPARATE PACKAGE — hono app (hosted tier, spec §8)
-  src/                  app.ts (routes), auth.ts, store.ts (Store interface + MemoryStore),
-                        meter.ts, ratelimit.ts, dev.ts (Node server), index.ts (Worker entry)
-  schema.sql            Supabase schema incl. atomic debit() / top_up() — not applied anywhere yet
-  wrangler.toml
+  src/                  app.ts (routes), auth.ts (JWT + refresh), store.ts (Store interface +
+                        MemoryStore, millicredits), meter.ts (exact billing), proxy.ts (request
+                        whitelist, caps, missing-usage estimate), ratelimit.ts, dev.ts (local
+                        Node server). index.ts is the old Worker entry
+  schema.sql, wrangler.toml   Supabase/Cloudflare leftovers, replaced by Google Cloud (to delete)
 tests/                  extension unit tests (vitest); fixtures/collect.ts (page fixtures, happy-dom)
 public/                 _locales/ (manifest name, description, toolbar title per language),
                         prefs-boot.js (applies theme/font/lang before first paint)
 scripts/                i18n-sheet.mjs (translation review sheets → docs/i18n/review/),
                         run-e2e.mjs (E2E), serve.mjs (harness server + spike.html portal +
                         feed.html, the Collect data fixture), spike-collect.mjs (Phase 1 spike),
-                        sw-console.mjs / ext-errors.mjs (debugging), run-spike.mjs (M0 spike)
+                        sw-console.mjs / ext-errors.mjs (debugging), run-spike.mjs (M0 spike),
+                        release-check.mjs (what a production build may contain)
 docs/store/             CWS submission docs
 docs/i18n/              glossary.md (terms per language, copy rules, reviewer brief)
 Instructions/           the specs + feasibility review — read them
@@ -99,7 +103,11 @@ when you make another one.
 |---|---|
 | §6.2 file tree (`src/background/index.ts`, `src/offscreen/loop.ts`, `src/content/`, `llm/meter.ts`, `memory/store.ts`) | WXT layout above (§6.3). The loop is `src/agent/loop.ts`, hosted by `entrypoints/offscreen/main.ts`; entitlement is in `src/llm/`, the meter in `src/shared/`, Dexie in `memory/db.ts`. OpenAI and hosted providers live in `router.ts`; `providers/` holds only the mock. |
 | §2.3 verification via content scripts | `Runtime.evaluate` probes through the same SW CDP proxy (`verify.ts`). There are no content scripts. |
-| Two billing tiers (§8.1) | Three: `llm.mode` is `mock` \| `byok` \| `hosted`, default `mock`. The first verified key moves `mock` → `byok` and never overrides `hosted`. |
+| Two billing tiers (§8.1) | Three: `llm.mode` is `mock` \| `byok` \| `hosted`. `mock` exists only in dev builds (`import.meta.env.DEV`); production builds don't contain the mock, and a stored `mock` reads as the default (`effectiveMode()`, `src/shared/build.ts`). Default: `mock` in dev, `hosted` in production. The first verified key switches to `byok` unless the user is signed in for credits. |
+| Cloudflare Workers + Supabase (§8) | **Google Cloud**: Cloud Run (`europe-west1`), Firestore, Firebase Authentication email-link sign-in, Firebase Hosting for the sign-in page, Secret Manager. The backend stays one hono app behind the `Store` interface. Being built (PROGRESS.md, work package A). |
+| Monthly plans, 500 trial credits, Paddle or LemonSqueezy (§9) | **One-time purchases through Paddle:** 3,000 credits for €6.99 / $6.99 (US), and a lifetime licence for own-key use at €15.99 / $15.99. A new account gets 10 credits and one free own-key run. Every credits-mode run costs at least 1 credit, charged at start, so runs with no model call (replays, Collect data) aren't free forever. Own-key spending stays in US dollars, as OpenAI bills. |
+| Credits rounded up per call; conditional debit refuses an unaffordable call (§9.2, §8.3) | **Exact billing in millicredits** (1 credit = 1,000 mc = $0.001), on the server and in the extension's meter. A call is refused while the balance is ≤ 0. Once made it is charged in full, so the balance can go below zero by at most one call, and the next top-up pays it. The long-context price step (past 272K input tokens) is charged too. |
+| The proxy pins the model on the client's request (§8.3) | The proxy **rebuilds** the request from the fields the agent needs (`backend/src/proxy.ts`): our model and effort, `stream:false`, 8K output cap, `store:false`. It refuses prompts over 250K characters (which keeps every call under the 272K-token price step), more than 2 images, and remote image URLs. A reply without `usage` is charged a deliberately high estimate. |
 | §7.1 model pinned | `DEFAULT_MODEL` (`gpt-5.6-luna`) is a config default (§7.6). BYOK users can edit the model id and reasoning effort (`off` omits the parameter, for models that reject it). Hosted pins both server-side from `/config`. |
 | Max steps 25 (UI spec Guardrails + Compose) | Default 50, editable in Guardrails; Compose inherits the saved profile. |
 | One site per task; same-origin refusal (§3.4) | `Run.origins: string[]` — Compose takes "Start on" plus "Also allowed" origins; concurrency refuses on **any** origin overlap. |
@@ -129,32 +137,27 @@ when you make another one.
 
 ## Not built yet: the customer side
 
-The extension runs end to end; the server side only runs locally. Nothing
-persists customers today.
+The extension runs end to end; the backend only runs locally, on
+`MemoryStore`. Nothing persists customers today. The full brief, with the
+data model, endpoints and acceptance checks, is **PROGRESS.md › Work
+package A** (Google Cloud), followed by **work package B** (the extension's
+paywall and licence UI).
 
-- **Store.** `backend/src/store.ts` defines the `Store` interface — the seam
-  for a Supabase adapter. Only `MemoryStore` implements it, and
-  `backend/src/index.ts` constructs a `new MemoryStore()` **per request**, so
-  the Worker entry is not deployable as-is: every request sees an empty
-  database. `schema.sql` (users, device codes, balances, usage ledger,
-  refresh tokens, `debit()`, `top_up()`) is written but unapplied.
-- **Sign-in web app.** `/auth/device` returns `verify_url = …/verify?code=…`,
-  but nothing serves `/verify`. The Supabase magic-link page that should call
-  `/auth/device/confirm` doesn't exist; that endpoint currently accepts any
-  email, and E2E skips it via the dev-only `/test/confirm`.
-- **Trial abuse floor (§8.1b).** No email verification before credits, no
-  per-IP signup limit. `ratelimit.ts` quotas are per-user and in-memory per
-  isolate (approximate by design; the debit is the real limit).
-- **Payments.** No Paddle/LemonSqueezy webhook; `Store.topUp()` is its
-  target. Billing policy (§14 Q7) is undecided.
+- **Store.** Only `MemoryStore` implements the `Store` interface; a
+  `FirestoreStore` is next. The backend's billing is done and tested; build
+  storage and sign-in around it, don't change it.
+- **Sign-in.** Nothing serves `/verify` yet. `/auth/device/confirm` refuses
+  in production until it verifies a Firebase ID token; E2E uses the dev-only
+  `/test/confirm`.
+- **Payments.** No Paddle webhook or checkout yet; `Store.topUp()` (idempotent
+  per payment reference) is the webhook's target.
+- **Limits.** `ratelimit.ts` keeps quotas in memory, so the service runs as a
+  single instance until they move to Firestore.
 - **Ops (§8.2).** No Sentry, no PostHog. The Options telemetry toggle
   (`telemetry.optIn`) is stored but nothing reads it.
 
 ## Known gaps against the spec — decide, then fix or move to the table above
 
-- **`mock` is also the production default.** `resolve.ts` isn't gated on
-  `import.meta.env.DEV`, so a production install with no key and no sign-in
-  runs `providers/mock.ts` and reports canned success.
 - **Entitlement tokens are plain Dexie settings.** §8.1b says access token in
   memory only, refresh token encrypted via `shared/crypto.ts`; today both are
   unencrypted `entitlement.*` rows in `settings`.
@@ -192,8 +195,11 @@ persists customers today.
    prompt construction (§5.2). Password fields are excluded at perception.
    One exception, chosen by the user: rows saved by Collect data, on this
    device only (see the table above). Never send them anywhere.
-7. **Credits are cost-weighted and metered from the real `usage` object**
-   (§9.2); server-side debit is one atomic conditional UPDATE (§8.3).
+7. **Credits are cost-weighted, metered from the real `usage` object and
+   kept in whole millicredits** (§9.2). The server refuses a call while the
+   balance is ≤ 0 and charges it after, with one atomic increment; it never
+   drops a cost it has incurred. `backend/src/meter.ts` and
+   `src/shared/meter.ts` must stay identical.
 8. **UI state flows through Dexie liveQuery, not messages.** Messages are
    commands only (`src/shared/messages.ts` is the contract). A conversation
    message is a step row too: the loop reads new `instruction` rows from
@@ -215,23 +221,32 @@ persists customers today.
     The exceptions can't read CSS: the theme preview swatches
     (`options/Appearance.tsx`), the toolbar badge and the outline the page
     script draws on a website.
+12. **Dev-only code sits behind `import.meta.env.DEV`, tested where it is
+    used** (not through a re-exported constant), so production builds drop
+    it: the mock provider, the E2E commands, the harness report hook, the
+    `.env` key. `npm run release:check` scans the production build for them;
+    `npm run zip` runs it with `--release` and fails on anything left.
 
 ## Commands
 
 ```bash
-npm run build            # production build → .output/chrome-mv3
+npm run build            # production build → .output/chrome-mv3 (no mock; set WXT_WORKER_URL for credits)
+npm run release:check    # what that build contains: no dev code, keys, extra permissions
+npm run zip              # build + zip + release check --release (store-only items too)
 npm run compile          # tsc --noEmit (must stay clean)
-npm test                 # all 230 unit tests: tests/ + backend/src/*.test.ts (vitest)
+npm test                 # all 255 unit tests: tests/ + backend/src/*.test.ts (vitest)
 node scripts/run-e2e.mjs all      # 13 scenarios on real Chrome, incl. the paid `real` (see below)
 node scripts/run-e2e.mjs default,replay,general   # any comma-separated subset
-node scripts/run-e2e.mjs real     # live OpenAI run (needs .env key; spends on it)
-node scripts/run-e2e.mjs hosted   # full backend flow (spawns local Worker)
+node scripts/run-e2e.mjs real     # live OpenAI run (needs .env key; spends on it, ~$0.001)
+node scripts/run-e2e.mjs hosted   # full backend flow (spawns the local backend, which calls
+                                  # OpenAI with the .env key: fractions of a cent)
 node scripts/run-e2e.mjs shots --lang=de --theme=light   # screenshots → e2e-shots/de-light/
                                   # (any scenario takes --lang/--theme; default en, navy)
 npm run i18n:sheet                # translation review spreadsheets → docs/i18n/review/
 node scripts/sw-console.mjs 30    # stream the SW console of a running dev browser
 cd backend && npm install && npx vitest run   # backend unit tests on their own
-cd backend && npm run dev                     # backend on :8787 (Node, MemoryStore)
+cd backend && npm run dev                     # backend on :8787 (Node, MemoryStore;
+                                              # TRIAL_CREDITS=500 for more than the 10-credit trial)
 ```
 
 ## The E2E harness (how it works — read before touching it)
@@ -300,8 +315,11 @@ check fails.
   Key verification sends no `max_tokens`; effort `off` omits the parameter.
 - **`hono/jwt` `verify` requires an explicit `alg`** ('HS256').
 - **Vite inlines `WXT_*` env vars in production too** — the `.env` key
-  bridge in `wxt.config.ts` is dev-gated for exactly this reason. Keep
-  secrets out of prefixed variables.
+  bridge in `wxt.config.ts` is dev-gated, and `resolve.ts` reads the key only
+  under `import.meta.env.DEV`. Keep secrets out of prefixed variables;
+  `WXT_WORKER_URL` (the server address) is the one meant for production.
+- **The harness gives the test account 500 credits** (`TRIAL_CREDITS` on the
+  backend it spawns): the real 10-credit trial can't finish scripted runs.
 - **Cold starts are slow here:** Chrome 8–41s, backend `npx tsx` up to ~18s.
 - Background processes spawned via this repo's scripts die if their parent
   dies — the orchestrator owns its children deliberately.
@@ -311,8 +329,13 @@ check fails.
 - `.env` (gitignored): `OPENAI_API_KEY=...` — dev-only BYOK/testing key,
   bridged into the dev bundle by `wxt.config.ts`. Never print it, never
   commit it, never let it into a production bundle.
-- Backend secrets (production): `wrangler secret put OPENAI_API_KEY` and
-  `JWT_SECRET`. Not needed locally — `backend/src/dev.ts` reads `.env`.
+- Backend secrets (production): Google Secret Manager, exposed to Cloud Run
+  as env — `OPENAI_API_KEY` (a separate production key with a monthly limit,
+  never the `.env` one), `JWT_SECRET`, `PADDLE_API_KEY`,
+  `PADDLE_WEBHOOK_SECRET`, `PADDLE_PRICE_CREDITS`, `PADDLE_PRICE_LICENCE`.
+  Not needed locally — `backend/src/dev.ts` reads `.env`.
+- `WXT_WORKER_URL` (build time, not a secret): the Cloud Run address baked
+  into production builds. Without it, credits mode has no server.
 
 ## Current state
 
@@ -322,11 +345,14 @@ spec: General conversations, per-automation run history, Collect data and
 the conversation token limit, and light mode, a font choice and five more
 languages (see the table above). The translations are machine-written and
 wait for native-speaker review before release (`docs/i18n/glossary.md`). Their UI has been checked by compile and unit tests and the engine by
-E2E; the UI itself still needs a pass by hand. Backend: the
-hosted flow works end to end against the in-memory store; the customer side
-above is unbuilt. M9 prep done; submission is blocked on the vertical
-(§14 Q1), name and icon (Q2), billing policy (Q7), accounts, and the
-prompt-injection review (Q8), which now has to cover General (a
-conversation reads pages on every approved site with no step limit, so a
-hostile page has more room to steer it) and the label call (page samples
-that name the columns).
+E2E; the UI itself still needs a pass by hand. Backend: billing was audited
+and hardened on 26 December (exact millicredits, request whitelist, caps,
+no lost costs, idempotent top-ups) and the hosted flow works end to end
+against the in-memory store; storage, sign-in and payments on Google Cloud
+are next (PROGRESS.md, work package A), then the extension's paywall and
+licence UI (work package B). Production builds contain no mock or dev code,
+checked by `npm run release:check`. Submission is blocked on those, the
+vertical (§14 Q1), name and icon (Q2), and the prompt-injection review
+(Q8), which now has to cover General (a conversation reads pages on every
+approved site with no step limit, so a hostile page has more room to steer
+it) and the label call (page samples that name the columns).

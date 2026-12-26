@@ -2,6 +2,7 @@
 // 1:1 to general spec §11, content inventories per UI §10.1.
 // "Your data" is the flagship screen.
 import { useEffect, useState } from 'react';
+import { DEFAULT_LLM_MODE, DEFAULT_WORKER_URL, effectiveMode } from '../../src/shared/build';
 import {
   db, useLiveQuery, useMeter, useBilling,
   creditHeadline, creditSubline,
@@ -244,7 +245,7 @@ function Sites() {
   const [worker, setWorker] = useState<string | undefined>();
   const refresh = () => {
     void chrome.permissions.getAll().then((p) => setAll(p.origins ?? []));
-    void getSetting<string>('backend.workerUrl', 'http://localhost:8787').then(setWorker);
+    void getSetting<string>('backend.workerUrl', DEFAULT_WORKER_URL).then(setWorker);
   };
   // Model-provider access is how your own key reaches the API, not a site the
   // agent works on — it's managed in Keys, and General doesn't count it.
@@ -369,15 +370,15 @@ function AddKey() {
 }
 
 function ModeSwitcher() {
-  const mode = useLiveQuery(async () => (await getSetting<LlmMode>('llm.mode', 'mock')), []);
+  const mode = useLiveQuery(async () => effectiveMode(await getSetting<string | null>('llm.mode', null)), []);
   return (
     <select
       className="input" style={{ width: 220, display: 'inline-block' }}
-      value={mode ?? 'mock'}
+      value={mode ?? DEFAULT_LLM_MODE}
       onChange={(e) => void setLlmMode(e.target.value as LlmMode)}
       aria-label={t('options.keys.modeAria')}
     >
-      <option value="mock">{t('options.keys.modeMock')}</option>
+      {import.meta.env.DEV && <option value="mock">{t('options.keys.modeMock')}</option>}
       <option value="byok">{t('options.keys.modeByok')}</option>
       <option value="hosted">{t('options.keys.modeHosted')}</option>
     </select>

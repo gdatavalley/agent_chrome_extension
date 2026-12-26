@@ -1,6 +1,7 @@
 // End-to-end app test: device-code sign-in → token → entitled proxy call →
-// atomic debit → out-of-credits. The upstream OpenAI is a local stub.
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+// exact charge → out-of-credits, plus everything the proxy must refuse or
+// strip. The upstream OpenAI is a local stub whose reply each test can set.
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { createApp } from './app';
 import { MemoryStore } from './store';
@@ -10,38 +11,52 @@ const FAKE_COMPLETION = {
   choices: [{ message: { role: 'assistant', content: '{"action":"done","outcome":"ok"}' }, finish_reason: 'stop' }],
   usage: { prompt_tokens: 9000, completion_tokens: 60, prompt_tokens_details: { cached_tokens: 2000 } },
 };
+// 7000 uncached ($0.0014) + 2000 cached ($0.00004) + 60 out ($0.000072) = $0.001512
+const FAKE_COST_MC = 1512;
+
+const MESSAGES = [
+  { role: 'system', content: 'You are a browser agent.' },
+  { role: 'user', content: [{ type: 'text', text: 'Page state…' }] },
+];
 
 let upstream: Server;
+let upstreamUrl: string;
 let upstreamCalls: Array<Record<string, unknown>>;
-let app: ReturnType<typeof createApp>;
-let store: MemoryStore;
+let nextReply: string;
 
 beforeAll(async () => {
-  upstreamCalls = [];
   upstream = createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
       upstreamCalls.push(JSON.parse(body));
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify(FAKE_COMPLETION));
+      res.end(nextReply);
     });
   });
   await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
-
-  store = new MemoryStore();
-  app = createApp({
-    store,
-    jwtSecret: 'test-secret',
-    openAiKey: 'fake-upstream-key',
-    openAiUrl: `http://127.0.0.1:${(upstream.address() as { port: number }).port}/v1/chat/completions`,
-    environment: 'development',
-  });
+  upstreamUrl = `http://127.0.0.1:${(upstream.address() as { port: number }).port}/v1/chat/completions`;
 });
 
 afterAll(() => upstream.close());
 
-async function signIn(): Promise<{ access: string; refresh: string; userId: string }> {
+beforeEach(() => {
+  upstreamCalls = [];
+  nextReply = JSON.stringify(FAKE_COMPLETION);
+});
+
+function makeApp(store: MemoryStore, extra: Partial<Parameters<typeof createApp>[0]> = {}) {
+  return createApp({
+    store,
+    jwtSecret: 'test-secret',
+    openAiKey: 'fake-upstream-key',
+    openAiUrl: upstreamUrl,
+    environment: 'development',
+    ...extra,
+  });
+}
+
+async function signIn(app: ReturnType<typeof createApp>): Promise<{ access: string; refresh: string; userId: string }> {
   const device = await (await app.request('http://x/auth/device', { method: 'POST' })).json();
   expect(device.user_code).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
 
@@ -72,48 +87,169 @@ async function signIn(): Promise<{ access: string; refresh: string; userId: stri
   return { access: tokens.access_token, refresh: tokens.refresh_token, userId: me.user_id };
 }
 
+function call(app: ReturnType<typeof createApp>, access: string, body: unknown) {
+  return app.request('http://x/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${access}` },
+    body: JSON.stringify(body),
+  });
+}
+
 describe('hosted backend, end to end', () => {
-  it('device-code sign-in issues tokens and trial balance', async () => {
-    const { userId } = await signIn();
-    const me = await store.getBalance(userId);
-    expect(me.balance).toBe(500);
+  it('device-code sign-in issues tokens and the 10-credit trial', async () => {
+    const store = new MemoryStore();
+    const app = makeApp(store);
+    const { access, userId } = await signIn(app);
+    expect((await store.getBalance(userId)).balanceMc).toBe(10_000);
+    const me = await (await app.request('http://x/v1/me', { headers: { authorization: `Bearer ${access}` } })).json();
+    expect(me.credits_remaining).toBe(10);
   });
 
-  it('proxies a chat completion, pins the model server-side, and debits atomically', async () => {
-    const { access, userId } = await signIn();
-    const res = await app.request('http://x/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${access}` },
-      body: JSON.stringify({ model: 'gpt-5.6', messages: [] }), // client model is ignored (§7.4)
-    });
+  it('proxies a call, pins the model server-side, and charges the exact cost', async () => {
+    const store = new MemoryStore();
+    const app = makeApp(store);
+    const { access, userId } = await signIn(app);
+    const res = await call(app, access, { model: 'gpt-5.6', messages: MESSAGES }); // client model is ignored (§7.4)
     expect(res.status).toBe(200);
-    const data = await res.json();
-    expect(data.choices[0].message.content).toContain('done');
+    expect((await res.json()).choices[0].message.content).toContain('done');
 
-    // The upstream received OUR pinned model, not the client's (§7.4 alias trap).
     expect(upstreamCalls[0]?.model).toBe('gpt-5.6-luna');
     expect(upstreamCalls[0]?.reasoning_effort).toBe('low');
 
-    // 9000 in (2000 cached) + 60 out → ceil($0.001472*1000) = 2 credits.
-    expect((await store.getBalance(userId)).balance).toBe(498);
-    expect(store.ledgerRows).toHaveLength(1);
-    expect(store.ledgerRows[0]?.credits).toBe(2);
+    expect((await store.getBalance(userId)).balanceMc).toBe(10_000 - FAKE_COST_MC);
+    const ledger = store.ledgerRows.filter((r) => r.userId === userId);
+    expect(ledger).toHaveLength(1);
+    expect(ledger[0]?.costMc).toBe(FAKE_COST_MC);
+    expect(ledger[0]?.estimated).toBeUndefined();
   });
 
-  it('returns 402 when the balance is exhausted', async () => {
-    const { access, userId } = await signIn();
-    const current = (await store.getBalance(userId)).balance;
-    expect(await store.debit(userId, current)).toBe(0); // drain to zero
-    const res = await app.request('http://x/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${access}` },
-      body: JSON.stringify({ messages: [] }),
+  it('forwards only the fields the agent needs, whatever the client sends', async () => {
+    const store = new MemoryStore();
+    const app = makeApp(store);
+    const { access } = await signIn(app);
+    await call(app, access, {
+      messages: MESSAGES,
+      stream: true, n: 8, service_tier: 'priority', max_completion_tokens: 1_000_000,
+      tools: [{ type: 'function', function: { name: 'x' } }], web_search_options: {},
+      audio: { voice: 'alloy' }, modalities: ['audio'], logprobs: true, temperature: 2,
     });
-    expect(res.status).toBe(402);
+    const sent = upstreamCalls[0]!;
+    expect(Object.keys(sent).sort()).toEqual([
+      'max_completion_tokens', 'messages', 'model', 'reasoning_effort', 'response_format', 'store', 'stream',
+    ]);
+    expect(sent.stream).toBe(false);
+    expect(sent.max_completion_tokens).toBe(8_000);
+    expect(sent.store).toBe(false);
+    expect(sent.response_format).toEqual({ type: 'json_object' });
+  });
+
+  it('strips unknown fields inside messages too', async () => {
+    const store = new MemoryStore();
+    const app = makeApp(store);
+    const { access } = await signIn(app);
+    await call(app, access, {
+      messages: [{ role: 'user', content: 'hi', name: 'x', tool_calls: [{ id: '1' }] }],
+    });
+    expect(upstreamCalls[0]?.messages).toEqual([{ role: 'user', content: 'hi' }]);
+  });
+
+  it('refuses a prompt over the size cap without calling the provider', async () => {
+    const store = new MemoryStore();
+    const app = makeApp(store);
+    const { access, userId } = await signIn(app);
+    const res = await call(app, access, { messages: [{ role: 'user', content: 'x'.repeat(250_001) }] });
+    expect(res.status).toBe(413);
+    expect(upstreamCalls).toHaveLength(0);
+    expect((await store.getBalance(userId)).balanceMc).toBe(10_000);
+  });
+
+  it('refuses remote image URLs and too many images', async () => {
+    const store = new MemoryStore();
+    const app = makeApp(store);
+    const { access } = await signIn(app);
+    const remote = await call(app, access, {
+      messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.com/a.jpg' } }] }],
+    });
+    expect(remote.status).toBe(400);
+    const img = { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAAA' } };
+    const many = await call(app, access, { messages: [{ role: 'user', content: [img, img, img] }] });
+    expect(many.status).toBe(413);
+    expect(upstreamCalls).toHaveLength(0);
+  });
+
+  it('refuses a request without messages', async () => {
+    const store = new MemoryStore();
+    const app = makeApp(store);
+    const { access } = await signIn(app);
+    expect((await call(app, access, { messages: [] })).status).toBe(400);
+    expect((await call(app, access, {})).status).toBe(400);
+  });
+
+  it('charges an estimate, never zero, when the provider sends no usage', async () => {
+    const store = new MemoryStore();
+    const app = makeApp(store);
+    const { access, userId } = await signIn(app);
+    nextReply = JSON.stringify({ ...FAKE_COMPLETION, usage: undefined });
+    const res = await call(app, access, { messages: MESSAGES });
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    // The extension meters from this usage, so it carries the estimate.
+    expect(data.usage.prompt_tokens).toBeGreaterThan(0);
+    const row = store.ledgerRows.find((r) => r.userId === userId)!;
+    expect(row.estimated).toBe(true);
+    expect(row.costMc).toBeGreaterThan(0);
+    expect((await store.getBalance(userId)).balanceMc).toBe(10_000 - row.costMc);
+  });
+
+  it('charges an unreadable reply and reports it as an error', async () => {
+    const store = new MemoryStore();
+    const app = makeApp(store);
+    const { access, userId } = await signIn(app);
+    nextReply = 'data: {"partial": tr';
+    const res = await call(app, access, { messages: MESSAGES });
+    expect(res.status).toBe(502);
+    expect((await store.getBalance(userId)).balanceMc).toBeLessThan(10_000);
+  });
+
+  it('a call that overdraws is charged in full; the next call gets 402', async () => {
+    const store = new MemoryStore({ trialMc: 1 });
+    const app = makeApp(store);
+    const { access, userId } = await signIn(app);
+    expect((await call(app, access, { messages: MESSAGES })).status).toBe(200);
+    expect((await store.getBalance(userId)).balanceMc).toBe(1 - FAKE_COST_MC);
+    const refused = await call(app, access, { messages: MESSAGES });
+    expect(refused.status).toBe(402);
+    expect(upstreamCalls).toHaveLength(1);
+  });
+
+  it('the daily spend ceiling blocks further calls', async () => {
+    const store = new MemoryStore();
+    const app = makeApp(store, { quota: { requestsPerHour: 100, requestsPerDay: 100, dailyCeilingMc: 2_000 } });
+    const { access } = await signIn(app);
+    expect((await call(app, access, { messages: MESSAGES })).status).toBe(200); // 1512 spent
+    expect((await call(app, access, { messages: MESSAGES })).status).toBe(200); // 3024 spent
+    expect((await call(app, access, { messages: MESSAGES })).status).toBe(429);
+    expect(upstreamCalls).toHaveLength(2);
+  });
+
+  it('production refuses an unverified device confirmation', async () => {
+    const store = new MemoryStore();
+    const app = makeApp(store, { environment: 'production' });
+    const device = await (await app.request('http://x/auth/device', { method: 'POST' })).json();
+    const res = await app.request('http://x/auth/device/confirm', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ user_code: device.user_code, email: 'someone@example.com' }),
+    });
+    expect(res.status).toBe(501);
+    // And the test helpers don't exist there.
+    expect((await app.request('http://x/test/confirm', { method: 'POST' })).status).toBe(404);
   });
 
   it('refresh rotates and the old refresh token is rejected on replay', async () => {
-    const { refresh } = await signIn();
+    const store = new MemoryStore();
+    const app = makeApp(store);
+    const { refresh } = await signIn(app);
     const rotated = await app.request('http://x/auth/refresh', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

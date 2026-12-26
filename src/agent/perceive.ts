@@ -31,6 +31,31 @@ export interface Perception {
   latencyMs: number;
 }
 
+// The menu is most of every prompt, so its size is the cost of a step. A long
+// feed whose links are named after whole posts could otherwise reach hundreds
+// of thousands of characters: slow, costly on the user's own key, and refused
+// by our server past its prompt cap (backend/src/proxy.ts).
+export const MENU_LIMITS = { maxNameChars: 200, maxMenuChars: 60_000 };
+
+export function formatMenu(
+  elements: readonly IndexedElement[],
+  limits: { maxNameChars: number; maxMenuChars: number } = MENU_LIMITS,
+): string {
+  const lines: string[] = [];
+  let size = 0;
+  for (const e of elements) {
+    const name = e.name.length > limits.maxNameChars ? `${e.name.slice(0, limits.maxNameChars)}…` : e.name;
+    const line = `${e.index}. ${e.role} "${name}"`;
+    if (size + line.length + 1 > limits.maxMenuChars) {
+      lines.push(`(${elements.length - lines.length} more elements on this page are not listed)`);
+      break;
+    }
+    lines.push(line);
+    size += line.length + 1;
+  }
+  return lines.join('\n');
+}
+
 function axString(v: unknown): string {
   const val = (v as { value?: unknown } | undefined)?.value;
   return typeof val === 'string' ? val : '';
@@ -79,7 +104,7 @@ export async function perceive(runId: string, tabId: number): Promise<Perception
       elements.push({ index: elements.length + 1, role, name, backendNodeId: n.backendDOMNodeId });
     }
   }
-  const menu = elements.map((e) => `${e.index}. ${e.role} "${e.name}"`).join('\n');
+  const menu = formatMenu(elements);
 
   return {
     url: layout.result?.value?.url ?? '',

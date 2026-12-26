@@ -3,6 +3,7 @@
 // Access-token claims: sub, plan, credits_remaining (advisory), exp, iat.
 import { sign, verify } from 'hono/jwt';
 import type { BalanceRow, Store, UserRow } from './store';
+import { toCredits } from './meter';
 
 const ACCESS_TTL_S = 15 * 60;
 const REFRESH_TTL_MS = 30 * 24 * 3600 * 1000;
@@ -31,7 +32,7 @@ export async function issueTokenPair(
     {
       sub: user.id,
       plan: balance.plan,
-      credits_remaining: balance.balance, // advisory for UI — the ledger is authoritative
+      credits_remaining: toCredits(balance.balanceMc), // advisory for UI — the ledger is authoritative
       iat: now,
       exp: now + ACCESS_TTL_S,
     },
@@ -44,7 +45,7 @@ export async function issueTokenPair(
     token_type: 'Bearer',
     expires_in: ACCESS_TTL_S,
     refresh_token: refreshToken,
-    credits_remaining: balance.balance,
+    credits_remaining: toCredits(balance.balanceMc),
   };
 }
 

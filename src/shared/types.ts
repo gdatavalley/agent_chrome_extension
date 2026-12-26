@@ -394,6 +394,11 @@ export interface ModelConfig {
   // parameter reject the whole request, so this has to be expressible in config
   // rather than being a code change (§7.6).
   reasoningEffort: 'low' | 'medium' | 'high' | 'off';
+  // Prompts above this many input tokens are priced higher for the whole
+  // request (gpt-5.6-luna: 2x input, 1.5x output past 272K).
+  longContextThreshold?: number;
+  longContextInputMultiplier?: number;
+  longContextOutputMultiplier?: number;
 }
 
 // Fallback only — §7.6: model IDs and prices live in remote config.
@@ -403,6 +408,9 @@ export const DEFAULT_MODEL: ModelConfig = {
   cachedInputPer1M: 0.02,
   outputPer1M: 1.2,
   reasoningEffort: 'low',
+  longContextThreshold: 272_000,
+  longContextInputMultiplier: 2,
+  longContextOutputMultiplier: 1.5,
 };
 
 // Which tier is paying for inference. 'mock' is the dev stand-in, 'byok' bills
@@ -412,13 +420,13 @@ export type BillingTier = 'mock' | 'byok' | 'hosted';
 // Credit allowance per hosted plan (§9.4). Drives the meter denominator, so a
 // Pro user stops being told they have "N of 500 trial credits".
 export const PLAN_CREDITS: Record<string, number> = {
-  trial: 500,
+  trial: 10, // $0.01 of model use, about one euro cent
   starter: 7_000,
   pro: 14_000,
   power: 35_000,
 };
 
-const TRIAL_CREDITS = 500;
+const TRIAL_CREDITS = 10;
 
 export function planAllowance(plan: string | undefined): number {
   return PLAN_CREDITS[(plan ?? 'trial').toLowerCase()] ?? TRIAL_CREDITS;

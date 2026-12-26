@@ -1,18 +1,25 @@
 // Storage abstraction. Local dev and tests use the in-memory implementation;
-// production uses Supabase (schema.sql). The interface mirrors the SQL —
-// especially debit(), which is atomic and conditional (§8.3).
+// production gets a database-backed adapter with the same contract.
+//
+// Money is kept in whole MILLICREDITS (1 credit = 1000 mc = $0.001 of provider
+// cost), so nothing is rounded between the meter and the balance.
 export interface UserRow { id: string; email: string; createdAt: number }
 export interface DeviceCodeRow {
   deviceCode: string; userCode: string; userId: string | null;
   status: 'pending' | 'confirmed' | 'consumed'; expiresAt: number; createdAt: number;
 }
-export interface BalanceRow { userId: string; balance: number; plan: string }
+export interface BalanceRow { userId: string; balanceMc: number; plan: string }
 export interface LedgerRow {
   userId: string; ts: number; model: string;
   promptTokens: number; cachedTokens: number; completionTokens: number;
-  credits: number; latencyMs?: number; stepNumber?: number; fingerprint?: string;
+  /** Charged millicredits; negative for a top-up. */
+  costMc: number;
+  /** True when the provider sent no usage and the charge is our estimate. */
+  estimated?: boolean;
+  latencyMs?: number; stepNumber?: number; fingerprint?: string;
 }
 export interface RefreshRow { id: string; userId: string; tokenHash: string; expiresAt: number }
+export interface TopUpResult { balanceMc: number; applied: boolean }
 
 export interface Store {
   createUser(email: string): Promise<UserRow>;
@@ -22,13 +29,30 @@ export interface Store {
   getDeviceCode(deviceCode: string): Promise<DeviceCodeRow | null>;
   updateDeviceCode(deviceCode: string, patch: Partial<DeviceCodeRow>): Promise<void>;
   getBalance(userId: string): Promise<BalanceRow>;
-  /** Atomic conditional debit. Returns new balance, or -1 when insufficient. */
-  debit(userId: string, cost: number): Promise<number>;
-  topUp(userId: string, amount: number, reference: string): Promise<number>;
+  /**
+   * Charge a call that has already happened. Always succeeds and may take the
+   * balance below zero: the provider has billed us, so the cost is recorded,
+   * not dropped. The proxy refuses the next call while the balance is <= 0,
+   * and the next top-up pays the difference. Returns the new balance.
+   */
+  charge(userId: string, costMc: number): Promise<number>;
+  /**
+   * Add purchased credits. Idempotent per payment reference: a webhook that is
+   * delivered twice credits once (applied=false on the repeat).
+   */
+  topUp(userId: string, amountMc: number, reference: string): Promise<TopUpResult>;
   addLedger(row: LedgerRow): Promise<void>;
   createRefreshToken(userId: string, tokenHash: string, ttlMs: number): Promise<RefreshRow>;
   consumeRefreshToken(tokenHash: string): Promise<RefreshRow | null>;
 }
+
+export interface MemoryStoreOptions {
+  /** Free credits for a new account, in millicredits. */
+  trialMc?: number;
+}
+
+/** New accounts start with 10 credits ($0.01 of model use, about one euro cent). */
+export const DEFAULT_TRIAL_MC = 10_000;
 
 // ----------------------------------------------------------- in-memory ---
 
@@ -38,13 +62,19 @@ export class MemoryStore implements Store {
   private balances = new Map<string, BalanceRow>();
   private ledger: LedgerRow[] = [];
   private refresh = new Map<string, RefreshRow>();
+  private references = new Set<string>();
+  private trialMc: number;
+
+  constructor(options: MemoryStoreOptions = {}) {
+    this.trialMc = options.trialMc ?? DEFAULT_TRIAL_MC;
+  }
 
   async createUser(email: string): Promise<UserRow> {
     const existing = [...this.users.values()].find((u) => u.email === email);
     if (existing) return existing;
     const user: UserRow = { id: crypto.randomUUID(), email, createdAt: Date.now() };
     this.users.set(user.id, user);
-    this.balances.set(user.id, { userId: user.id, balance: 500, plan: 'trial' });
+    this.balances.set(user.id, { userId: user.id, balanceMc: this.trialMc, plan: 'trial' });
     return user;
   }
 
@@ -75,27 +105,31 @@ export class MemoryStore implements Store {
   }
 
   async getBalance(userId: string): Promise<BalanceRow> {
-    return this.balances.get(userId) ?? { userId, balance: 0, plan: 'trial' };
+    const row = this.balances.get(userId);
+    return row ? { ...row } : { userId, balanceMc: 0, plan: 'trial' };
   }
 
-  // Single-statement semantics: the check and the decrement are one operation.
-  async debit(userId: string, cost: number): Promise<number> {
-    const row = this.balances.get(userId) ?? { userId, balance: 0, plan: 'trial' };
-    if (row.balance < cost) return -1;
-    row.balance -= cost;
+  async charge(userId: string, costMc: number): Promise<number> {
+    if (!Number.isInteger(costMc) || costMc < 0) throw new Error(`invalid charge ${costMc}`);
+    const row = this.balances.get(userId) ?? { userId, balanceMc: 0, plan: 'trial' };
+    row.balanceMc -= costMc;
     this.balances.set(userId, row);
-    return row.balance;
+    return row.balanceMc;
   }
 
-  async topUp(userId: string, amount: number, reference: string): Promise<number> {
-    const row = this.balances.get(userId) ?? { userId, balance: 0, plan: 'trial' };
-    row.balance += amount;
+  async topUp(userId: string, amountMc: number, reference: string): Promise<TopUpResult> {
+    if (!Number.isInteger(amountMc)) throw new Error(`invalid top-up ${amountMc}`);
+    const row = this.balances.get(userId) ?? { userId, balanceMc: 0, plan: 'trial' };
+    // Check and record the reference in the same step as the credit.
+    if (this.references.has(reference)) return { balanceMc: row.balanceMc, applied: false };
+    this.references.add(reference);
+    row.balanceMc += amountMc;
     this.balances.set(userId, row);
     this.ledger.push({
       userId, ts: Date.now(), model: `topup:${reference}`,
-      promptTokens: 0, cachedTokens: 0, completionTokens: 0, credits: -amount,
+      promptTokens: 0, cachedTokens: 0, completionTokens: 0, costMc: -amountMc,
     });
-    return row.balance;
+    return { balanceMc: row.balanceMc, applied: true };
   }
 
   async addLedger(row: LedgerRow): Promise<void> {

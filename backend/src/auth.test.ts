@@ -18,7 +18,7 @@ describe('entitlement tokens (§8.1b)', () => {
     const claims = await verifyAccessToken(pair.access_token, SECRET);
     expect(claims?.sub).toBe(user.id);
     expect(pair.expires_in).toBe(900);
-    expect(pair.credits_remaining).toBe(500);
+    expect(pair.credits_remaining).toBe(10); // the trial, reported in credits
   });
 
   it('rejects a token signed with a different secret', async () => {

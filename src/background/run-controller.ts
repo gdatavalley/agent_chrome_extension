@@ -3,6 +3,7 @@
 // gate detach timers, and onDetach → paused:detached mapping (§3.5).
 // Holds no durable state — runs live in Dexie; this is orchestration only.
 import { db, getSetting } from '../memory/db';
+import { DEFAULT_WORKER_URL } from '../shared/build';
 import { ensureOffscreen } from './offscreen';
 import { refusalFor } from '../shared/concurrency';
 import { fail, UserError } from '../shared/messages';
@@ -116,7 +117,7 @@ export async function startRun(
 // new instruction, so a site granted in between is usable straight away.
 async function approvedSiteSnapshot(): Promise<string[]> {
   const { origins = [] } = await chrome.permissions.getAll();
-  const worker = await getSetting<string>('backend.workerUrl', 'http://localhost:8787');
+  const worker = await getSetting<string>('backend.workerUrl', DEFAULT_WORKER_URL);
   return approvedOrigins(origins, worker);
 }
 

@@ -712,7 +712,10 @@ async function waitForReport(predicate, timeoutMs = 90_000, autoApprove = false)
 }
 
 async function runHosted() {
-  const backend = spawn('npx', ['tsx', 'src/dev.ts'], { cwd: resolve('backend'), shell: true });
+  // The real trial (10 credits) can't finish a scripted run; give the test account more.
+  const backend = spawn('npx', ['tsx', 'src/dev.ts'], {
+    cwd: resolve('backend'), shell: true, env: { ...process.env, TRIAL_CREDITS: '500' },
+  });
   backend.stdout.on('data', (d) => process.stdout.write(String(d).replace(/^/gm, '[api] ')));
   backend.stderr.on('data', (d) => process.stdout.write(String(d).replace(/^/gm, '[api!] ')));
   // A cold `npx tsx` start has taken 18s here, past the old 10s budget — the
@@ -746,14 +749,19 @@ async function runHosted() {
     await pushCommand({ kind: 'start', mode: 'hosted', task: { title: 'Dismiss the cookie banner, then apply the filters', site: `${HARNESS}/spike.html`, readOnly: false } });
     const done = await waitForReport((r) => ['complete', 'stopped:stuck'].includes(r.run.state), 120_000, true);
     const balance = await (await fetch(`http://localhost:8787/test/balance/${userId}`)).json();
-    const debited = 500 - balance.balance;
-    pass = pass && !!done && done.run.state === 'complete' && debited === done.run.creditsUsed;
+    // Both sides bill to the thousandth of a credit, so they must agree exactly
+    // (compared in millicredits to stay clear of float noise).
+    const debited = signin.credits - balance.balance;
+    pass = pass && !!done && done.run.state === 'complete'
+      && Math.round(debited * 1000) === Math.round(done.run.creditsUsed * 1000);
     console.log(`[e2e] hosted run: state=${done?.run.state}, creditsUsed=${done?.run.creditsUsed}, serverDebit=${debited}`);
 
     // 2. Out of credits → paused:credits → top up → resume → completes (§9.7).
     await fetch('http://localhost:8787/test/credits', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ user_id: userId, amount: -(balance.balance - 1) }),
+      // Leave one thousandth of a credit: the next call overdraws it and the
+      // one after is refused. (A whole credit now covers several steps.)
+      body: JSON.stringify({ user_id: userId, amount: -(balance.balance - 0.001) }),
     });
     rmSync(RESULTS);
     await pushCommand({ kind: 'start', mode: 'hosted', task: { title: 'Apply the filters', site: `${HARNESS}/spike.html`, readOnly: false } });

@@ -35,7 +35,9 @@ export default defineConfig({
       'tabs', 'offscreen', 'alarms', 'notifications',
     ],
     host_permissions: isDev ? ['http://localhost/*', 'https://api.openai.com/*'] : [],
-    optional_host_permissions: ['https://*/*', 'http://localhost/*'],
+    // localhost is for the dev harness only: production would have to justify
+    // it to store review, and nothing in a production build uses it.
+    optional_host_permissions: isDev ? ['https://*/*', 'http://localhost/*'] : ['https://*/*'],
     action: { default_title: '__MSG_actionTitle__' },
     options_ui: { page: 'options.html', open_in_tab: true },
     commands: {

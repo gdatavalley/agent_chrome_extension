@@ -3,11 +3,14 @@
 // (§3.5), never discards a checkpoint.
 import { getSetting, setSetting } from '../memory/db';
 import { PausedError } from './router';
+import { DEFAULT_WORKER_URL } from '../shared/build';
 
 const REFRESH_MARGIN_MS = 30_000;
 
 export async function workerUrl(): Promise<string> {
-  return getSetting('backend.workerUrl', 'http://localhost:8787');
+  const url = await getSetting('backend.workerUrl', DEFAULT_WORKER_URL);
+  if (!url) throw new PausedError('auth', 'no credits server configured in this build');
+  return url;
 }
 
 export async function ensureAccessToken(): Promise<string> {

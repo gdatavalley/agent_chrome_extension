@@ -1,5 +1,6 @@
 // Deterministic stand-in for the model, used by the E2E harness and dev runs
-// when no API key is configured (setting llm.mode = 'mock'). It exercises the
+// (setting llm.mode = 'mock'). Dev builds only: resolve.ts loads it behind
+// import.meta.env.DEV, so production builds don't contain it. It exercises the
 // full protocol — zod-validated actions, usage objects, credits — so the
 // loop, guardrails, gates and metering are all tested against the real code
 // paths. Task title prefixes script the interesting paths:
