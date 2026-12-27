@@ -17,9 +17,10 @@ vi.mock('../src/shared/crypto', () => ({
 }));
 
 import { keyInUse, knownModel, PROVIDER_IDS, PROVIDERS } from '../src/llm/providers';
-import { getModelChoice, modelConfig } from '../src/llm/models';
+import { getModelChoice, modelConfig, type ModelChoice } from '../src/llm/models';
+import { forgetCatalogs } from '../src/llm/catalog';
 import { resolveLlm } from '../src/llm/resolve';
-import { CallFailed, ownKeyProblem, ownKeyProvider, type CallArgs } from '../src/llm/router';
+import { CallFailed, ownKeyProblem, ownKeyProvider, parseAction, UnusableAnswer, type CallArgs } from '../src/llm/router';
 import { keyProblemOf, pausedAs, PausedError } from '../src/llm/paused';
 import { UserError } from '../src/shared/messages';
 import { usdFor } from '../src/shared/meter';
@@ -98,6 +99,26 @@ describe('a key goes only to its own provider', () => {
     expect(llm.providerId).toBe('openai');
     expect(sent[0]!.url).toBe(PROVIDERS.openai.url);
     expect(sent[0]!.headers.get('authorization')).toBe('Bearer sk-first-made-up');
+  });
+
+  it('with keys of two providers saved, each choice sends that key to its own provider only, with its own model', async () => {
+    keys.push(record('oa', 'openai', FAKE_KEYS.openai, 1), record('or', 'openrouter', FAKE_KEYS.openrouter, 2));
+    settings.set('llm.mode', 'byok');
+    const choose = async (keyId: string | null) => {
+      settings.set('llm.keyId', keyId);
+      provider(() => answer());
+      const llm = await resolveLlm();
+      await llm.provider.call(args(llm.model));
+      return { id: llm.providerId, url: sent[0]!.url, auth: sent[0]!.headers.get('authorization'), model: sent[0]!.body.model, body: JSON.stringify(sent[0]!.body) };
+    };
+    const newest = await choose(null);
+    expect(newest).toMatchObject({ id: 'openrouter', url: PROVIDERS.openrouter.url, auth: `Bearer ${FAKE_KEYS.openrouter}`, model: PROVIDERS.openrouter.startModel });
+    const openai = await choose('oa');
+    expect(openai).toMatchObject({ id: 'openai', url: PROVIDERS.openai.url, auth: `Bearer ${FAKE_KEYS.openai}`, model: PROVIDERS.openai.startModel });
+    for (const r of [newest, openai]) {
+      expect(r.body).not.toContain(FAKE_KEYS.openai);
+      expect(r.body).not.toContain(FAKE_KEYS.openrouter);
+    }
   });
 
   it('the key in use never travels in a body, even when a page or an instruction holds it', async () => {
@@ -238,6 +259,14 @@ describe('when a call fails on the user’s own key', () => {
     expect(await outcome(ownKeyProvider(PROVIDERS.openai, 'sk-made-up', noWait).call(args()))).toBe('error.call.network');
   });
 
+  it('an answer the agent can’t use still carries what it cost, so the run counts it', async () => {
+    provider(() => json({ choices: [{ message: { content: 'no JSON here' } }], usage: { prompt_tokens: 1400, completion_tokens: 450, cost: 0.00023 } }));
+    const err = await ownKeyProvider(PROVIDERS.openai, 'sk-made-up', noWait).call(args()).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnusableAnswer);
+    expect((err as UnusableAnswer).msg.key).toBe('error.call.unreadableOwn');
+    expect((err as UnusableAnswer).usage).toMatchObject({ prompt_tokens: 1400, completion_tokens: 450, cost: 0.00023 });
+  });
+
   it('keeps no part of the provider’s message, which can repeat the key', async () => {
     provider(error(500, { message: 'bad key sk-made-up-0123', code: 'server_error' }));
     const err = await ownKeyProvider(PROVIDERS.openai, 'sk-made-up', { wait: async () => {} }).call(args()).catch((e: unknown) => e);
@@ -256,6 +285,98 @@ describe('when a call fails on the user’s own key', () => {
     const problem = (status: number, code?: string) => ownKeyProblem(new CallFailed(status, code, undefined));
     expect([problem(401), problem(402), problem(404), problem(429, 'insufficient_quota'), problem(429), problem(500)])
       .toEqual(['refused', 'balance', 'model', 'balance', null, null]);
+  });
+});
+
+describe('reading what the model wrote', () => {
+  it('takes the first whole object: the same one written twice, text around it, braces inside strings', () => {
+    const twice = '{"action":"click","index":1}\n\n{"action":"click","index":1}';
+    expect(parseAction(twice)).toEqual({ action: 'click', index: 1 });
+    expect(parseAction('Sure. {"action":"done","outcome":"a } and a { inside"} Anything else? {')).toEqual({ action: 'done', outcome: 'a } and a { inside' });
+    expect(parseAction('{oops} ```json\n{"action":"done","outcome":"x \\" } y"}\n```')).toEqual({ action: 'done', outcome: 'x " } y' });
+    expect(() => parseAction('no object at all')).toThrow();
+    expect(() => parseAction('{"action":"click","index":1')).toThrow();
+  });
+});
+
+describe('OpenRouter', () => {
+  const spec = PROVIDERS.openrouter;
+  const own = (id: string, effort: ModelChoice['reasoningEffort'] = 'low') =>
+    args(modelConfig('openrouter', { model: id, reasoningEffort: effort }));
+  const LIST = { data: [
+    { id: 'openai/gpt-5.6-luna', architecture: { input_modalities: ['text', 'image'] }, pricing: { prompt: '0.0000002', completion: '0.0000012', input_cache_read: '0.00000002' } },
+    { id: 'someone/text-only', architecture: { input_modalities: ['text'] }, pricing: { prompt: '0.000001', completion: '0.000002' } },
+    { id: 'someone/free-model:free', architecture: { input_modalities: ['text', 'image'] }, pricing: { prompt: '0', completion: '0' } },
+  ] };
+  let listReads: Array<string | null> = [];
+  // The chat address answers `chat`; the public model list answers `list`.
+  function openrouter(chat: (n: number) => Response, list: () => Response = () => json(LIST)): void {
+    sent = [];
+    listReads = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      if (url === spec.catalog!.url) {
+        listReads.push(new Headers(init.headers).get('authorization'));
+        return list();
+      }
+      sent.push({ url, headers: new Headers(init.headers), body: JSON.parse(String(init.body)) });
+      return chat(sent.length);
+    });
+  }
+  const call = (chat: (n: number) => Response, model = 'openai/gpt-5.6-luna', list?: () => Response) => {
+    openrouter(chat, list);
+    return outcome(ownKeyProvider(spec, FAKE_KEYS.openrouter, noWait).call(own(model)));
+  };
+  const error = (status: number, metadata?: Record<string, unknown>) =>
+    () => json({ error: { code: status, message: `refused ${FAKE_KEYS.openrouter}`, ...(metadata ? { metadata } : {}) } }, status);
+  beforeEach(() => forgetCatalogs());
+
+  it('asks only for providers that keep and train on nothing, sends the effort its own way, and nothing meant for OpenAI', async () => {
+    openrouter(() => answer());
+    await ownKeyProvider(spec, FAKE_KEYS.openrouter, noWait).call(own('anthropic/claude-haiku-5.5'));
+    const body = sent[0]!.body;
+    expect(sent[0]!.url).toBe('https://openrouter.ai/api/v1/chat/completions');
+    expect(body.provider).toEqual({ data_collection: 'deny' });
+    expect(body.reasoning).toEqual({ effort: 'low' });
+    expect(body).not.toHaveProperty('reasoning_effort');
+    expect(body).not.toHaveProperty('store');
+    expect(body).not.toHaveProperty('prompt_cache_options');
+    expect(body.max_tokens).toBe(8192);
+    expect(body.model).toBe('anthropic/claude-haiku-5.5');
+    expect(body.response_format).toEqual({ type: 'json_object' });
+    openrouter(() => answer());
+    await ownKeyProvider(spec, FAKE_KEYS.openrouter, noWait).call(own('anthropic/claude-haiku-5.5', 'off'));
+    expect(sent[0]!.body).not.toHaveProperty('reasoning');
+  });
+
+  it('keeps the cost OpenRouter reports, for a model the table doesn’t price too', async () => {
+    expect(modelConfig('openrouter', { model: 'someone/new-model', reasoningEffort: 'low' }).unpriced).toBe(true);
+    openrouter(() => answer({ prompt_tokens: 900, completion_tokens: 40, cost: 0.000214 }));
+    const r = await ownKeyProvider(spec, FAKE_KEYS.openrouter, noWait).call(own('someone/new-model'));
+    expect(r.usage.cost).toBe(0.000214);
+  });
+
+  it('a key’s spending limit reads as no funds, a content block as a sentence, any other 403 as a refused key', async () => {
+    expect(await call(error(403, { limit_usd: 5, spend_usd: 5.01, limit_source: 'key' }))).toBe('key:balance');
+    expect(await call(error(402))).toBe('key:balance');
+    expect(await call(error(403, { reasons: ['violence'], flagged_input: 'what the page said' }))).toBe('error.call.blocked');
+    expect(await call(error(403))).toBe('key:refused');
+    expect(await call(error(401))).toBe('key:refused');
+  });
+
+  it('a model id OpenRouter doesn’t list means "choose another model"; any other 400 stays a failed call', async () => {
+    expect(await call(error(400), 'nobody/not-a-model')).toBe('key:model');
+    expect(listReads).toEqual([null]); // the list is read without the key
+    expect(await call(error(400), 'openai/gpt-5.6-luna')).toBe('error.call.failed');
+    forgetCatalogs();
+    expect(await call(error(400), 'nobody/not-a-model', () => json({}, 500))).toBe('error.call.failed');
+  });
+
+  it('reads its model list: prices per million tokens, which take pictures, and no free models', () => {
+    const list = spec.catalog!.read(LIST);
+    expect(list.get('openai/gpt-5.6-luna')).toEqual({ pictures: true, price: { inputPer1M: 0.2, cachedInputPer1M: 0.02, outputPer1M: 1.2 } });
+    expect(list.get('someone/text-only')?.pictures).toBe(false);
+    expect(list.has('someone/free-model:free')).toBe(false);
+    expect(spec.catalog!.read({ nothing: true }).size).toBe(0);
   });
 });
 

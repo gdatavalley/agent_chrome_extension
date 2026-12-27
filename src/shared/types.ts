@@ -343,7 +343,7 @@ export interface AuditEvent {
 
 // The providers a user can bring an API key for. Everything about each one
 // (address, headers, prices) is in src/llm/providers/index.ts.
-export type ProviderId = 'openai';
+export type ProviderId = 'openai' | 'openrouter';
 
 export interface KeyRecord {
   id: string;

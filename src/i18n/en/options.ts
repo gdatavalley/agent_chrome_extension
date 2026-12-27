@@ -90,6 +90,9 @@ export const options = {
   'options.models.prices': 'Prices',
   'options.models.unpriced': 'not known',
   'options.models.unpricedNote': 'This model’s prices aren’t known here, so its runs show tokens without a cost. Your provider’s dashboard has the real figures.',
+  'options.models.reportedNote': '{provider} reports what each call costs, so your runs show their real cost.',
+  'options.models.notOffered': '{provider} doesn’t offer a model with this id. Check the spelling, or choose one from the list.',
+  'options.models.noPictures': 'This model doesn’t accept pictures, and the agent sometimes needs to send one. Choose a model that does.',
   // <m>…</m> is the option name in monospace: the text of effortOff.
   'options.models.costNote': 'Thinking is billed as output, which costs several times more than input, so a higher effort makes every run cost more. Choose <m>off</m> if your model doesn’t accept an effort setting.',
 

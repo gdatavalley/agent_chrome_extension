@@ -11,7 +11,7 @@ import { getModelChoice } from '../src/llm/models';
 import { chooseKey } from '../src/llm/resolve';
 import { hasSession, sealOldSession } from '../src/llm/session';
 import { redactKeys } from '../src/llm/redact';
-import { CallFailed, ownKeyProblem, pingProvider } from '../src/llm/router';
+import { CallFailed, ownKeyProblemFor, pingProvider } from '../src/llm/router';
 import { automationDatasetId, clearDataset, deleteDatasets } from '../src/collect/store';
 import { DEFAULT_COLLECT_LIMITS } from '../src/collect/dedupe';
 import { initialColumns } from '../src/collect/recipe';
@@ -371,7 +371,7 @@ async function checkKey(spec: ProviderSpec, key: string): Promise<void> {
     await pingProvider(spec, key, model);
   } catch (err) {
     if (!(err instanceof CallFailed)) throw err;
-    switch (ownKeyProblem(err)) {
+    switch (await ownKeyProblemFor(spec, model, err)) {
       case 'model': throw new ModelRefusedError(msg('error.modelRefused', { model }));
       case 'balance': throw new UserError(msg('error.keyBalance'));
       case 'refused': throw new UserError(msg('error.keyRejected'));

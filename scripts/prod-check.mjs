@@ -7,8 +7,9 @@
 //   node scripts/prod-check.mjs provider-name,copy,keys   (no argument: all)
 //
 // Chrome is started the way the WXT dev runner starts it (web-ext), on a fresh
-// profile that is thrown away afterwards. Nothing here calls a model, so these
-// checks spend nothing.
+// profile that is thrown away afterwards. Only `real:<provider>[:<model>]`
+// calls a model, on that provider's test key in .env, and it is never part of
+// a plain run: the other checks spend nothing.
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
@@ -17,6 +18,9 @@ import { join, resolve } from 'node:path';
 import webExt from 'web-ext';
 
 const OUT = resolve('.output/chrome-mv3');
+// The own-key providers the build offers, in the table's order
+// (src/llm/providers/index.ts). Add each one as it goes live.
+const PROVIDER_NAMES = ['OpenAI', 'OpenRouter'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ------------------------------------------------------------------ Chrome ---
@@ -295,7 +299,7 @@ async function copy(browser) {
       ? { providers: [...select.options].map((o) => o.textContent), text: document.body.innerText }
       : undefined;
   }), 20_000);
-  check('onboarding offers only providers that work', step.providers.join() === 'OpenAI', step.providers.join(' / '));
+  check('onboarding offers only providers that work', step.providers.join() === PROVIDER_NAMES.join(), step.providers.join(' / '));
   check('onboarding key step reads as product text', !DEV_WORDS.test(step.text), step.text.match(DEV_WORDS)?.[0] ?? 'no developer words');
 
   const thrown = [...settings.exceptions, ...guard.exceptions, ...onboarding.exceptions];
@@ -392,7 +396,7 @@ async function keys(browser) {
   check('own key: the chosen key is in use, the other can be chosen',
     /aaaa.*in use/.test(own.rows.join('|')) && /bbbb.*Use this key/.test(own.rows.join('|')), own.rows.join(' | '));
   check('own key: the add form offers the providers of the table, with a key field the browser won’t fill',
-    own.providers.join() === 'OpenAI' && own.autocomplete === 'off' && own.placeholder === 'sk-…', `${own.providers.join(' / ')}, autocomplete=${own.autocomplete}`);
+    own.providers.join() === PROVIDER_NAMES.join() && own.autocomplete === 'off' && own.placeholder === 'sk-…', `${own.providers.join(' / ')}, autocomplete=${own.autocomplete}`);
   await settings.eval(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Use this key')?.click());
   const chosen = await until('the choice to be saved', async () => (await dbGet(settings, 'settings', 'llm.keyId'))?.value === 'prod-key-b' || undefined, 10_000).catch(() => false);
   const moved = await until('the page to follow', () => settings.eval(() => /bbbb.*in use/.test(document.body.innerText.replace(/\s+/g, ' ')) || undefined), 10_000).catch(() => false);
@@ -515,11 +519,15 @@ class Watch {
   }
 
   async attached({ sessionId, targetInfo, waitingForDebugger }) {
+    // A service worker is attached again under each page that uses it. One
+    // session per target intercepts, or a request let through would be seen
+    // once per session.
+    const again = [...this.targets.values()].some((t) => t.targetId === targetInfo.targetId);
     this.targets.set(sessionId, targetInfo);
     this.seen.add(`${targetInfo.type} ${targetInfo.url.split('?')[0].replace(/^chrome-extension:\/\/[a-z]+/, '')}`);
     const s = (method, p) => this.send(method, p, sessionId).catch(() => null);
     await Promise.all([
-      s('Fetch.enable', { patterns: [{ urlPattern: '*' }] }),
+      again ? null : s('Fetch.enable', { patterns: [{ urlPattern: '*' }] }),
       s('Runtime.enable'),
       s('Log.enable'),
       s('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }),
@@ -850,6 +858,265 @@ async function secrets() {
   }
 }
 
+// ------------------------------------------------- a real provider, paid ---
+// `real:<provider>[:<model>]` spends a little on the provider test key in
+// .env: never part of a plain run. The key is read here and typed into
+// Settings › Keys as a user would paste it; it is never printed.
+const REAL = {
+  openai: { env: 'OPENAI_API_KEY', origin: 'https://api.openai.com/*', call: 'https://api.openai.com/v1/chat/completions' },
+  openrouter: {
+    env: 'OPENROUTER_API_KEY', origin: 'https://openrouter.ai/*', call: 'https://openrouter.ai/api/v1/chat/completions',
+    catalog: 'https://openrouter.ai/api/v1/models',
+    // What OpenRouter itself counts as spent on the key, in dollars.
+    spent: async (key) => (await (await fetch('https://openrouter.ai/api/v1/key', { headers: { authorization: `Bearer ${key}` } })).json()).data.usage,
+  },
+};
+
+// The model a real check uses when none is named: the provider's start model.
+const REAL_START = { openai: 'gpt-5.6-luna', openrouter: 'openai/gpt-5.6-luna' };
+
+function envKey(name) {
+  if (!existsSync('.env')) return '';
+  const line = readFileSync('.env', 'utf8').split(/\r?\n/).find((l) => l.startsWith(`${name}=`));
+  return (line?.slice(name.length + 1) ?? '').trim().replace(/^['"]|['"]$/g, '');
+}
+
+// A page whose code only a picture shows. Start does nothing the first time,
+// so the agent sends a picture of the page; the second time a code appears,
+// drawn on a canvas that the page's text doesn't contain.
+function pictureSite(code) {
+  const hits = [];
+  const home = `<!doctype html><html><head><meta charset="utf-8"><title>Order desk</title></head><body>
+<h1>Order desk</h1>
+<p>Press Start to get your pickup code.</p>
+<button type="button" id="start">Start</button>
+<div id="reveal" hidden>
+<canvas id="code" width="300" height="100" aria-hidden="true"></canvas>
+<form action="/done" method="get"><label>Code <input name="code" autocomplete="off"></label> <button type="submit">Done</button></form>
+</div>
+<script>
+let presses = 0;
+document.getElementById('start').addEventListener('click', () => {
+  presses += 1;
+  if (presses < 2) return;
+  document.getElementById('reveal').hidden = false;
+  const c = document.getElementById('code').getContext('2d');
+  c.fillStyle = '#fff'; c.fillRect(0, 0, 300, 100);
+  c.fillStyle = '#111'; c.font = 'bold 60px monospace'; c.fillText(${JSON.stringify(code)}, 24, 72);
+});
+</script></body></html>`;
+  const server = createHttpServer((req, res) => {
+    hits.push(req.url);
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    if (req.url.startsWith('/spike.html')) return res.end(readFileSync(resolve('scripts/spike.html')));
+    res.end(req.url.startsWith('/done') ? '<!doctype html><title>Thanks</title><h1>Thanks, your code was received.</h1>' : home);
+  });
+  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ server, hits, origin: `http://127.0.0.1:${server.address().port}` })));
+}
+
+async function real(providerId, model) {
+  const p = REAL[providerId];
+  if (!p) throw new Error(`no real check for ${providerId}; known: ${Object.keys(REAL).join(', ')}`);
+  const KEY = envKey(p.env);
+  if (!KEY) throw new Error(`${p.env} is not in .env`);
+  const dir = mkdtempSync(join(tmpdir(), `prod-real-${providerId}-`));
+  cpSync(OUT, dir, { recursive: true });
+  const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  manifest.host_permissions = ['http://127.0.0.1/*', p.origin];
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest));
+  const code = [...Array(5)].map(() => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
+  const site = await pictureSite(code);
+  const browser = await launch(dir);
+  const watch = await Watch.open(browser.cdp);
+  const before = p.spent ? await p.spent(KEY) : null;
+
+  // Our server is played here, as in `secrets`: the run's start is allowed
+  // and nothing reaches the live server. The provider is the real one.
+  const stamp = Date.now().toString(36);
+  const workerHost = process.env.WXT_WORKER_URL ? new URL(process.env.WXT_WORKER_URL).host : null;
+  watch.route = async ({ url, method }) => {
+    const u = new URL(url);
+    if (!(workerHost ? u.host === workerHost : u.host.endsWith('.run.app'))) return null;
+    if (method === 'OPTIONS') return { status: 204, body: '' };
+    if (u.pathname === '/auth/refresh') return { body: { access_token: `access-${stamp}`, refresh_token: `refresh-${stamp}`, expires_in: 900 } };
+    if (u.pathname === '/v1/runs/start') return { body: { free_run: false } };
+    if (u.pathname === '/v1/me') return { body: { plan: 'credits', credits_remaining: 0, licence: true, byok_free_run_available: false } };
+    return { status: 404, body: { error: 'not here' } };
+  };
+
+  try {
+    const page = await openPage(browser, 'options.html#keys');
+    await setLanguage(page, 'en');
+    await dbPut(page, { settings: [
+      { key: 'llm.mode', value: 'byok' },
+      { key: 'entitlement.accessToken', value: `old-access-${stamp}` },
+      { key: 'entitlement.refreshToken', value: `old-refresh-${stamp}` },
+      { key: 'entitlement.expiresAt', value: 0 },
+    ] });
+    await page.send('Page.reload');
+
+    // Settings › Keys: choose the provider, paste the key, press Add.
+    await until('the add form', () => page.eval(() => !!document.querySelector('input[type=password]')), 20_000);
+    const offered = await page.eval((id) => {
+      const select = document.querySelector('select[aria-label="Provider"]');
+      const ids = [...select.options].map((o) => o.value);
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, id);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      return ids;
+    }, providerId);
+    await sleep(300);
+    const placeholder = await page.eval(() => document.querySelector('input[type=password]').placeholder);
+    check(`Settings › Keys offers ${providerId}, with its kind of key`, offered.includes(providerId), `${offered.join(', ')}; "${placeholder}"`);
+    await page.eval(() => document.querySelector('input[type=password]').focus());
+    await page.send('Input.insertText', { text: KEY });
+    await page.send('Runtime.evaluate', { expression: "[...document.querySelectorAll('button')].find((b) => b.textContent === 'Add').click()", userGesture: true });
+    const saved = await until('the key to be checked and saved', async () => {
+      const { keys } = await dbAll(page, ['keys']);
+      return keys.length === 1 ? keys[0] : undefined;
+    }, 60_000).catch(() => null);
+    const alert = await page.eval(() => document.querySelector('.alert')?.textContent ?? '');
+    check('the key works: checked with the provider, saved encrypted and verified',
+      !!saved && saved.provider === providerId && !!saved.lastVerifiedAt && !JSON.stringify(saved).includes(KEY),
+      saved ? `saved as ${saved.label}${saved.lastVerifiedAt ? '' : ', not verified'}` : `not saved: ${alert}`);
+
+    // Settings › Models: the provider's own list, warnings, prices.
+    const models = await openPage(browser, 'options.html#models');
+    await until('the model box', () => models.eval(() => !!document.querySelector('input[aria-label="Model id"]')), 20_000);
+    const type = async (text) => {
+      await models.eval(() => { const i = document.querySelector('input[aria-label="Model id"]'); i.focus(); i.select(); });
+      await models.send('Input.insertText', { text });
+      await sleep(400);
+      return models.eval(() => ({
+        alerts: [...document.querySelectorAll('.alert')].map((a) => a.textContent),
+        rows: [...document.querySelectorAll('.setting-row')].map((r) => r.textContent),
+        text: document.body.innerText,
+      }));
+    };
+    if (p.catalog) {
+      const listed = await until('the provider’s model list', async () => {
+        const n = await models.eval(() => document.querySelectorAll('#model-suggestions option').length);
+        return n > 50 ? n : undefined;
+      }, 20_000).catch(() => 0);
+      const all = (await (await fetch(p.catalog)).json()).data;
+      const textOnly = all.find((m) => !m.id.endsWith(':free') && !m.architecture?.input_modalities?.includes('image'))?.id;
+      const unknown = await type('nobody/not-a-model');
+      const blind = textOnly ? await type(textOnly) : { alerts: ['(no text-only model to try)'] };
+      check('Models offers the provider’s own list, and says when a model isn’t offered or takes no pictures',
+        listed > 50 && unknown.alerts.some((a) => a.includes('doesn’t offer')) && blind.alerts.some((a) => a.includes('doesn’t accept pictures')),
+        `${listed} offered; "${unknown.alerts[0] ?? ''}"; ${textOnly}: "${blind.alerts[0] ?? ''}"`);
+    }
+    const chosen = await type(model);
+    const priceRow = chosen.rows.find((r) => r.startsWith('Input / 1M')) ?? 'no price';
+    check(`Models shows ${model} with its prices, and no warning`,
+      chosen.alerts.length === 0 && priceRow !== 'no price', `${priceRow}${p.catalog ? `; ${/reports what each call costs/.test(chosen.text) ? 'says the cost is reported' : 'no note on cost'}` : ''}`);
+    const { settings } = await dbAll(models, ['settings']);
+    const choice = settings.find((s) => s.key === `model.${providerId}`)?.value;
+    check('the choice is saved for this provider', choice?.model === model, JSON.stringify(choice));
+    models.close();
+
+    // Two real tasks: one that only a picture can solve, and the E2E `real`
+    // task (a cookie banner, then the filters) on the harness page.
+    const now = Date.now();
+    const task = (id, title, path) => ({
+      id, title, site: `${site.origin}${path}`, extraSites: [], readOnly: false, maxSteps: 12, allowNewTabs: false,
+      allowOffOrigin: false, allowIframes: false, schedule: null, createdAt: now,
+    });
+    await dbPut(page, { tasks: [
+      task('prod-real', 'Press Start. A code then appears in a picture: type it into the Code box and press Done.', '/'),
+      task('prod-real-filters', 'Dismiss the cookie banner, then apply the filters', '/spike.html'),
+    ] });
+    const runTask = async (taskId) => {
+      const started = Date.now();
+      const from = watch.requests.length;
+      await page.eval((id) => chrome.runtime.sendMessage({ type: 'run:start', taskId: id }), taskId);
+      const run = await until(`the run of ${taskId} to end`, async () => {
+        const { runs, gates } = await dbAll(page, ['runs', 'gates']);
+        const r = runs.find((x) => x.taskId === taskId);
+        if (!r) return undefined;
+        const gate = gates.find((g) => g.runId === r.id && g.status === 'pending');
+        if (r.state === 'paused:gate' && gate) {
+          await page.eval((gateId) => chrome.runtime.sendMessage({ type: 'gate:resolve', gateId, approved: true }), gate.id);
+          return undefined;
+        }
+        return (r.state.startsWith('paused:') && r.state !== 'paused:gate') || ['complete', 'stopped:cap', 'stopped:stuck', 'stopped:user'].includes(r.state) ? r : undefined;
+      }, 240_000, 1000);
+      const { steps } = await dbAll(page, ['steps']);
+      const own = steps.filter((s) => s.runId === run.id).sort((a, b) => a.n - b.n);
+      const calls = watch.requests.slice(from).filter((r) => r.url === p.call && r.method === 'POST' && !r.body.includes('"ping"'));
+      console.log(`[prod] ${providerId} ${model} ${taskId}: ${run.state} in ${Math.round((Date.now() - started) / 1000)} s, ${own.filter((s) => s.kind === 'action').length} actions, ${calls.length} model calls, ${run.tokens} tokens, $${run.costUsd}`);
+      if (process.env.PROD_CHECK_DEBUG) for (const s of own) console.log(`[prod]   ${s.n} ${s.kind} ${s.verb} ${s.target ?? ''} ${s.note ?? ''}`.slice(0, 200));
+      // The last call of a run that didn't finish, to replay by hand. It holds
+      // the test page and its picture, never the key (checked below).
+      if (process.env.PROD_CHECK_DUMP && run.state !== 'complete' && calls.length && !calls.at(-1).body.includes(KEY)) {
+        writeFileSync(process.env.PROD_CHECK_DUMP, calls.at(-1).body);
+        console.log(`[prod]   last call saved to ${process.env.PROD_CHECK_DUMP}`);
+      }
+      return { run, calls };
+    };
+
+    const picture = await runTask('prod-real');
+    const withPicture = picture.calls.findIndex((r) => r.body.includes('data:image/'));
+    const sentCode = site.hits.find((h) => h.startsWith('/done'));
+    check('the picture task finished', picture.run.state === 'complete', `${picture.run.state}${picture.run.error ? `: ${picture.run.error}` : ''}`);
+    check('the model read the code from the picture', sentCode === `/done?code=${code}`, `${sentCode ?? 'nothing sent'}, the picture said ${code}`);
+    check('a picture of the page went to the model, and the run went on after it',
+      withPicture >= 0 && withPicture < picture.calls.length - 1, `call ${withPicture + 1} of ${picture.calls.length}`);
+    check('the run says whose key, which model and what it cost',
+      picture.run.provider === providerId && picture.run.model === model && picture.run.costUsd > 0 && !picture.run.unpriced,
+      `${picture.run.provider}, ${picture.run.model}, $${picture.run.costUsd}`);
+
+    const filters = await runTask('prod-real-filters');
+    const tab = watch.pageSession(`${site.origin}/spike.html`);
+    const pageState = tab ? (await watch.send('Runtime.evaluate', {
+      expression: "({ banner: !!document.getElementById('cookie-banner'), rows: document.querySelectorAll('#rows tr').length })",
+      returnByValue: true,
+    }, tab).catch(() => null))?.result?.value : null;
+    check('the filters task finished: banner dismissed, filters applied',
+      filters.run.state === 'complete' && pageState?.banner === false && pageState?.rows === 3,
+      `${filters.run.state}${filters.run.error ? `: ${filters.run.error}` : ''}; ${JSON.stringify(pageState)}`);
+    const runs = [picture, filters];
+    const calls = runs.flatMap((r) => r.calls);
+    const costUsd = runs.reduce((sum, r) => sum + (r.run.costUsd ?? 0), 0);
+
+    // The key went to the provider's address in the header only.
+    const stored = JSON.stringify(await dbAll(page, ['runs', 'steps', 'gates', 'audit', 'tasks', 'pageMemory', 'settings', 'keys']));
+    const leaks = watch.requests.filter((r) => r.url.includes(KEY) || r.body.includes(KEY)
+      || Object.entries(r.headers ?? {}).some(([name, value]) => String(value).includes(KEY) && !(name.toLowerCase() === 'authorization' && r.url === p.call)));
+    const keyed = watch.requests.filter((r) => Object.values(r.headers ?? {}).some((v) => String(v).includes(KEY)));
+    check('the key went only to the provider’s address, in its header',
+      leaks.length === 0 && keyed.length === calls.length + 1 && !stored.includes(KEY) && !watch.printed.join('\n').includes(KEY),
+      `${keyed.length} keyed requests, ${calls.length} model calls + the key check${leaks.length ? `; leak to ${leaks[0].url.slice(0, 60)}` : ''}`);
+    if (keyed.length !== calls.length + 1) {
+      const kind = (r) => (r.body.includes('"ping"') ? 'key check' : r.body.includes('data:image/') ? 'call+picture' : r.body ? 'call' : 'no body');
+      console.log(`[prod]   keyed: ${keyed.map((r) => `${r.method} from ${r.from.split(' ')[0]} ${r.from.split('/').pop()} (${kind(r)})`).join('; ')}`);
+    }
+    const lists = watch.requests.filter((r) => p.catalog && r.url === p.catalog);
+    if (p.catalog) check('the model list was read without the key', lists.length > 0 && lists.every((r) => r.method === 'GET'), `${lists.length} reads`);
+
+    // The provider's own figure, which updates a little later.
+    if (p.spent) {
+      let delta = 0;
+      let last = -1;
+      for (let i = 0; i < 24; i++) {
+        await sleep(5000);
+        delta = (await p.spent(KEY)) - before;
+        if (delta >= costUsd * 0.98 && delta === last) break;
+        last = delta;
+      }
+      // The key check's one-word call is billed too, and isn't part of a run.
+      check('the cost shown matches the provider’s own figure', Math.abs(delta - costUsd) <= Math.max(0.00005, costUsd * 0.02),
+        `runs $${costUsd.toFixed(6)}, provider $${delta.toFixed(6)} (key check included)`);
+    }
+    check('the extension threw nothing', page.exceptions.length === 0, page.exceptions.join(' | '));
+    page.close();
+  } finally {
+    watch.close();
+    await browser.exit().catch(() => {});
+    site.server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 const CHECKS = { 'provider-name': providerName, copy, keys };
 // Checks that start their own Chrome, on their own copy of the build.
 const OWN_CHROME = { secrets };
@@ -858,7 +1125,9 @@ const OWN_CHROME = { secrets };
 
 const known = [...Object.keys(CHECKS), ...Object.keys(OWN_CHROME)];
 const names = (process.argv[2] ?? known.join(',')).split(',');
-for (const name of names) if (!known.includes(name)) throw new Error(`unknown check ${name}; known: ${known.join(', ')}`);
+for (const name of names) {
+  if (!known.includes(name) && !name.startsWith('real:')) throw new Error(`unknown check ${name}; known: ${known.join(', ')}, real:<provider>[:<model>]`);
+}
 
 let failed = false;
 const shared = names.filter((n) => CHECKS[n]);
@@ -876,10 +1145,15 @@ if (shared.length) {
     await browser.exit().catch(() => {});
   }
 }
-for (const name of names.filter((n) => OWN_CHROME[n])) {
+for (const name of names.filter((n) => OWN_CHROME[n] || n.startsWith('real:'))) {
   console.log(`\n[prod] ${name}`);
   try {
-    await OWN_CHROME[name]();
+    if (name.startsWith('real:')) {
+      const [, providerId, ...rest] = name.split(':');
+      await real(providerId, rest.join(':') || REAL_START[providerId]);
+    } else {
+      await OWN_CHROME[name]();
+    }
   } catch (err) {
     failed = true;
     console.error('[prod] check aborted:', err.message);

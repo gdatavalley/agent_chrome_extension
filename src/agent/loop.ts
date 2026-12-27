@@ -22,7 +22,7 @@ import {
   type BillingTier, type CachedSequence, type Gate, type GuardrailDefaults, type LabelAnswer,
   type PickerDecision, type PickerState, type Recipe, type Run, type RunState, type Step, type Task,
 } from '../shared/types';
-import type { Provider } from '../llm/router';
+import { UnusableAnswer, type Provider } from '../llm/router';
 import { PausedError, pausedAs } from '../llm/paused';
 import type { AgentAction, ModelResult } from '../llm/schemas';
 import type { LabelInput } from '../llm/prompts';
@@ -575,8 +575,14 @@ export class AgentLoop {
         await this.pauseFor(err);
         return null;
       }
+      await this.accountUnusable(err);
       throw err;
     }
+  }
+
+  // An answer the agent couldn't use was billed all the same.
+  private async accountUnusable(err: unknown): Promise<void> {
+    if (err instanceof UnusableAnswer && err.usage) await this.account(err.usage).catch(() => {});
   }
 
   private async captureScreenshot(): Promise<string | undefined> {
@@ -1178,6 +1184,7 @@ export class AgentLoop {
         await this.pauseFor(err);
         return null;
       }
+      await this.accountUnusable(err);
       throw err;
     }
   }
@@ -1195,10 +1202,15 @@ export class AgentLoop {
   }
 
   private async account(usage: ModelResult['usage']): Promise<void> {
-    // Kept to the thousandth, as billed, so the stored sum has no float noise.
-    this.run.creditsUsed = Math.round((this.run.creditsUsed + creditsFor(usage, this.deps.model)) * 1000) / 1000;
-    this.run.tokens = (this.run.tokens ?? 0) + usage.prompt_tokens + usage.completion_tokens;
     const usd = this.callUsd(usage);
+    // On the user's own key the provider's reported cost is the truth, so the
+    // per-run cap counts it too (1 credit = $0.001), priced model or not.
+    const credits = this.deps.mode === 'byok' && usage.cost !== undefined
+      ? Math.max(0, Math.ceil(usage.cost * 1e6 - 1e-6)) / 1000
+      : creditsFor(usage, this.deps.model);
+    // Kept to the thousandth, as billed, so the stored sum has no float noise.
+    this.run.creditsUsed = Math.round((this.run.creditsUsed + credits) * 1000) / 1000;
+    this.run.tokens = (this.run.tokens ?? 0) + usage.prompt_tokens + usage.completion_tokens;
     if (usd === null) this.run.unpriced = true;
     else this.run.costUsd = (this.run.costUsd ?? 0) + usd;
     await this.meterUsage(usage, usd);

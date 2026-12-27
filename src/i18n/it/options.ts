@@ -92,6 +92,9 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.models.prices': 'Prezzi',
   'options.models.unpriced': 'non noti',
   'options.models.unpricedNote': 'I prezzi di questo modello non sono noti qui, quindi le sue esecuzioni mostrano i token senza un costo. I dati reali sono nella dashboard del tuo provider.',
+  'options.models.reportedNote': '{provider} comunica il costo di ogni chiamata, quindi le tue esecuzioni mostrano il loro costo reale.',
+  'options.models.notOffered': '{provider} non offre un modello con questo id. Controlla come è scritto, o scegline uno dall’elenco.',
+  'options.models.noPictures': 'Questo modello non accetta immagini, e a volte l’agente deve inviarne una. Scegli un modello che le accetti.',
   // <m>…</m> is the option name in monospace: the text of effortOff.
   'options.models.costNote': 'Il ragionamento si paga come output, che costa diverse volte più dell’input, quindi un livello più alto rende più cara ogni esecuzione. Scegli <m>disattivato</m> se il tuo modello non accetta questa impostazione.',
 

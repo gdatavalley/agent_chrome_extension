@@ -3,12 +3,13 @@
 // own-key providers' addresses, headers and prices are in providers/index.ts.
 import type { ModelConfig } from '../shared/types';
 import { DEFAULT_MODEL } from '../shared/types';
-import { msg } from '../i18n/core';
+import { msg, type Msg } from '../i18n/core';
 import { UserError } from '../shared/messages';
 import type { AgentAction, LabelAction, LabelResult, ModelResult } from './schemas';
 import { AgentActionSchema, LabelSchema } from './schemas';
 import { keyPaused, PausedError, type KeyProblem } from './paused';
-import type { ProviderSpec } from './providers';
+import type { Effort, ProviderSpec } from './providers';
+import { notOffered } from './catalog';
 import { buildLabelMessages, buildMessages, type LabelInput, type PromptInput } from './prompts';
 import { redactKeys, redactKeysDeep } from './redact';
 
@@ -31,11 +32,35 @@ export interface Provider {
   label(args: LabelCallArgs): Promise<LabelResult>;
 }
 
-function jsonObject(raw: unknown): unknown {
+// The first whole JSON object in what the model wrote. Models sometimes wrap
+// it in other text, or write the same object twice.
+export function jsonObject(raw: unknown): unknown {
   const text = typeof raw === 'string' ? raw : JSON.stringify(raw);
-  const match = text.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error('model returned no JSON object');
-  return JSON.parse(match[0]);
+  for (let start = text.indexOf('{'); start >= 0; start = text.indexOf('{', start + 1)) {
+    const end = objectEnd(text, start);
+    if (end < 0) break;
+    try {
+      return JSON.parse(text.slice(start, end + 1));
+    } catch { /* not JSON after all: try the next brace */ }
+  }
+  throw new Error('model returned no JSON object');
+}
+
+// Where the object opened at `start` closes, braces inside strings ignored;
+// -1 if it never does.
+function objectEnd(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (c === '\\') i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return i;
+  }
+  return -1;
 }
 
 export function parseAction(raw: unknown): AgentAction {
@@ -61,7 +86,20 @@ export class CallFailed extends Error {
 }
 
 // An answer the agent can't use. Shown with a text that fits the billing mode.
-class Unreadable extends Error {}
+// The provider billed the call all the same, so its usage goes with it.
+class Unreadable extends Error {
+  constructor(readonly usage?: ModelResult['usage']) {
+    super('unreadable answer');
+  }
+}
+
+// What the user sees for an answer the agent couldn't use. The run still
+// counts what it cost (loop.ts), so it matches the provider's bill.
+export class UnusableAnswer extends UserError {
+  constructor(m: Msg, readonly usage?: ModelResult['usage']) {
+    super(m);
+  }
+}
 
 const CODE = /^[a-z_]{1,48}$/;
 const word = (v: unknown) => (typeof v === 'string' && CODE.test(v) ? v : undefined);
@@ -72,10 +110,18 @@ const MODEL_FIELDS = new Set(['model', 'reasoning_effort', 'response_format']);
 async function callFailed(res: Response): Promise<CallFailed> {
   let code: string | undefined;
   try {
-    const err = (JSON.parse(await res.text()) as { error?: { code?: unknown; type?: unknown; param?: unknown } }).error;
+    const err = (JSON.parse(await res.text()) as { error?: { code?: unknown; type?: unknown; param?: unknown; metadata?: unknown } }).error;
     // OpenAI names the field it refused in `param` ("reasoning_effort").
     const param = word(err?.param);
-    code = param && MODEL_FIELDS.has(param) ? `unsupported:${param}` : word(err?.code) ?? word(err?.type);
+    // OpenRouter's codes are numbers; which details it adds says why. Only
+    // the names of the fields are looked at, never their values.
+    const meta = err?.metadata && typeof err.metadata === 'object' ? err.metadata : {};
+    const budget = 'limit_usd' in meta || 'spend_usd' in meta;
+    const moderation = 'flagged_input' in meta || 'reasons' in meta;
+    code = param && MODEL_FIELDS.has(param) ? `unsupported:${param}`
+      : budget ? 'budget'
+        : moderation ? 'moderation'
+          : word(err?.code) ?? word(err?.type);
   } catch { /* not JSON: the status says enough */ }
   return new CallFailed(res.status, code, retryAfter(res.headers));
 }
@@ -97,10 +143,14 @@ interface Target {
   url: string;
   headers: Record<string, string>;
   body?: Record<string, unknown>;
+  // How this address takes the reasoning effort (ProviderSpec.effort).
+  effort?(effort: Effort): Record<string, unknown>;
   // The user's key: it goes in the headers and never in a body, whatever
   // the page or the instruction put there.
   secret?: string;
 }
+
+const openAiEffort = (effort: Effort) => ({ reasoning_effort: effort });
 
 // --- chat completions: the format of OpenAI, our server and most others ---
 async function completion(
@@ -115,7 +165,7 @@ async function completion(
     messages,
     // §7.4: pin low at tiers 2–3. 'off' omits the parameter for models that
     // reject it outright rather than ignoring it.
-    ...(model.reasoningEffort !== 'off' ? { reasoning_effort: model.reasoningEffort } : {}),
+    ...(model.reasoningEffort !== 'off' ? (target.effort ?? openAiEffort)(model.reasoningEffort) : {}),
     response_format: { type: 'json_object' },
   });
   let res: Response;
@@ -146,11 +196,11 @@ async function completion(
   };
 }
 
-function parsed<T>(parse: () => T): T {
+function parsed<T>(parse: () => T, usage: ModelResult['usage']): T {
   try {
     return parse();
   } catch {
-    throw new Unreadable();
+    throw new Unreadable(usage);
   }
 }
 
@@ -158,12 +208,12 @@ function parsed<T>(parse: () => T): T {
 // in the run: a key in it goes nowhere.
 async function chatCompletions(target: Target, args: CallArgs): Promise<ModelResult> {
   const { content, usage } = await completion(target, args.model, buildMessages(args.prompt), args.signal);
-  return { action: redactKeysDeep(parsed(() => parseAction(content))), usage };
+  return { action: redactKeysDeep(parsed(() => parseAction(content), usage)), usage };
 }
 
 async function labelCompletions(target: Target, args: LabelCallArgs): Promise<LabelResult> {
   const { content, usage } = await completion(target, args.model, buildLabelMessages(args.label), args.signal);
-  return { label: redactKeysDeep(parsed(() => parseLabel(content))), usage };
+  return { label: redactKeysDeep(parsed(() => parseLabel(content), usage)), usage };
 }
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
@@ -173,17 +223,29 @@ const refused = (err: unknown) => err instanceof PausedError && err.kind === 'au
 // What a failed own-key call says about the user's key or model, if anything.
 export function ownKeyProblem(err: CallFailed): KeyProblem | null {
   const { status, code } = err;
-  if (status === 402 || code === 'insufficient_quota') return 'balance';
+  // A key's own spending limit counts as no funds: the fix is the same.
+  if (status === 402 || code === 'insufficient_quota' || code === 'budget') return 'balance';
   if (status === 404 || code === 'model_not_found' || code?.startsWith('unsupported:')) return 'model';
+  if (code === 'moderation') return null;
   if (status === 401 || status === 403) return 'refused';
   return null;
 }
 
-function ownKeyFailure(err: unknown): never {
-  if (err instanceof Unreadable) throw new UserError(msg('error.call.unreadableOwn'));
-  if (!(err instanceof CallFailed)) throw err;
+// The same, plus what only the provider's model list can tell: OpenRouter
+// answers a model id it doesn't know with a bare 400.
+export async function ownKeyProblemFor(spec: ProviderSpec, model: string, err: CallFailed): Promise<KeyProblem | null> {
   const problem = ownKeyProblem(err);
+  if (problem) return problem;
+  if (err.status === 400 && await notOffered(spec, model)) return 'model';
+  return null;
+}
+
+async function ownKeyFailure(spec: ProviderSpec, model: string, err: unknown): Promise<never> {
+  if (err instanceof Unreadable) throw new UnusableAnswer(msg('error.call.unreadableOwn'), err.usage);
+  if (!(err instanceof CallFailed)) throw err;
+  const problem = await ownKeyProblemFor(spec, model, err);
   if (problem) throw keyPaused(problem);
+  if (err.code === 'moderation') throw new UserError(msg('error.call.blocked'));
   if (err.status === 429) throw new UserError(msg('error.call.busy'));
   throw new UserError(msg('error.call.failed', { status: err.status }));
 }
@@ -191,7 +253,7 @@ function ownKeyFailure(err: unknown): never {
 // On credits our server answered: 402 and 401 are about our credits and the
 // sign-in, never the user's own provider.
 function creditsFailure(err: unknown): never {
-  if (err instanceof Unreadable) throw new UserError(msg('error.call.unreadable'));
+  if (err instanceof Unreadable) throw new UnusableAnswer(msg('error.call.unreadable'), err.usage);
   if (!(err instanceof CallFailed)) throw err;
   if (err.status === 402) throw new PausedError('credits', 'out of credits');
   if (err.status === 401) throw new PausedError('auth', 'not accepted');
@@ -227,13 +289,14 @@ async function withRetries<T>(call: () => Promise<T>, wait: Wait): Promise<T> {
 // The user's own key, straight from the browser to the provider. The key goes
 // to spec.url and nowhere else.
 export function ownKeyProvider(spec: ProviderSpec, apiKey: string, options: { wait?: Wait } = {}): Provider {
-  const target: Target = { url: spec.url, headers: spec.headers(apiKey), body: spec.body, secret: apiKey };
+  const target: Target = { url: spec.url, headers: spec.headers(apiKey), body: spec.body, effort: spec.effort, secret: apiKey };
   const wait = options.wait ?? sleep;
-  const own = <T>(call: () => Promise<T>): Promise<T> => withRetries(call, wait).catch(ownKeyFailure);
+  const own = <T>(model: string, call: () => Promise<T>): Promise<T> =>
+    withRetries(call, wait).catch((err: unknown) => ownKeyFailure(spec, model, err));
   return {
     id: spec.id,
-    call: (args) => own(() => chatCompletions(target, args)),
-    label: (args) => own(() => labelCompletions(target, args)),
+    call: (args) => own(args.model.model, () => chatCompletions(target, args)),
+    label: (args) => own(args.model.model, () => labelCompletions(target, args)),
   };
 }
 

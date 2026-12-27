@@ -21,7 +21,8 @@ import { getSetting, setSetting } from '../../src/memory/db';
 import { formatTokens } from '../../src/collect/limit';
 import { chooseKey, setLlmMode, type LlmMode } from '../../src/llm/resolve';
 import { getModelChoice, modelConfig, setModelChoice, type ModelChoice } from '../../src/llm/models';
-import { isProviderId, keyInUse, knownModel, PROVIDER_IDS, PROVIDERS } from '../../src/llm/providers';
+import { isProviderId, keyInUse, knownModel, PROVIDER_IDS, PROVIDERS, type ModelPrice } from '../../src/llm/providers';
+import { providerCatalog, type Catalog } from '../../src/llm/catalog';
 import { formatNumber, locale, t, tn, type Key } from '../../src/i18n/core';
 import { rich } from '../../src/i18n/rich';
 import { Appearance } from './Appearance';
@@ -464,6 +465,15 @@ function Models({ onOpenKeys }: { onOpenKeys: () => void }) {
     void getModelChoice(provider).then((value) => { if (live) setChoice({ provider, value }); });
     return () => { live = false; };
   }, [provider]);
+  // The provider's public model list, when it has one: read only on the
+  // user's own key, never on credits.
+  const [catalog, setCatalog] = useState<{ provider: ProviderId; list: Catalog | null } | null>(null);
+  useEffect(() => {
+    if (mode !== 'byok' || !PROVIDERS[provider].catalog) return;
+    let live = true;
+    void providerCatalog(PROVIDERS[provider]).then((list) => { if (live) setCatalog({ provider, list }); });
+    return () => { live = false; };
+  }, [provider, mode]);
   if (!saved || choice?.provider !== provider) return null;
   if (mode === 'byok' && !saved.inUse) {
     return (
@@ -483,6 +493,14 @@ function Models({ onOpenKeys }: { onOpenKeys: () => void }) {
   const value = choice.value;
   const m = modelConfig(provider, value);
   const fixedEffort = knownModel(provider, value.model)?.noEffort === true;
+  const list = catalog?.provider === provider ? catalog.list : null;
+  const listed = list?.get(value.model.trim());
+  // Today's prices from the provider's list, else the table's.
+  const prices: ModelPrice | undefined = listed?.price ?? (m.unpriced ? undefined : m);
+  const offers = [
+    ...spec.suggested,
+    ...(list ? [...list].filter(([id, x]) => x.pictures && !spec.suggested.includes(id)).map(([id]) => id).sort() : []),
+  ];
   const update = (patch: Partial<ModelChoice>) => {
     const next = { ...value, ...patch };
     setChoice({ provider, value: next });
@@ -503,9 +521,15 @@ function Models({ onOpenKeys }: { onOpenKeys: () => void }) {
           value={value.model} onChange={(e) => update({ model: e.target.value })}
         />
         <datalist id="model-suggestions">
-          {spec.suggested.map((id) => <option key={id} value={id} />)}
+          {offers.map((id) => <option key={id} value={id} />)}
         </datalist>
       </div>
+      {list && value.model.trim() && !listed && (
+        <div className="alert" style={{ margin: '10px 0' }}>{t('options.models.notOffered', { provider: spec.name })}</div>
+      )}
+      {listed && !listed.pictures && (
+        <div className="alert" style={{ margin: '10px 0' }}>{t('options.models.noPictures')}</div>
+      )}
       <div className="setting-row">
         <span>{t('options.models.effort')}</span>
         <select
@@ -519,17 +543,19 @@ function Models({ onOpenKeys }: { onOpenKeys: () => void }) {
           <option value="off">{t('options.models.effortOff')}</option>
         </select>
       </div>
-      {m.unpriced ? (
+      {prices ? (
         <>
-          <div className="setting-row"><span>{t('options.models.prices')}</span><span className="mono meta">{t('options.models.unpriced')}</span></div>
-          <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 14, maxWidth: '58ch' }}>{t('options.models.unpricedNote')}</p>
+          <div className="setting-row"><span>{t('options.models.input')}</span><span className="mono meta">{formatUsdFixed(prices.inputPer1M)}</span></div>
+          <div className="setting-row"><span>{t('options.models.cachedInput')}</span><span className="mono meta">{formatUsdFixed(prices.cachedInputPer1M)}</span></div>
+          <div className="setting-row"><span>{t('options.models.output')}</span><span className="mono meta">{formatUsdFixed(prices.outputPer1M)}</span></div>
         </>
       ) : (
-        <>
-          <div className="setting-row"><span>{t('options.models.input')}</span><span className="mono meta">{formatUsdFixed(m.inputPer1M)}</span></div>
-          <div className="setting-row"><span>{t('options.models.cachedInput')}</span><span className="mono meta">{formatUsdFixed(m.cachedInputPer1M)}</span></div>
-          <div className="setting-row"><span>{t('options.models.output')}</span><span className="mono meta">{formatUsdFixed(m.outputPer1M)}</span></div>
-        </>
+        <div className="setting-row"><span>{t('options.models.prices')}</span><span className="mono meta">{t('options.models.unpriced')}</span></div>
+      )}
+      {spec.reportsCost ? (
+        <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 14, maxWidth: '58ch' }}>{t('options.models.reportedNote', { provider: spec.name })}</p>
+      ) : !prices && (
+        <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 14, maxWidth: '58ch' }}>{t('options.models.unpricedNote')}</p>
       )}
       <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 14, maxWidth: '58ch' }}>
         {rich('options.models.costNote', { m: (chunk) => <span className="mono" style={{ fontSize: 12 }}>{chunk}</span> })}

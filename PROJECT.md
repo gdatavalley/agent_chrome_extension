@@ -287,8 +287,9 @@ the launch list are in **PROGRESS.md › Work package A**.
 
 ## Adding an own-key provider
 
-Only OpenAI is in the table today, and every provider is reached with an API
-key the user pastes; signing in with a subscription is out of scope. The plan
+OpenAI and OpenRouter are in the table today, and every provider is reached
+with an API key the user pastes; signing in with a subscription is out of
+scope. The plan
 and the addresses are in **PROGRESS.md › Work package D**, the key's
 protection in **work package E**. Room for several providers was made on
 27 December (D step 1); this is how a new one fits.
@@ -297,18 +298,24 @@ protection in **work package E**. Room for several providers was made on
 (`src/llm/providers/index.ts`): id, name, host permission (`origin`), the one
 address its key goes to (`url`), `headers(key)`, request fields only that
 address takes (`body`), key placeholder, the page where keys are made
-(`keyPage`), start model, suggested models and a price list. To add one: add
-its id to `ProviderId` in `src/shared/types.ts` (tsc then insists on the table
-entry), add the entry, and everything below reads from it.
+(`keyPage`), start model, suggested models and a price list. Optional: how
+the reasoning effort is sent (`effort`; unset is OpenAI's `reasoning_effort`),
+`reportsCost` (each answer carries `usage.cost` in dollars, so runs show the
+real cost of any model), and `catalog` (a public model list, read without the
+key, that Settings › Models offers and prices). To add one: add its id to
+`ProviderId` in `src/shared/types.ts` (tsc then insists on the table entry),
+add the entry, and everything below reads from it.
 
 | Where | What reads the table |
 |---|---|
 | `src/llm/providers/index.ts` | `keyInUse(keys, llm.keyId)`: the key the user chose, else the newest; key and provider always from the same record. `knownModel()`: prices of a model id, a dated snapshot included |
 | `src/llm/models.ts` | One model choice per provider in setting `model.<provider>` (OpenAI takes over the old `model.config`). `modelConfig()` prices it; a model the table lacks is `unpriced` (tokens shown, no dollar amount). Credits always use `DEFAULT_MODEL` (setting `model.hosted`, which `fetchRemoteConfig()` writes) |
 | `src/llm/router.ts` | `ownKeyProvider(spec, key)` sends to `spec.url` only. Chat-completions format; `usage.cost` is kept when a provider reports it. `pingProvider()` is the key check |
+| `src/llm/catalog.ts` | `providerCatalog(spec)`: the public model list, kept an hour per page, null when unreadable; `notOffered()` tells a bare 400 from a model id the provider doesn't have |
 | `src/llm/resolve.ts` | byok: `keyInUse()` → that record's provider and model |
 | `entrypoints/background.ts` | `addKey` (asks for `spec.origin`, makes the new key the one in use), `testKey`, `deleteKey` (a provider's last key gives its host permission back) |
-| `entrypoints/onboarding/App.tsx`, `options/App.tsx` | Provider select from `PROVIDER_IDS`; Keys rows by provider name with "in use" / "Use this key"; Models shows the provider, suggestions and prices or "not known" |
+| `entrypoints/onboarding/App.tsx`, `options/App.tsx` | Provider select from `PROVIDER_IDS`; Keys rows by provider name with "in use" / "Use this key"; Models shows the provider, suggestions (plus every model of the `catalog` that takes pictures), today's prices or "not known", and warns when the catalog lacks the model or says it takes no pictures. The catalog is read only on the user's own key |
+| `src/agent/loop.ts` | `account()`: on an own key the reported cost is the truth, the per-run cap included. An answer the agent can't use is billed all the same: `UnusableAnswer.usage` is counted before the run stops |
 | `src/shared/origins.ts` | `KEY_SITES`, a hand-kept list: add the provider's API host and the site of its `keyPage`. `tests/origins.test.ts` fails if either is missing |
 | `src/ui/KeyTip.tsx` | The tip beside every key field links to `keyPage`, where the user makes, limits and deletes keys |
 
@@ -325,6 +332,17 @@ respected, never more than 30 s a wait; an empty balance is not retried), then
 the run stops with a translated sentence. None of these offers our credits:
 402 means credits only on our own server's address (`hostedProvider`). The
 panel has one text per key problem (`KEY_NOTICES` in `sidepanel/App.tsx`).
+OpenRouter's error codes are numbers, so the names of the fields in its
+`error.metadata` say why (never their values): `limit_usd`/`spend_usd` → the
+key's spending limit → no funds; `flagged_input`/`reasons` → its moderation →
+"your provider's content rules blocked this request" (`error.call.blocked`);
+any other 403 → key refused. It answers an unknown model id with a bare 400:
+if the catalog lacks the model, that is "choose another model".
+
+**Reading the answer.** `jsonObject()` takes the first whole JSON object, as
+some models write the same object twice or add text around it (found with
+`gpt-6-luna` on 27 December: the greedy match it replaced failed every such
+answer).
 
 **Traps still open**
 - **`response_format` and `reasoning_effort`** are always sent (effort unless
@@ -334,6 +352,12 @@ panel has one text per key problem (`KEY_NOTICES` in `sidepanel/App.tsx`).
   safe if one needs it.
 - **Prompt storing:** `prompt_cache_options` and `store: false` are in
   OpenAI's `body` only. Don't copy them to other providers.
+- **OpenRouter** always gets `provider: { data_collection: 'deny' }` (its
+  default lets it route to providers that keep or train on data) and
+  `max_tokens: 8192`; the effort goes as `reasoning: { effort }`. Free models
+  (`:free`) are left out of the list: they don't route with data collection
+  denied. Don't send `HTTP-Referer`: the first request with a new one makes a
+  public app page on OpenRouter.
 - **Pictures are required.** The agent sends one when it is lost, so a model
   that takes only text can't be offered (Models says so).
 - **Chrome's permission question needs the click.** In `addKey` it must stay
@@ -356,7 +380,12 @@ and to `KEY_FORMATS` in `scripts/release-check.mjs`, with a made-up example in
 stubbed `fetch` (the key only in the header of a call to its own address),
 plus key choice, prices, the failure cases and retries. A new provider is
 covered by the per-provider cases automatically; add its own request and reply
-shape and its error codes.
+shape and its error codes. In a real browser: `node scripts/prod-check.mjs
+real:<provider>[:<model>]` (paid, on the `.env` test key) adds the key
+through Settings › Keys, checks Models, runs a task only a picture can solve
+and the E2E `real` task, checks where the key went, and compares the runs'
+cost with the provider's own figure where it has one (OpenRouter: `GET
+/api/v1/key`). Add the provider to `REAL` and `REAL_START` in the script.
 
 ## Commands
 

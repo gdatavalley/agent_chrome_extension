@@ -417,7 +417,7 @@ same rule, "our providers". `docs/store/data-disclosure.md` is our own
 worksheet and keeps the name; if a store reviewer asks who receives the data,
 give it.
 
-### Work package D — more own-key providers (step 1 done, steps 2–5 to do)
+### Work package D — more own-key providers (steps 1–2 done, 3–5 to do)
 
 Asked for by the user on 27 December: own-key users can choose at least
 **Anthropic, Google, OpenRouter and OpenCode** next to OpenAI. **API keys
@@ -472,8 +472,45 @@ don't copy another tool's login. What the providers' own pages said that day:
      switch between them, Models prices, the four key texts in the panel).
      The `real` run couldn't be done: the `.env` OpenAI key is refused
      (see "E2E suite").
-2. **OpenRouter:** same call format as today, reaches most models (362 of its
-   496 accept pictures) and lists their prices.
+2. **OpenRouter** (done 27 December). Same call format as OpenAI. What it
+   needed:
+   - Every call asks OpenRouter to use only providers that don't keep or
+     train on data (`data_collection: 'deny'`), caps the answer at 8,192
+     tokens, and sends the effort its own way (`reasoning: { effort }`).
+   - Its answers carry the real cost of each call, so every run shows what it
+     cost, for any of its models; the per-run cap counts that cost too.
+   - Settings › Models reads OpenRouter's public model list (without the
+     key, only on the user's own key): it offers the 357 models that take
+     pictures, shows today's prices, and warns when an id isn't offered or a
+     model takes no pictures. Free models are left out.
+   - What its errors mean: a key's spending limit reads as "no funds" (the
+     fix is the same), a moderation block as "your provider's content rules
+     blocked this request", an unknown model id (a bare 400) as "choose
+     another model".
+   - Two fixes for every provider, found with real runs: the agent now reads
+     the first JSON object of an answer (`gpt-6-luna` sometimes writes the
+     same object twice, which failed every such answer), and an answer it
+     can't read is still counted in the run's cost, as the provider bills it.
+   - The key format `sk-or-v1-…` was already removed from pages and
+     prompts (work package E); `openrouter.ai` is a key site.
+   - **Checked in Chrome on the production build** with the real test key
+     (`node scripts/prod-check.mjs real:openrouter[:<model>]`): the key added
+     through Settings › Keys, Models with the live list and both warnings, a
+     task only a picture can solve, the E2E `real` task, the key only in the
+     header of calls to OpenRouter, and **the runs' cost equal to
+     OpenRouter's own figure** every time (within $0.00001, the key check).
+     Five models, both tasks each:
+
+     | Model | Picture task | Filters task | Both tasks |
+     |---|---|---|---|
+     | openai/gpt-5.6-luna | done | done | $0.0023 |
+     | openai/gpt-6-luna | done | done | $0.0011 |
+     | anthropic/claude-haiku-5.5 | done | done | $0.0015 |
+     | google/gemini-3.5-flash-lite | stuck once, done once | done | $0.0031 |
+     | mistralai/mistral-5-flash | done | done | $0.0011 |
+
+     The start model is `openai/gpt-5.6-luna`, the same as credits; the
+     user decides whether `openai/gpt-6-luna` (half the cost) replaces it.
 3. **OpenCode Zen:** the same format again, for its chat models.
 4. **Google:** its OpenAI-compatible address, plus the privacy check below.
 5. **Anthropic:** the only one that needs its own request and reply format.
@@ -498,8 +535,12 @@ ask the question everywhere, in onboarding and in Settings › Keys, and store
 it on the key (`KeyRecord.billingEnabledConfirmed`).
 
 **From the user**
-- Test keys: all four are in `.env` (27 December). The OpenAI one is refused
-  by OpenAI and needs replacing.
+- Test keys: all four are in `.env` (27 December). OpenRouter ($5 limit),
+  OpenCode and Google work. Two need replacing: OpenAI refuses the OpenAI one
+  (`401 invalid_api_key`), and the Anthropic one isn't an Anthropic API key
+  (Anthropic answers 401; its keys start with `sk-ant-api03-`).
+- Spent on the test keys so far (the $1 budget): $0.0161 on OpenRouter
+  (its own figure), about $0.0003 on OpenCode.
 - Which model each provider starts with: suggest one after comparing cost
   and success on the `real` scenario; every run spends a little on their
   key, within the $1 budget.

@@ -12,6 +12,14 @@ export interface KnownModel extends ModelPrice {
   noEffort?: true;
 }
 
+export type Effort = Exclude<ModelConfig['reasoningEffort'], 'off'>;
+
+// What a provider's public model list says about one model.
+export interface CatalogModel {
+  pictures: boolean; // it accepts pictures, which the agent sometimes sends
+  price?: ModelPrice;
+}
+
 export interface ProviderSpec {
   id: ProviderId;
   name: string; // a brand name, never translated
@@ -22,6 +30,14 @@ export interface ProviderSpec {
   headers(key: string): Record<string, string>;
   // Request fields only this provider's address takes.
   body?: Record<string, unknown>;
+  // How the reasoning effort is sent. Unset: OpenAI's `reasoning_effort`.
+  effort?(effort: Effort): Record<string, unknown>;
+  // Each answer says what the call cost in dollars (`usage.cost`), so runs
+  // show the real cost of any model, priced here or not.
+  reportsCost?: true;
+  // A public list of the provider's models, read without the key: Settings ›
+  // Models offers the ones that take pictures and shows their prices.
+  catalog?: { url: string; read(json: unknown): Map<string, CatalogModel> };
   keyPlaceholder: string;
   // Where the user makes, limits and deletes keys. Shown beside the key
   // field; the agent may never open it (KEY_SITES in shared/origins.ts).
@@ -68,6 +84,51 @@ const OPENAI_PRICES: Record<string, KnownModel> = {
   'gpt-4o-mini': { ...price(0.15, 0.075, 0.6), noEffort: true },
 };
 
+// OpenRouter's prices for the models it suggests, read on 27 December 2026
+// from https://openrouter.ai/api/v1/models. Its answers carry the real cost
+// of each call, so these only show before a model is used, when the live list
+// can't be read.
+const OPENROUTER_PRICES: Record<string, KnownModel> = {
+  'openai/gpt-5.6-luna': price(0.2, 0.02, 1.2),
+  'openai/gpt-6-luna': price(0.1, 0.01, 0.5),
+  'anthropic/claude-haiku-5.5': price(0.1, 0.01, 0.5),
+  'google/gemini-3.5-flash-lite': price(0.3, 0.03, 2.5),
+  'mistralai/mistral-5-flash': price(0.084, 0.01, 0.24),
+  'deepseek/deepseek-v4.1-flash': price(0.05, 0.018, 0.24),
+  'qwen/qwen3.8-flash': price(0.15, 0.016, 0.47),
+  'google/gemini-3.8-flash': price(0.825, 0.0825, 4.125),
+  'openai/gpt-6.1-terra': price(1, 0.05, 5),
+  'anthropic/claude-sonnet-5.6': price(2, 0.1, 10),
+  'openai/gpt-6.2-sol': price(2, 0.1, 10),
+};
+
+// OpenRouter's model list: prices are dollars per token, as strings.
+function readOpenRouterModels(json: unknown): Map<string, CatalogModel> {
+  const out = new Map<string, CatalogModel>();
+  const data = (json as { data?: unknown })?.data;
+  if (!Array.isArray(data)) return out;
+  const perMillion = (v: unknown) => {
+    const n = typeof v === 'string' || typeof v === 'number' ? Number(v) : NaN;
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 1e6 * 1e6) / 1e6 : undefined;
+  };
+  for (const m of data as Array<Record<string, any>>) {
+    const id = typeof m?.id === 'string' ? m.id : '';
+    // Free models may train on what they get, so they never route with
+    // data collection denied.
+    if (!id || id.endsWith(':free')) continue;
+    const input = perMillion(m.pricing?.prompt);
+    const output = perMillion(m.pricing?.completion);
+    const pictures = Array.isArray(m.architecture?.input_modalities) && m.architecture.input_modalities.includes('image');
+    out.set(id, {
+      pictures,
+      ...(input !== undefined && output !== undefined
+        ? { price: { inputPer1M: input, cachedInputPer1M: perMillion(m.pricing?.input_cache_read) ?? input, outputPer1M: output } }
+        : {}),
+    });
+  }
+  return out;
+}
+
 export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
   openai: {
     id: 'openai',
@@ -90,6 +151,28 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
       'gpt-5.6-terra', 'gpt-6.2-sol', 'gpt-5.6-sol', 'gpt-6.3-astra',
     ],
     prices: OPENAI_PRICES,
+  },
+  openrouter: {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    origin: 'https://openrouter.ai/*',
+    url: 'https://openrouter.ai/api/v1/chat/completions',
+    headers: (key) => ({ authorization: `Bearer ${key}` }),
+    body: {
+      // Without this OpenRouter may route to providers that keep or train on
+      // what they get.
+      provider: { data_collection: 'deny' },
+      // As on our server: enough for an action, and a cap on a runaway answer.
+      max_tokens: 8192,
+    },
+    effort: (effort) => ({ reasoning: { effort } }),
+    reportsCost: true,
+    catalog: { url: 'https://openrouter.ai/api/v1/models', read: readOpenRouterModels },
+    keyPlaceholder: 'sk-or-v1-…',
+    keyPage: 'https://openrouter.ai/settings/keys',
+    startModel: 'openai/gpt-5.6-luna',
+    suggested: Object.keys(OPENROUTER_PRICES),
+    prices: OPENROUTER_PRICES,
   },
 };
 

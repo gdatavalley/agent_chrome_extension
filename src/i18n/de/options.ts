@@ -92,6 +92,9 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.models.prices': 'Preise',
   'options.models.unpriced': 'unbekannt',
   'options.models.unpricedNote': 'Die Preise dieses Modells sind hier nicht bekannt, daher zeigen seine Ausführungen Token ohne Kosten. Die echten Zahlen stehen im Dashboard Ihres Anbieters.',
+  'options.models.reportedNote': '{provider} meldet die Kosten jedes Aufrufs, daher zeigen Ihre Ausführungen ihre tatsächlichen Kosten.',
+  'options.models.notOffered': '{provider} bietet kein Modell mit dieser ID an. Prüfen Sie die Schreibweise, oder wählen Sie eines aus der Liste.',
+  'options.models.noPictures': 'Dieses Modell nimmt keine Bilder an, und der Agent muss manchmal eines schicken. Wählen Sie ein Modell, das Bilder annimmt.',
   // <m>…</m> is the option name in monospace: the text of effortOff.
   'options.models.costNote': 'Denkaufwand wird als Ausgabe abgerechnet, und Ausgabe kostet ein Vielfaches der Eingabe. Ein höherer Aufwand macht also jede Ausführung teurer. Wählen Sie <m>aus</m>, wenn Ihr Modell diese Einstellung nicht annimmt.',
 
