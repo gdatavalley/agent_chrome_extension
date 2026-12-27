@@ -23,6 +23,13 @@ customer-ready leftovers (Sign out and the hidden switches done 27 December,
 while Google and Anthropic wait for their test keys; anything similar found
 on the way) → launch preparation.
 
+**27 December, end of this phase:** all of the above is done and committed
+(`1a79433`). Launch preparation and a security review of the whole codebase
+are handed to new sessions. Still waiting for the user: the privacy policy's
+own-key part (draft under "Still missing"), what to do about the 16
+`npm audit` findings, moving credits to `gpt-6-luna` (a server change), and
+a new OpenAI key.
+
 How the work runs, as agreed with the user:
 - **Without asking:** code, tests, copy fixes that follow the rule "every text
   is for the final user" (PROJECT.md rule 11), local builds, browser checks on
@@ -1099,7 +1106,24 @@ and costs about €0.01; stopping it would mean keeping personal data.
 - More own-key providers: OpenAI, OpenRouter, OpenCode Zen, Google Gemini and
   Anthropic are done (work package D). Ollama (§10.6) can follow the same way
 - The privacy policy's own-key part names the five providers: draft given to
-  the user on 27 December, waiting for their yes (legal text)
+  the user on 27 December, waiting for their yes (legal text). The draft, for
+  the "Bring your own key" paragraph of `docs/store/privacy-policy.md` (its
+  two middle sentences are the ones already there):
+  > Page content travels directly from the user's browser to the model
+  > provider the user chose: OpenAI, Anthropic, Google (Gemini API),
+  > OpenRouter or OpenCode (Zen). Our servers are not in the path and never
+  > see page content, task text, or results. The user's API key is encrypted
+  > on their machine with Web Crypto and is never sent anywhere except that
+  > provider. The provider receives it under its own terms and privacy
+  > policy. OpenRouter and OpenCode pass each request on to the company that
+  > runs the model; the extension asks OpenRouter to use only companies that
+  > don't keep or train on requests. On Google's free tier, Google may use
+  > what it receives to improve its products and people may read it, so the
+  > extension accepts a Google key only after the user confirms that billing
+  > is turned on for its project.
+
+  The policy's later line "Google Gemini free-tier keys are actively warned
+  against" needs the same update.
 - Show-me element picker (UI §9.4)
 - Cross-origin iframe targets (§6.4)
 - Source maps in the submission zip
