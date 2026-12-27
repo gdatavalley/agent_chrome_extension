@@ -36,9 +36,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.guardrails.intro': 'Il profilo predefinito per le nuove automazioni e il limite per le conversazioni di Generale.',
   'options.guardrails.readOnly': 'Sola lettura',
   'options.guardrails.maxSteps': 'Max passaggi',
-  'options.guardrails.newTabs': 'Nuove schede',
   'options.guardrails.offOrigin': 'Altri siti',
-  'options.guardrails.iframes': 'Accesso agli iframe',
   'options.guardrails.limit': 'Limite per conversazione',
   'options.guardrails.limitNote': 'Una conversazione di Generale viene archiviata quando ha usato questo numero di token, e ne inizi una nuova. Ogni passaggio invia di nuovo tutta la conversazione, quindi una conversazione lunga costa di più a ogni passaggio.',
 
@@ -111,7 +109,6 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.data.neverStored': 'Cosa non viene mai salvato',
   'options.data.neverStoredBody': 'Testo delle pagine, valori dei moduli, password e tutto ciò che somiglia a un numero di carta o di documento. Solo la struttura della pagina e i passaggi che hanno funzionato.',
   'options.data.collectException': 'L’unica eccezione è ciò che scegli di salvare con Raccogli dati. Quelle righe sono conservate così come le mostrava la pagina, solo su questo dispositivo, e puoi esportarle o eliminarle dalla scheda Dati di ogni automazione.',
-  'options.data.telemetry': 'Condividi statistiche d’uso anonime — numero di esecuzioni e totali di crediti, mai contenuti delle pagine, istruzioni o URL.',
 
   // Spending: what runs cost, per billing mode.
   'options.spending.byokIntro': 'Paghi direttamente il tuo provider per quello che l’agente usa. Qui non mettiamo limiti, quindi impostane uno presso il provider.',
@@ -140,6 +137,8 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.account.signIn': 'Accesso',
   'options.account.signedIn': 'effettuato',
   'options.account.signedOut': 'non effettuato',
+  'options.account.signOut': 'Esci',
+  'options.account.signOutNote': 'I crediti e la licenza restano nel tuo account. Accedi di nuovo per usarli su questo computer.',
   'options.account.byokNote': 'Stai usando la tua chiave del provider. Non c’è nessun abbonamento da disdire: la licenza è un pagamento unico, e il modello te lo fattura il tuo provider.',
   'options.account.delete': 'Elimina account',
   'options.account.deleteBody': 'Elimina il tuo account e tutto ciò che conserviamo al riguardo: indirizzo email, crediti, licenza e accessi. Su questo computer elimina automazioni, cronologia delle esecuzioni, memoria delle pagine, dati raccolti, chiavi e accesso ai siti. Restano solo le impostazioni di lingua e aspetto.',

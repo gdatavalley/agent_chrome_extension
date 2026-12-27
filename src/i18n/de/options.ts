@@ -36,9 +36,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.guardrails.intro': 'Das Standardprofil für neue Automatisierungen und das Limit für Unterhaltungen in Allgemein.',
   'options.guardrails.readOnly': 'Nur lesen',
   'options.guardrails.maxSteps': 'Max. Schritte',
-  'options.guardrails.newTabs': 'Neue Tabs',
   'options.guardrails.offOrigin': 'Andere Websites',
-  'options.guardrails.iframes': 'In Iframes wechseln',
   'options.guardrails.limit': 'Limit pro Unterhaltung',
   'options.guardrails.limitNote': 'Eine Unterhaltung in Allgemein wird archiviert, sobald sie so viele Token verbraucht hat, und Sie beginnen eine neue. Jeder Schritt sendet die bisherige Unterhaltung erneut, eine lange kostet also mehr pro Schritt.',
 
@@ -111,7 +109,6 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.data.neverStored': 'Was nie gespeichert wird',
   'options.data.neverStoredBody': 'Seitentext, Formularwerte, Passwörter und alles, was einer Karten- oder Ausweisnummer entspricht. Nur der Seitenaufbau und die Schritte, die funktioniert haben.',
   'options.data.collectException': 'Die einzige Ausnahme ist, was Sie mit Daten sammeln speichern. Diese Zeilen werden so gespeichert, wie die Seite sie zeigte, nur auf diesem Gerät, und Sie können sie im Tab Daten jeder Automatisierung exportieren oder löschen.',
-  'options.data.telemetry': 'Anonyme Nutzungsstatistiken teilen — Anzahl der Ausführungen und Credit-Summen, nie Seiteninhalte, Anweisungen oder URLs.',
 
   // Spending: what runs cost, per billing mode.
   'options.spending.byokIntro': 'Sie bezahlen Ihren Anbieter direkt für das, was der Agent nutzt. Wir setzen hier kein Limit, legen Sie also eines bei Ihrem Anbieter fest.',
@@ -140,6 +137,8 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.account.signIn': 'Anmeldung',
   'options.account.signedIn': 'angemeldet',
   'options.account.signedOut': 'nicht angemeldet',
+  'options.account.signOut': 'Abmelden',
+  'options.account.signOutNote': 'Ihre Credits und Ihre Lizenz bleiben in Ihrem Konto. Melden Sie sich wieder an, um sie auf diesem Rechner zu nutzen.',
   'options.account.byokNote': 'Sie nutzen Ihren eigenen Anbieterschlüssel. Es gibt kein Abo zu kündigen: Die Lizenz ist eine einmalige Zahlung, und das Modell berechnet Ihnen Ihr Anbieter.',
   'options.account.delete': 'Konto löschen',
   'options.account.deleteBody': 'Löscht Ihr Konto und alles, was wir dazu speichern: E-Mail-Adresse, Credits, Lizenz und Anmeldungen. Auf diesem Rechner werden Ihre Automatisierungen, der Ausführungsverlauf, das Seitengedächtnis, gesammelte Daten, Schlüssel und der Zugriff auf Websites gelöscht. Nur Ihre Einstellungen für Sprache und Darstellung bleiben.',

@@ -259,7 +259,6 @@ export const tasks: { readonly [K in keyof typeof en]: string } = {
   'tasks.run.gMaxSteps_one': '{n} étape max',
   'tasks.run.gMaxSteps_other': '{n} étapes max',
   'tasks.run.gNoLimit': 'aucune limite d’étapes',
-  'tasks.run.gNewTabs': 'nouveaux onglets : {state}',
   'tasks.run.gOtherAllowed': 'autres sites autorisés',
   'tasks.run.gOtherBlocked': 'autres sites bloqués',
   'tasks.run.gMaxCredits_one': '{n} crédit max',

@@ -257,7 +257,6 @@ export const tasks = {
   'tasks.run.gMaxSteps_one': 'max {n} step',
   'tasks.run.gMaxSteps_other': 'max {n} steps',
   'tasks.run.gNoLimit': 'no step limit',
-  'tasks.run.gNewTabs': 'new tabs {state}',
   'tasks.run.gOtherAllowed': 'other sites allowed',
   'tasks.run.gOtherBlocked': 'other sites blocked',
   'tasks.run.gMaxCredits_one': 'max {n} credit',

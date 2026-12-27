@@ -26,6 +26,7 @@ import {
   decideColumns, setConversationCollect,
 } from '../src/background/run-controller';
 import { deleteAccount, eraseThisComputer } from '../src/background/account';
+import { signOutHere } from '../src/llm/entitlement';
 import { ensureOffscreen } from '../src/background/offscreen';
 import { checkSchedules, isScheduleAlarm, startSchedules } from '../src/background/scheduler';
 
@@ -176,6 +177,7 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
       const removed = await chrome.permissions.remove({ origins: [msg.origin] });
       return { removed };
     }
+    case 'account:signOut': return signOutHere();
     case 'account:delete': return deleteAccount();
     case 'data:erase': return eraseThisComputer();
     case 'panel:watch': {

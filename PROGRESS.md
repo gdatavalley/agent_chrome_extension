@@ -3,7 +3,7 @@
 Status as of 27 December 2026: the Google Cloud backend is live with Paddle's
 sandbox, and the extension has its buying screens, on branch
 `google-cloud-backend` (not merged into main).
-Verification: `npm run compile` · `npm test` (465 unit tests, extension and
+Verification: `npm run compile` · `npm test` (466 unit tests, extension and
 backend together; 30 of them need the Firestore emulator and are skipped
 here) · `node scripts/run-e2e.mjs all` (14 scenarios, incl. the
 paid `real`) · `npm run release:check` (production build contents) ·
@@ -17,8 +17,9 @@ which needs Java).
 
 Order: **C** (done) → **D step 1** (done: room for several providers, OpenAI
 still the only one) → **E** (done: key security) → **D steps 2–5** (OpenRouter and OpenCode Zen done; Google, Anthropic) →
-customer-ready leftovers (Sign out, the switches below, anything similar
-found on the way) → launch preparation.
+customer-ready leftovers (Sign out and the hidden switches done 27 December,
+while Google and Anthropic wait for their test keys; anything similar found
+on the way) → launch preparation.
 
 How the work runs, as agreed with the user:
 - **Without asking:** code, tests, copy fixes that follow the rule "every text
@@ -32,7 +33,9 @@ How the work runs, as agreed with the user:
   Paddle, billing rules, legal texts and product decisions: ask first.
 - **Hide, don't half-show:** Settings switches that do nothing ("New tabs",
   "Enter iframes", "Share anonymous usage stats") are hidden until they work
-  (decided 27 December).
+  (decided and done 27 December). The start of a run always says "no new
+  tabs", which is what the agent does, and a run's details no longer list
+  "new tabs".
 - **Credits mode shows no provider anywhere,** Settings › Keys and Sites
   included: a saved own key shows only as "not used while you're on credits"
   (asked by the user, 27 December; done in D step 1, checked on the
@@ -312,7 +315,12 @@ extension's own buttons)
 **Still to do**
 - **Support email**, for someone who deletes an account with a large balance
   (planned by the user).
-- **Sign out** button: there is none.
+- **Sign out** (done 27 December): Settings › Account, when signed in. It
+  forgets the session and this computer's copy of the account (plan, balance,
+  licence, free run); the account, its credits and licence stay on our
+  server, and automations, history and API keys stay here. The session isn't
+  revoked on our server (no such route): the tokens are only deleted here.
+  Checked on the production build (`prod-check.mjs copy`).
 - **Lost reply on the free run:** if the connection drops while the server
   answers an own-key start, the free run is used without a run. Fixing it
   needs a run id in `/v1/runs/start`.
@@ -396,11 +404,11 @@ any language (TODO, "wired up", "Web Crypto", "LLM", "escalation", …), and
 `node scripts/prod-check.mjs copy` reads Settings › Keys, Guardrails and the
 onboarding key step on the production build.
 
-**Found, not changed (waiting on the user):**
-- Settings › Guardrails shows **New tabs** and **Enter iframes** switches that
-  do nothing (known gap). Hide them until they work, or make them work?
-- Settings › Your data has **Share anonymous usage stats**; nothing is ever
-  sent (no analytics exist). Hide it until they do?
+**Found and decided:**
+- Settings › Guardrails showed **New tabs** and **Enter iframes** switches that
+  do nothing, and Settings › Your data **Share anonymous usage stats**, though
+  nothing is ever sent. **Done:** hidden until they work (decided 27
+  December).
 - When a model call fails (rate limit, provider error, a reply that isn't
   JSON), the side panel showed the raw English error, e.g. "model call failed:
   429 {…}". **Done** (D step 1 and E): a plain sentence in the reader's
@@ -852,11 +860,11 @@ onboarding paths, deleting the account while an agent works, all six
 languages). Nobody has done it by
 hand yet.
 
-## Unit tests — 465
+## Unit tests — 466
 
 `npm test` runs both sets, without the 30 Firestore tests.
 
-- **Extension (338):**
+- **Extension (339):**
   - API keys (work package E): every key format and look-alikes removed from
     what is sent and stored, the pages where keys are made and browser pages
     refused, the key in use never in a request body, a key in the model's
@@ -871,7 +879,7 @@ hand yet.
     typing, ticking, choosing and scrolling count, focus doesn't, and no field
     value is in it;
   - the account: token refresh, run starts, refusals, prices, balances,
-    deletion;
+    signing out, deletion;
   - billing, fingerprints, redaction, site matching, concurrency;
   - run labels, the ledger, General prompts, remembered paths;
   - Collect data (page script on happy-dom fixtures, recipes, health,
@@ -948,13 +956,11 @@ their account can sign up again and get a new trial. It buys one short task
 and costs about €0.01; stopping it would mean keeping personal data.
 
 **Known gaps against the spec:**
-- `allowNewTabs` and `allowIframes` stored, not enforced, yet shown as
-  switches in Settings › Guardrails (decided 27 December: hide them, in the
-  customer-ready leftovers)
+- `allowNewTabs` and `allowIframes` stored, not enforced; their switches
+  are hidden (27 December) until they are
 - An automation's click that leads off its sites isn't stopped (needs a
   decision on sign-in redirects)
-- Sentry + PostHog (§8.2); the Options telemetry toggle is stored but unread
-  (hide it until then: asked, work package C)
+- Sentry + PostHog (§8.2); the usage-stats choice is hidden until then
 
 **Needs a check by hand:**
 - Collect data on real pages: a LinkedIn activity page, a Marketplace

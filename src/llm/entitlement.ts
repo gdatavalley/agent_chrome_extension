@@ -92,6 +92,24 @@ async function signOut(): Promise<void> {
   await writeSession(null);
 }
 
+// What this computer keeps about the account: a copy of our server's, read
+// again at the next sign-in.
+const ACCOUNT_COPY = [
+  'entitlement.expiresAt', 'entitlement.plan', 'entitlement.creditsRemaining',
+  'entitlement.licence', 'entitlement.freeRun',
+];
+
+/** The user signs out (Settings › Account): the session and the copy of the
+ *  account go; the account, its credits and licence stay on our server, and
+ *  automations, history and API keys stay here. */
+export async function signOutHere(): Promise<null> {
+  await oneAtATime(async () => {
+    await signOut();
+    for (const key of ACCOUNT_COPY) await setSetting(key, null);
+  });
+  return null;
+}
+
 export async function isSignedIn(): Promise<boolean> {
   return hasSession();
 }

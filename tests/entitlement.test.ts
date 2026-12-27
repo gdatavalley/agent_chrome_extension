@@ -15,7 +15,7 @@ vi.mock('../src/shared/crypto', () => ({
   decryptText: async (ciphertext: number[]) => new TextDecoder().decode(new Uint8Array(ciphertext.map((b) => b ^ 0x5a))),
 }));
 
-import { claimRunStart, ensureAccessToken, isSignedIn, pollSignIn, refreshEntitlementSnapshot, UnreachableError } from '../src/llm/entitlement';
+import { claimRunStart, ensureAccessToken, isSignedIn, pollSignIn, refreshEntitlementSnapshot, signOutHere, UnreachableError } from '../src/llm/entitlement';
 import { pausedAs, PausedError } from '../src/llm/paused';
 import { readSession, sealOldSession } from '../src/llm/session';
 import { hostedProvider, ownKeyProvider, type CallArgs } from '../src/llm/router';
@@ -105,6 +105,33 @@ describe('the session', () => {
     server(() => json({ error: 'invalid_grant' }, 401));
     expect(await kind(ensureAccessToken())).toBe('auth');
     expect(await isSignedIn()).toBe(false);
+  });
+
+  it('signing out forgets the session and the copy of the account, and nothing else', async () => {
+    await sealOldSession();
+    settings.set('entitlement.plan', 'credits');
+    settings.set('entitlement.creditsRemaining', 2500);
+    settings.set('entitlement.licence', true);
+    settings.set('entitlement.freeRun', false);
+    settings.set('llm.mode', 'byok');
+    settings.set('llm.keyId', 'key-1');
+    server(() => json({}));
+    expect(await isSignedIn()).toBe(true);
+    expect(await signOutHere()).toBeNull();
+    expect(await isSignedIn()).toBe(false);
+    expect(await readSession()).toBeNull();
+    for (const key of ['entitlement.plan', 'entitlement.creditsRemaining', 'entitlement.licence', 'entitlement.freeRun', 'entitlement.expiresAt']) {
+      expect(settings.get(key), key).toBeNull();
+    }
+    // The own-key setup stays, and nothing was asked of our server.
+    expect(settings.get('llm.mode')).toBe('byok');
+    expect(settings.get('llm.keyId')).toBe('key-1');
+    expect(calls).toHaveLength(0);
+    // Signed out, no run starts until the user signs in again.
+    vi.stubEnv('DEV', false);
+    expect(await kind(claimRunStart('hosted'))).toBe('auth');
+    expect(await kind(claimRunStart('byok'))).toBe('auth');
+    vi.unstubAllEnvs();
   });
 
   it('replaces an access token the server refuses before its time', async () => {

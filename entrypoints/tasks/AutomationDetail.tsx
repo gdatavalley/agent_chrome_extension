@@ -477,7 +477,6 @@ function guardrailsText(run: Run): string {
   ];
   const g = run.guardrails;
   if (g) {
-    parts.push(t('tasks.run.gNewTabs', { state: state(g.allowNewTabs) }));
     parts.push(t(g.allowOffOrigin ? 'tasks.run.gOtherAllowed' : 'tasks.run.gOtherBlocked'));
     if (g.maxCredits != null) parts.push(tn('tasks.run.gMaxCredits', g.maxCredits));
   }

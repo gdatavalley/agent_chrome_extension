@@ -36,9 +36,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.guardrails.intro': 'O perfil predefinido para novas automatizações e o limite para as conversas de Geral.',
   'options.guardrails.readOnly': 'Só leitura',
   'options.guardrails.maxSteps': 'Máx. de passos',
-  'options.guardrails.newTabs': 'Novos separadores',
   'options.guardrails.offOrigin': 'Outros sites',
-  'options.guardrails.iframes': 'Entrar em iframes',
   'options.guardrails.limit': 'Limite da conversa',
   'options.guardrails.limitNote': 'Uma conversa de Geral é arquivada quando usa este número de tokens, e começa uma nova. Cada passo reenvia a conversa até aqui, por isso uma conversa longa custa mais por passo.',
 
@@ -111,7 +109,6 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.data.neverStored': 'O que nunca é guardado',
   'options.data.neverStoredBody': 'Texto das páginas, valores de formulários, palavras-passe e tudo o que corresponda a um número de cartão ou de identificação. Apenas a estrutura das páginas e os passos que resultaram.',
   'options.data.collectException': 'A única exceção é o que escolher guardar com Recolher dados. Essas linhas ficam tal como a página as mostrava, só neste dispositivo, e pode exportá-las ou eliminá-las no separador Dados de cada automatização.',
-  'options.data.telemetry': 'Partilhar estatísticas de utilização anónimas — número de execuções e totais de créditos, nunca conteúdo das páginas, instruções ou URLs.',
 
   // Spending: what runs cost, per billing mode.
   'options.spending.byokIntro': 'Paga diretamente ao seu fornecedor pelo que o agente usa. Aqui não definimos limite, por isso defina um junto do seu fornecedor.',
@@ -140,6 +137,8 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.account.signIn': 'Sessão',
   'options.account.signedIn': 'iniciada',
   'options.account.signedOut': 'não iniciada',
+  'options.account.signOut': 'Terminar sessão',
+  'options.account.signOutNote': 'Os seus créditos e a sua licença ficam na sua conta. Inicie sessão novamente para os usar neste computador.',
   'options.account.byokNote': 'Está a usar a sua própria chave do fornecedor. Não há subscrição para cancelar: a licença é um pagamento único, e o modelo é-lhe cobrado pelo fornecedor.',
   'options.account.delete': 'Eliminar conta',
   'options.account.deleteBody': 'Elimina a sua conta e tudo o que guardamos sobre ela: o endereço de e-mail, os créditos, a licença e os inícios de sessão. Neste computador, elimina as suas automatizações, o histórico de execuções, a memória das páginas, os dados recolhidos, as chaves e o acesso aos sites. Só ficam as definições de idioma e aspeto.',

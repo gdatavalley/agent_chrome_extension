@@ -34,9 +34,7 @@ export const options = {
   'options.guardrails.intro': 'The default profile for new automations, and the limit for General conversations.',
   'options.guardrails.readOnly': 'Read only',
   'options.guardrails.maxSteps': 'Max steps',
-  'options.guardrails.newTabs': 'New tabs',
   'options.guardrails.offOrigin': 'Other sites',
-  'options.guardrails.iframes': 'Enter iframes',
   'options.guardrails.limit': 'Conversation limit',
   'options.guardrails.limitNote': 'A General conversation is archived once it has used this many tokens, and you start a new one. Each step resends the conversation so far, so a long one costs more per step.',
 
@@ -109,7 +107,6 @@ export const options = {
   'options.data.neverStored': 'What’s never stored',
   'options.data.neverStoredBody': 'Page text, form values, passwords, and anything matching a card or ID number. Only page structure and the steps that worked.',
   'options.data.collectException': 'The one exception is what you choose to save with Collect data. Those rows are kept as the page showed them, on this device only, and you can export or delete them from each automation’s Data tab.',
-  'options.data.telemetry': 'Share anonymous usage stats — run counts and credit totals, never page content, instructions, or URLs.',
 
   // Spending: what runs cost, per billing mode.
   'options.spending.byokIntro': 'You pay your provider directly for what the agent uses. We set no limit here, so set one with your provider.',
@@ -138,6 +135,8 @@ export const options = {
   'options.account.signIn': 'Sign-in',
   'options.account.signedIn': 'signed in',
   'options.account.signedOut': 'not signed in',
+  'options.account.signOut': 'Sign out',
+  'options.account.signOutNote': 'Your credits and licence stay with your account. Sign in again to use them on this computer.',
   'options.account.byokNote': 'You’re running on your own provider key. There’s no subscription to cancel: the licence is one payment, and your provider bills you for the model.',
   'options.account.delete': 'Delete account',
   'options.account.deleteBody': 'Deletes your account and everything we hold on it: your email address, credits, licence and sign-ins. On this computer it deletes your automations, run history, page memory, collected data, keys and site access. Only your language and appearance settings stay.',

@@ -36,9 +36,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.guardrails.intro': 'El perfil predeterminado para las automatizaciones nuevas y el límite de las conversaciones de General.',
   'options.guardrails.readOnly': 'Solo lectura',
   'options.guardrails.maxSteps': 'Máximo de pasos',
-  'options.guardrails.newTabs': 'Pestañas nuevas',
   'options.guardrails.offOrigin': 'Otros sitios',
-  'options.guardrails.iframes': 'Entrar en iframes',
   'options.guardrails.limit': 'Límite por conversación',
   'options.guardrails.limitNote': 'Una conversación de General se archiva cuando ha usado esta cantidad de tokens, y empiezas una nueva. Cada paso reenvía toda la conversación, así que una larga cuesta más por paso.',
 
@@ -111,7 +109,6 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.data.neverStored': 'Lo que nunca se guarda',
   'options.data.neverStoredBody': 'El texto de las páginas, los valores de los formularios, las contraseñas y todo lo que parezca un número de tarjeta o de documento de identidad. Solo se guardan la estructura de la página y los pasos que funcionaron.',
   'options.data.collectException': 'La única excepción es lo que decidas guardar con Recopilar datos. Esas filas se guardan tal como las mostraba la página, solo en este dispositivo, y puedes exportarlas o eliminarlas desde la pestaña Datos de cada automatización.',
-  'options.data.telemetry': 'Compartir estadísticas de uso anónimas — número de ejecuciones y totales de créditos, nunca contenido de páginas, instrucciones ni URL.',
 
   // Spending: what runs cost, per billing mode.
   'options.spending.byokIntro': 'Pagas directamente a tu proveedor por lo que usa el agente. Aquí no ponemos ningún límite, así que fija uno con tu proveedor.',
@@ -140,6 +137,8 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.account.signIn': 'Sesión',
   'options.account.signedIn': 'iniciada',
   'options.account.signedOut': 'no iniciada',
+  'options.account.signOut': 'Cerrar sesión',
+  'options.account.signOutNote': 'Tus créditos y tu licencia siguen en tu cuenta. Vuelve a iniciar sesión para usarlos en este ordenador.',
   'options.account.byokNote': 'Usas tu propia clave del proveedor. No hay ninguna suscripción que cancelar: la licencia es un pago único, y el modelo te lo cobra tu proveedor.',
   'options.account.delete': 'Eliminar cuenta',
   'options.account.deleteBody': 'Elimina tu cuenta y todo lo que guardamos sobre ella: tu correo electrónico, los créditos, la licencia y los inicios de sesión. En este ordenador elimina tus automatizaciones, el historial de ejecuciones, la memoria de páginas, los datos recopilados, las claves y el acceso a los sitios. Solo se conservan tus ajustes de idioma y apariencia.',

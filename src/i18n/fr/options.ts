@@ -36,9 +36,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.guardrails.intro': 'Le profil par défaut des nouvelles automatisations, et la limite des conversations Général.',
   'options.guardrails.readOnly': 'Lecture seule',
   'options.guardrails.maxSteps': 'Étapes max',
-  'options.guardrails.newTabs': 'Nouveaux onglets',
   'options.guardrails.offOrigin': 'Autres sites',
-  'options.guardrails.iframes': 'Entrer dans les iframes',
   'options.guardrails.limit': 'Limite par conversation',
   'options.guardrails.limitNote': 'Une conversation Général est archivée dès qu’elle a utilisé ce nombre de tokens, et vous en commencez une nouvelle. Chaque étape renvoie toute la conversation, donc une longue conversation coûte plus cher par étape.',
 
@@ -111,7 +109,6 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.data.neverStored': 'Ce qui n’est jamais enregistré',
   'options.data.neverStoredBody': 'Le texte des pages, les valeurs des formulaires, les mots de passe et tout ce qui ressemble à un numéro de carte ou d’identité. Seulement la structure des pages et les étapes qui ont fonctionné.',
   'options.data.collectException': 'La seule exception est ce que vous choisissez d’enregistrer avec Collecter des données. Ces lignes sont conservées telles que la page les affichait, sur cet appareil uniquement, et vous pouvez les exporter ou les supprimer depuis l’onglet Données de chaque automatisation.',
-  'options.data.telemetry': 'Partager des statistiques d’utilisation anonymes — nombre d’exécutions et totaux de crédits, jamais le contenu des pages, les instructions ni les URL.',
 
   // Spending: what runs cost, per billing mode.
   'options.spending.byokIntro': 'Vous payez directement votre fournisseur pour ce que l’agent utilise. Nous ne fixons aucune limite ici : définissez-en une chez votre fournisseur.',
@@ -140,6 +137,8 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.account.signIn': 'Connexion',
   'options.account.signedIn': 'connecté',
   'options.account.signedOut': 'non connecté',
+  'options.account.signOut': 'Se déconnecter',
+  'options.account.signOutNote': 'Vos crédits et votre licence restent sur votre compte. Reconnectez-vous pour les utiliser sur cet ordinateur.',
   'options.account.byokNote': 'Vous utilisez votre propre clé de fournisseur. Il n’y a pas d’abonnement à résilier : la licence est un paiement unique, et votre fournisseur vous facture le modèle.',
   'options.account.delete': 'Supprimer le compte',
   'options.account.deleteBody': 'Supprime votre compte et tout ce que nous conservons à son sujet : adresse e-mail, crédits, licence et connexions. Sur cet ordinateur, supprime vos automatisations, l’historique des exécutions, la mémoire des pages, les données collectées, les clés et l’accès aux sites. Seuls vos réglages de langue et d’apparence restent.',

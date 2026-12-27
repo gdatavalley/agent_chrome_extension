@@ -165,6 +165,9 @@ the launch list are in **PROGRESS.md › Work package A**.
 - **Sign-in.** `/verify` signs the user in with Firebase, by email link or
   Google, and posts the ID token to `/auth/device/confirm`. The email always
   comes from the verified token. E2E uses the dev-only `/test/confirm`.
+  Signing out (Settings › Account, `signOutHere()` in `llm/entitlement.ts`)
+  deletes the session and the copy of the account on this computer only;
+  there is no route to revoke a refresh token on the server.
 - **Deletion.** `DELETE /v1/me` erases the account and every record that names
   it (`Store.deleteUser`), and the Firebase sign-in record. Nothing may bring
   an account back: `charge`, `topUp` and `grantLicence` update an existing
@@ -177,14 +180,16 @@ the launch list are in **PROGRESS.md › Work package A**.
   read from the price ID, never from `custom_data`.
 - **Limits.** `ratelimit.ts` keeps quotas in memory, so the service runs as a
   single instance until they move to Firestore.
-- **Ops (§8.2).** No Sentry, no PostHog. The Options telemetry toggle
-  (`telemetry.optIn`) is stored but nothing reads it.
+- **Ops (§8.2).** No Sentry, no PostHog. The usage-stats choice
+  (`telemetry.optIn`) is hidden until there are stats to send.
 
 ## Known gaps against the spec — decide, then fix or move to the table above
 
 - **Two per-automation guardrails are stored but not enforced.**
   `allowNewTabs` and `allowIframes` are saved and snapshotted on each run;
-  nothing acts on them. `allowOffOrigin` is enforced.
+  nothing acts on them, so their switches are hidden (27 December) and the
+  start of a run always says "no new tabs": the agent stays in its tab.
+  `allowOffOrigin` is enforced.
 - **An automation that clicks its way off its sites isn't stopped.** Explicit
   navigations are checked in code; a click that lands elsewhere (a sign-in
   redirect, an outbound link) is not. Conversations do park on Blocked in that

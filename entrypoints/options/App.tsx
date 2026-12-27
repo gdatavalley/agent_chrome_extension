@@ -202,9 +202,8 @@ function Guardrails() {
           />
         </span>
       </div>
-      <Row label={t('options.guardrails.newTabs')} on={() => void update({ allowNewTabs: !g.allowNewTabs })} onState={g.allowNewTabs} />
+      {/* "New tabs" and "Enter iframes" come back once the agent enforces them. */}
       <Row label={t('options.guardrails.offOrigin')} on={() => void update({ allowOffOrigin: !g.allowOffOrigin })} onState={g.allowOffOrigin} />
-      <Row label={t('options.guardrails.iframes')} on={() => void update({ allowIframes: !g.allowIframes })} onState={g.allowIframes} />
       <ConversationLimit value={conversationLimit(g)} onChange={(n) => void update({ conversationTokenLimit: n })} />
     </>
   );
@@ -614,23 +613,8 @@ function YourData() {
           {t('options.data.collectException')}
         </p>
       </div>
-      <Telemetry />
+      {/* The usage-stats choice comes back when there are stats to send. */}
     </>
-  );
-}
-
-function Telemetry() {
-  const [on, setOn] = useState(false);
-  useEffect(() => { void getSetting('telemetry.optIn', false).then(setOn); }, []);
-  return (
-    <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 14, marginTop: 24 }}>
-      <label style={{ display: 'flex', gap: 9, alignItems: 'flex-start', cursor: 'pointer' }}>
-        <input type="checkbox" checked={on} onChange={(e) => { setOn(e.target.checked); void setSetting('telemetry.optIn', e.target.checked); }} style={{ marginTop: 3 }} />
-        <span>
-          {t('options.data.telemetry')}
-        </span>
-      </label>
-    </div>
   );
 }
 
@@ -719,6 +703,7 @@ function Account() {
         <span className="mono meta">{t(signedIn ? 'options.account.signedIn' : 'options.account.signedOut')}</span>
       </div>
       {!signedIn && <div style={{ margin: '6px 0 12px' }}><SignIn /></div>}
+      {signedIn && <SignOut />}
       {mode === 'byok' && (
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '12px 0 0', maxWidth: '58ch' }}>
           {t('options.account.byokNote')}
@@ -726,6 +711,29 @@ function Account() {
       )}
       <DeleteAccount {...billing} />
     </>
+  );
+}
+
+// Only this computer forgets the account: everything else stays.
+function SignOut() {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const signOut = async () => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await send({ type: 'account:signOut' });
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    }
+    setBusy(false);
+  };
+  return (
+    <div style={{ margin: '6px 0 12px' }}>
+      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 10px', maxWidth: '58ch' }}>{t('options.account.signOutNote')}</p>
+      {problem && <div className="alert" role="alert" style={{ marginBottom: 10, maxWidth: '58ch' }}>{problem}</div>}
+      <button className="btn btn--outline" disabled={busy} onClick={() => void signOut()}>{t('options.account.signOut')}</button>
+    </div>
   );
 }
 

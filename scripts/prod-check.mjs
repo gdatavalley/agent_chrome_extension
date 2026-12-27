@@ -280,6 +280,43 @@ async function copy(browser) {
     return text.includes('Other sites') ? text : undefined;
   }), 20_000);
   check('Settings › Guardrails has no code words', !/off-origin/i.test(guardText), guardText.match(/off-origin/i)?.[0] ?? 'Other sites');
+  // Switches that do nothing yet are hidden, not half-shown.
+  const data = await openPage(browser, 'options.html#your-data');
+  const dataText = await until('Settings › Your data', () => data.eval(() => {
+    const text = document.body.innerText;
+    return text.includes('remembers the shape of pages') ? text : undefined;
+  }), 20_000);
+  check('no switch that does nothing: New tabs, Enter iframes, usage stats',
+    !/New tabs|iframes/i.test(guardText) && !/usage stats/i.test(dataText),
+    guardText.match(/New tabs|iframes/i)?.[0] ?? dataText.match(/usage stats/i)?.[0] ?? 'none shown');
+
+  // Settings › Account, signed in: Sign out forgets the account on this
+  // computer only. Nothing reaches our server: there is no real session.
+  const account = await openPage(browser, 'options.html#account');
+  await dbPut(account, { settings: [
+    { key: 'entitlement.signedIn', value: true }, { key: 'entitlement.plan', value: 'credits' },
+    { key: 'entitlement.creditsRemaining', value: 2500 }, { key: 'entitlement.licence', value: true },
+    { key: 'llm.mode', value: 'byok' },
+  ] });
+  await account.send('Page.reload');
+  const signedIn = await until('the Sign out button', () => account.eval(() => {
+    const button = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Sign out');
+    return button ? document.body.innerText : undefined;
+  }), 20_000);
+  await account.eval(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Sign out').click());
+  const signedOut = await until('signing out', async () => {
+    const { settings: rows } = await dbAll(account, ['settings']);
+    const value = (key) => rows.find((r) => r.key === key)?.value;
+    if (value('entitlement.signedIn') !== false) return undefined;
+    const text = await account.eval(() => document.body.innerText);
+    return /not signed in/.test(text) ? { text, licence: value('entitlement.licence'), credits: value('entitlement.creditsRemaining'), mode: value('llm.mode') } : undefined;
+  }, 20_000).catch(() => null);
+  check('Settings › Account: Sign out forgets the account here and keeps the own-key setup',
+    /stay with your account/.test(signedIn) && !!signedOut && signedOut.licence == null && signedOut.credits == null && signedOut.mode === 'byok'
+      && !/Sign out/.test(signedOut.text),
+    signedOut ? `licence ${signedOut.licence}, credits ${signedOut.credits}, mode ${signedOut.mode}` : 'still signed in');
+  await dbDelete(account, 'settings', ['entitlement.signedIn', 'entitlement.plan', 'entitlement.creditsRemaining',
+    'entitlement.licence', 'entitlement.freeRun', 'entitlement.expiresAt', 'entitlement.session']);
 
   const onboarding = await openPage(browser, 'onboarding.html');
   await until('onboarding step 1', () => onboarding.eval(() => {
@@ -302,10 +339,10 @@ async function copy(browser) {
   check('onboarding offers only providers that work', step.providers.join() === PROVIDER_NAMES.join(), step.providers.join(' / '));
   check('onboarding key step reads as product text', !DEV_WORDS.test(step.text), step.text.match(DEV_WORDS)?.[0] ?? 'no developer words');
 
-  const thrown = [...settings.exceptions, ...guard.exceptions, ...onboarding.exceptions];
+  const thrown = [...settings.exceptions, ...guard.exceptions, ...data.exceptions, ...account.exceptions, ...onboarding.exceptions];
   check('these pages threw nothing', thrown.length === 0, thrown.join(' | '));
   await dbDelete(settings, 'settings', ['llm.mode']);
-  for (const page of [settings, guard, onboarding]) page.close();
+  for (const page of [settings, guard, data, account, onboarding]) page.close();
 }
 
 async function dbDelete(page, table, keys) {

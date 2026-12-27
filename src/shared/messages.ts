@@ -34,6 +34,7 @@ export type Request =
   | { type: 'keys:test'; keyId: string }
   | { type: 'keys:delete'; keyId: string }
   // The account on our server and everything here, or only everything here.
+  | { type: 'account:signOut' }
   | { type: 'account:delete' }
   | { type: 'data:erase' }
   | { type: 'panel:watch'; runId: string }

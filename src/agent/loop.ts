@@ -197,9 +197,9 @@ export class AgentLoop {
     let perception = await this.perceiveSettled(run.tabId);
     if (run.stepCount === 0 && !this.general) {
       const found = plural('log.found', perception.elements.length);
-      const startKey: Key = task.readOnly
-        ? (task.allowNewTabs ? 'log.startReadOnly' : 'log.startReadOnlyNoTabs')
-        : (task.allowNewTabs ? 'log.startCanWrite' : 'log.startCanWriteNoTabs');
+      // The agent stays in its own tab: "New tabs" is hidden until it is
+      // enforced, so a stored "on" from before changes nothing here either.
+      const startKey: Key = task.readOnly ? 'log.startReadOnlyNoTabs' : 'log.startCanWriteNoTabs';
       await this.row('info', inEnglish(found), {
         verbMsg: found,
         ...say(startKey, { host: new URL(task.site).host, max: task.maxSteps }),
