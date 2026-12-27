@@ -15,7 +15,7 @@ function run(over: Partial<Run>): Run {
 
 describe('holdsSlot (§3.4: at most 3 live runs)', () => {
   it('working, gated, detached and out-of-credit runs hold a slot', () => {
-    for (const state of ['queued', 'planning', 'running', 'paused:gate', 'paused:detached', 'paused:credits', 'paused:auth'] as const) {
+    for (const state of ['queued', 'planning', 'running', 'paused:gate', 'paused:detached', 'paused:credits', 'paused:licence', 'paused:auth'] as const) {
       expect(holdsSlot(run({ state }))).toBe(true);
     }
   });

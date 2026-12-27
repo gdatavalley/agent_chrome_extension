@@ -46,7 +46,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'credits.estimateAbout': 'etwa {n} weitere Aufgaben wie Ihre',
   'credits.estimateRoughly': 'ungefähr {n} weitere Aufgaben wie Ihre',
   'credits.headline': '{remaining} von {allowance} Credits',
-  'credits.low': 'fast aufgebraucht — aufladen oder upgraden',
+  'credits.low': 'fast aufgebraucht',
+  'credits.none': 'aufgebraucht',
 
   // How a run ended, in the run history.
   'outcome.completed': 'Abgeschlossen',
@@ -60,6 +61,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'outcome.detached': 'Pausiert, Tab getrennt',
   'outcome.credits': 'Pausiert, keine Credits mehr',
   'outcome.auth': 'Pausiert, Anmeldung nötig',
+  'outcome.key': 'Pausiert, Problem mit dem Schlüssel',
+  'outcome.licence': 'Pausiert, Lizenz nötig',
   'outcome.input': 'Wartet auf Sie',
   'outcome.blocked': 'Blockiert, Websitezugriff nötig',
   'outcome.starting': 'Startet',
@@ -238,6 +241,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.approvalFirst': 'Entscheiden Sie zuerst über die Genehmigung',
   'error.answerFirst': 'Beantworten Sie die Frage, um fortzufahren',
   'error.limitReached': 'Diese Unterhaltung hat ihr Token-Limit erreicht. Beginnen Sie eine neue, um fortzufahren.',
+  'error.serverUnreachable': 'Unser Server hat nicht geantwortet. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.',
+  'error.deleteSignIn': 'Ihre Anmeldung ist abgelaufen. Melden Sie sich erneut an und löschen Sie dann Ihr Konto.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
   'error.keyNotWired': 'Die Prüfung für {provider} ist noch nicht eingebunden.',

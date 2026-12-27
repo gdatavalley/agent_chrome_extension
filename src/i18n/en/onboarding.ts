@@ -8,6 +8,10 @@ export const onboarding = {
   'onboarding.language': 'Language',
   'onboarding.languageDetected': 'detected from Chrome',
 
+  // Above the first step, after deleting the account or this computer’s data.
+  'onboarding.deleted.account': 'Your account and everything the extension kept on this computer are deleted.',
+  'onboarding.deleted.data': 'Everything the extension kept on this computer is deleted.',
+
   // Step 1: welcome.
   'onboarding.welcome.title': 'Your browser, working on its own',
   'onboarding.welcome.body': 'Describe a task. The agent works through it in your own browser, using the accounts you’re already signed in to.',
@@ -19,17 +23,14 @@ export const onboarding = {
   'onboarding.provider.hosted': 'We handle it',
   'onboarding.provider.hostedBody': 'Nothing to set up. Your workflows and collected data stay on your computer. To do a task, the agent sends the page it is working on through our servers to our providers. We don’t keep it, and our providers don’t train on it.',
   // <b>…</b> is the clickable part.
-  'onboarding.provider.byok': 'Already have an API key? <b>Use your own key instead</b> — free, and nothing passes through us.',
+  'onboarding.provider.byok': 'Already have an API key? <b>Use your own key instead</b> — the first run is free, then a lifetime licence costs {price} once. Your pages go straight to your provider, not through us.',
   'onboarding.continue': 'Continue',
   'onboarding.skip': 'Skip for now',
 
   // Step 3, hosted: confirm the sign-in code shown here in the other tab.
   'onboarding.hosted.title': 'Confirm your sign-in',
   'onboarding.hosted.waiting': 'Waiting for confirmation…',
-  'onboarding.hosted.signedIn': 'Signed in',
   'onboarding.hosted.expired': 'The code expired. Get a new one to try again.',
-  // {error} is a technical message from the server, left untranslated.
-  'onboarding.hosted.unreachable': 'Couldn’t reach the sign-in server — {error}',
   'onboarding.hosted.newCode': 'Get a new code',
   'onboarding.hosted.tabOpened': 'A tab just opened — sign in there and enter this code.',
   'onboarding.hosted.openAgain': 'Open the tab again',

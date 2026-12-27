@@ -39,8 +39,11 @@ text).
   because the user asked for it. It is never sent to our servers or
   analytics. The user can view, export and delete it from the automation's
   Data tab; deleting the automation deletes it too.
-- **On our servers (hosted mode only):** account email, credit balance, and
-  the metadata-only usage ledger described above.
+- **On our servers, for anyone who signs in:** the account's email address,
+  its sign-in record and sessions, credit balance, licence, a reference and
+  amount for each payment, and (hosted mode only) the metadata-only usage
+  ledger described above. Card details never reach us: Paddle takes the
+  payment.
 
 ## What we never do
 
@@ -54,10 +57,22 @@ text).
 
 ## Data retention and deletion
 
-Account deletion (Settings → Account) removes the account, balance, and
-usage ledger from our servers and all local data from the machine, including
-collected data. Credits
-are forfeit on deletion; this is stated in the product before confirmation.
+The user can delete their account at any time in the product (Settings →
+Account → Delete account). It takes effect at once:
+
+- **On our servers** it erases everything listed above. Technical logs can
+  hold an IP address, a shortened user ID or a payment reference; they expire
+  after 30 days.
+- **On the user's machine** it erases everything the extension stores,
+  including collected data and API keys, and gives up the access to sites.
+  Language and appearance settings stay. Files the user exported are theirs
+  and stay, and so does data on another computer until it is deleted there.
+- **Unused credits and the licence are lost**, and deleting the account does
+  not refund them. The product says so before the user confirms.
+- **Paddle** sold the credits and the licence as the merchant of record, and
+  keeps its own payment records under its own privacy policy.
+
+Without signing in, the same screen erases only what is on the machine.
 
 ## Model providers
 

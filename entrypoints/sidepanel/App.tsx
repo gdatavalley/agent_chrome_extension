@@ -3,15 +3,16 @@
 // ledger is aria-live and each step is a list item (§13 accessibility).
 import { useEffect, useRef, useState } from 'react';
 import {
-  db, useLiveQuery, useMeter, useRun, useRunSteps, useBilling,
-  duration, creditHeadline, creditSubline,
+  db, useLiveQuery, useMeter, useRun, useRunSteps, useBilling, useFreshBalance,
+  duration, creditHeadline, creditSubline, meterFraction,
 } from '../../src/ui/shared';
 import { Ledger } from '../../src/ui/Ledger';
 import { PickerBox, pendingPicker, usePicker } from '../../src/ui/ColumnPicker';
+import { Buy, OwnKeySignIn, SignIn } from '../../src/ui/Purchase';
 import type { Segment } from '../../src/ui/segments';
 import { send } from '../../src/shared/messages';
 import { displayOrigin } from '../../src/shared/origins';
-import { costLabel, formatTokens, formatUsdFixed } from '../../src/shared/run-stats';
+import { costLabel, creditsLabel, formatTokens, formatUsdFixed, isKeyProblem } from '../../src/shared/run-stats';
 import { DEFAULT_COLLECT_LIMITS } from '../../src/collect/dedupe';
 import { conversationUsage, formatTokens as formatLimitTokens, type ConversationUsage } from '../../src/collect/limit';
 import { csvDelimiter, dateLabel, exportFileName, toCsv } from '../../src/collect/export';
@@ -53,6 +54,7 @@ function useCurrentRunId(): string | undefined {
 }
 
 export function App() {
+  useFreshBalance();
   const runId = useCurrentRunId();
   const run = useRun(runId);
   const steps = useRunSteps(runId);
@@ -124,6 +126,8 @@ function Body({ run, steps, gate }: { run: Run; steps: Step[]; gate?: Gate }) {
       );
     case 'paused:credits':
       return <OutOfCredits run={run} />;
+    case 'paused:licence':
+      return <LicenceNeeded run={run} />;
     case 'paused:auth':
       return (
         <>
@@ -264,15 +268,64 @@ function DetachedNotice({ run }: { run: Run }) {
   );
 }
 
+// The run waits for a sign-in, or for the user to fix their own key.
 function SignInNotice({ run }: { run: Run }) {
+  const { loaded, mode, signedIn } = useBilling();
+  if (!loaded) return null;
+  if (isKeyProblem(run)) {
+    return (
+      <>
+        <div className="lead" style={{ marginBottom: 12 }}>{t('panel.key.title')}</div>
+        <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 16px' }}>
+          {rich('panel.key.body', { link: (chunk) => <SettingsAnchor section="keys">{chunk}</SettingsAnchor> })}
+        </p>
+        <ResumeOrStop run={run} ready />
+      </>
+    );
+  }
   return (
     <>
-      <div className="lead" style={{ marginBottom: 12 }}>{t('panel.signIn.title')}</div>
-      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 16px' }}>
-        {t('panel.signIn.body', { n: run.stepCount })}
-      </p>
-      <a className="btn btn--solid" href={chrome.runtime.getURL('options.html') + '#account'} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>{t('panel.signIn.button')}</a>
+      <div className="lead" style={{ marginBottom: 12 }}>{t(signedIn ? 'panel.signIn.done' : 'panel.signIn.title')}</div>
+      {!signedIn && (mode === 'byok' ? <OwnKeySignIn /> : (
+        <>
+          <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 16px' }}>{t('panel.signIn.body')}</p>
+          <SignIn />
+        </>
+      ))}
+      <ResumeOrStop run={run} ready={signedIn} />
     </>
+  );
+}
+
+// Under a notice that keeps a run waiting: Resume once nothing stands in its
+// way, and always a way to give up, since a waiting run keeps its site busy.
+function ResumeOrStop({ run, ready }: { run: Run; ready: boolean }) {
+  const [problem, setProblem] = useState<string | null>(null);
+  const resume = () => {
+    setProblem(null);
+    void send({ type: 'run:resume', runId: run.id })
+      .catch((err: unknown) => setProblem(err instanceof Error ? err.message : String(err)));
+  };
+  return (
+    <>
+      <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+        {ready && <button className="btn btn--solid" onClick={resume}>{t('panel.resume')}</button>}
+        <button
+          className={`btn ${ready ? 'btn--outline' : 'btn--ghost'}`} style={ready ? undefined : { padding: 0 }}
+          onClick={() => void send({ type: 'run:stop', runId: run.id })}
+        >{t('panel.stop')}</button>
+      </div>
+      {problem && <div className="alert" style={{ marginTop: 12 }}>{problem}</div>}
+    </>
+  );
+}
+
+function SettingsAnchor({ section, children }: { section: string; children: string }) {
+  return (
+    <a
+      href={`${chrome.runtime.getURL('options.html')}#${section}`} target="_blank" rel="noreferrer"
+      style={{ color: 'var(--ink)', fontWeight: 500 }}
+    >{children}</a>
   );
 }
 
@@ -416,6 +469,8 @@ function GeneralStatus({ run, picking }: { run: Run; picking: boolean }) {
       return <div style={{ marginTop: 16 }}><DetachedNotice run={run} /></div>;
     case 'paused:credits':
       return <div style={{ marginTop: 16 }}><OutOfCredits run={run} /></div>;
+    case 'paused:licence':
+      return <div style={{ marginTop: 16 }}><LicenceNeeded run={run} /></div>;
     case 'paused:auth':
       return <div style={{ marginTop: 16 }}><SignInNotice run={run} /></div>;
     case 'stopped:user':
@@ -629,22 +684,61 @@ function Stuck({ run, steps }: { run: Run; steps: Step[] }) {
   );
 }
 
+const noticeText = { color: 'var(--ink-60)', lineHeight: 1.55, margin: '0 0 16px' };
+
+// The server refuses a run only with nothing left, so anything above zero is
+// enough to carry on.
 function OutOfCredits({ run }: { run: Run }) {
+  const { loaded, mode, credits } = useBilling();
+  if (!loaded) return null;
+  if (mode !== 'hosted' || credits > 0) {
+    return (
+      <>
+        <div className="lead" style={{ marginBottom: 12 }}>{t('panel.credits.readyTitle')}</div>
+        <p style={{ ...noticeText, marginBottom: 0 }}>
+          {mode === 'hosted' ? t('panel.credits.ready', { credits: creditsLabel(credits) }) : t('panel.credits.readyKey')}
+        </p>
+        <ResumeOrStop run={run} ready />
+      </>
+    );
+  }
   return (
     <>
       <div className="lead" style={{ marginBottom: 12 }}>{t('panel.credits.title')}</div>
-      <p style={{ color: 'var(--ink-60)', lineHeight: 1.55, margin: '0 0 16px' }}>
-        {t('panel.credits.body', { n: run.stepCount })}
+      <p style={noticeText}>{waitingText(run, 'panel.credits.body')}</p>
+      <Buy product="credits" block />
+      <p style={{ ...noticeText, margin: '16px 0 0', paddingTop: 14, borderTop: '1px solid var(--rule)' }}>
+        {rich('panel.credits.ownKey', { link: (chunk) => <SettingsAnchor section="keys">{chunk}</SettingsAnchor> })}
       </p>
-      <a className="btn btn--solid btn--block" style={{ marginBottom: 8, textDecoration: 'none' }}
-         href={chrome.runtime.getURL('options.html') + '#spending'} target="_blank" rel="noreferrer">{t('panel.credits.topUp', { credits: formatNumber(3000), price: '$5' })}</a>
-      <a className="btn btn--outline btn--block" style={{ marginBottom: 16, textDecoration: 'none' }}
-         href={chrome.runtime.getURL('options.html') + '#spending'} target="_blank" rel="noreferrer">{t('panel.credits.upgrade', { credits: formatNumber(14000) })}</a>
-      <p style={{ color: 'var(--ink-60)', lineHeight: 1.55, margin: 0, paddingTop: 14, borderTop: '1px solid var(--rule)' }}>
-        {rich('panel.credits.ownKey', { b: (chunk) => <b style={{ color: 'var(--ink)', fontWeight: 500 }}>{chunk}</b> })}
-      </p>
+      <ResumeOrStop run={run} ready={false} />
     </>
   );
+}
+
+function LicenceNeeded({ run }: { run: Run }) {
+  const { loaded, mode, licence } = useBilling();
+  if (!loaded) return null;
+  if (mode !== 'byok' || licence) {
+    return (
+      <>
+        <div className="lead" style={{ marginBottom: 12 }}>{t('panel.credits.readyTitle')}</div>
+        <p style={{ ...noticeText, marginBottom: 0 }}>{t(licence ? 'ui.buy.licensed' : 'panel.licence.readyCredits')}</p>
+        <ResumeOrStop run={run} ready />
+      </>
+    );
+  }
+  return (
+    <>
+      <div className="lead" style={{ marginBottom: 12 }}>{t('panel.licence.title')}</div>
+      <p style={noticeText}>{t('panel.licence.body')} {waitingText(run, 'panel.licence.waiting')}</p>
+      <Buy product="licence" block />
+      <ResumeOrStop run={run} ready={false} />
+    </>
+  );
+}
+
+function waitingText(run: Run, stopped: 'panel.credits.body' | 'panel.licence.waiting'): string {
+  return run.stepCount === 0 ? t('panel.credits.notStarted') : t(stopped, { n: run.stepCount });
 }
 
 function Complete({ run }: { run: Run }) {
@@ -771,7 +865,9 @@ function MeterStrip({ meter }: { meter: ReturnType<typeof useMeter> }) {
   // Hosted credit balance is advisory from the entitlement (§8.1b); the
   // ledger server-side is authoritative. BYOK shows tokens + dollars and gets
   // NO bar — there is no cap, so drawing one would invent a limit (UI §5).
-  const { mode, remaining, allowance } = useBilling();
+  const billing = useBilling();
+  const { mode } = billing;
+  if (!billing.loaded) return null;
 
   if (mode === 'byok') {
     return (
@@ -783,13 +879,14 @@ function MeterStrip({ meter }: { meter: ReturnType<typeof useMeter> }) {
   if (mode === 'mock') {
     return <div className="meter__label">{t('panel.meter.mock')}<br />{t('panel.meter.nothingSpent')}</div>;
   }
+  const subline = creditSubline(billing, meter);
   return (
     <>
       <div className="meter__track">
-        <div className="meter__fill" style={{ width: `${Math.min(100, (remaining / allowance) * 100)}%` }} />
+        <div className="meter__fill" style={{ width: `${meterFraction(billing) * 100}%` }} />
       </div>
       <div className="meter__label">
-        {creditHeadline(remaining, allowance)}<br />{creditSubline(remaining, allowance, meter)}
+        {creditHeadline(billing)}{subline && <><br />{subline}</>}
       </div>
     </>
   );

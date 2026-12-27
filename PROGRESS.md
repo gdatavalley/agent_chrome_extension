@@ -1,12 +1,13 @@
 # Progress
 
 Status as of 27 December 2026: the Google Cloud backend is live with Paddle's
-sandbox, on branch `google-cloud-backend` (not merged into main).
-Verification: `npm run compile` · `npm test` (332 unit tests, extension and
-backend together; 26 of them need the Firestore emulator and are skipped
+sandbox, and the extension has its buying screens, on branch
+`google-cloud-backend` (not merged into main).
+Verification: `npm run compile` · `npm test` (370 unit tests, extension and
+backend together; 30 of them need the Firestore emulator and are skipped
 here) · `node scripts/run-e2e.mjs all` (13 scenarios, incl. the
 paid `real`) · `npm run release:check` (production build contents) ·
-`cd backend && npx vitest run` (all 109 of the backend's; starts the emulator,
+`cd backend && npx vitest run` (all 125 of the backend's; starts the emulator,
 which needs Java).
 
 ## Next up
@@ -49,7 +50,12 @@ which needs Java).
   nothing reused. The agent sends its full context with every call, so it
   loses nothing.
 - **Alerts** exist in Google Cloud but send no email yet.
-- **Firestore delete protection** is on.
+- **Firestore delete protection** is on. There are no backups and no
+  point-in-time recovery, so a deleted account is gone; turning either on
+  means saying in the privacy policy how long copies stay.
+- **Permissions:** `backend-run` reads and writes Firestore, and through the
+  custom role `deleteSignInRecords` may delete a Firebase sign-in record and
+  nothing else there.
 
 **Before launch**
 - An own domain for both pages and the sign-in emails, which land in spam
@@ -62,8 +68,8 @@ which needs Java).
 - Chargebacks that are reversed are only logged; give the purchase back by
   hand.
 
-The brief it was built from follows. The endpoints are the contract for work
-package B.
+The brief it was built from follows. The endpoints are the contract with the
+extension.
 
 **Goal.** Deploy `backend/` so the hosted tier works for real customers:
 accounts and balances that persist, a verified sign-in, and payments.
@@ -227,34 +233,65 @@ accounts and balances that persist, a verified sign-in, and payments.
 **Leave alone:** the extension (`entrypoints/`, `src/`), and the billing
 rules in `meter.ts` and `proxy.ts`.
 
-### Work package B — extension, once A's endpoints exist
+### Work package B — buying from the extension
 
-- **Run start:** call `POST /v1/runs/start` before every run (automations,
-  replays, Collect data, a new General conversation). On 402, show the
-  paywall:
-  - **credits mode:** "Buy 3,000 credits — €6.99";
-  - **own-key mode:** "Buy the lifetime licence — €15.99".
+**Built, 27 December** (not yet used with a real Paddle checkout from the
+extension's own buttons)
+- **Run start.** The loop host asks `/v1/runs/start` once per run, before the
+  first step (`claimStart` in `entrypoints/offscreen/main.ts`). The run
+  records the mode in `Run.claimed`; carrying a conversation on is not a new
+  start, taking a run up again in the other mode is. On credits the start
+  costs 1 credit **on top of** the steps, so a task whose steps use 8.3
+  credits costs 9.3.
+- **Paywall** in the side panel, on `paused:credits` and the new
+  `paused:licence`: a buy button, then it waits for the payment by asking
+  `/v1/me` every 4 seconds, then Resume. A run refused before its first step
+  starts from the top. Settings › Spending has the same buttons.
+- **Sign-in** is one component (`src/ui/Purchase.tsx`) in onboarding, the
+  side panel, Spending, Keys and Account. Own-key users sign in too. A key
+  that is missing or refused now says so instead of asking to sign in.
+- **Balance:** "2 of 10 credits" on trial, "3,002 credits" once bought. It is
+  asked for again after every run and whenever a page that shows it opens or
+  comes back into view; before, only at sign-in. The "more tasks" estimate is
+  left out when it would round to 0.
+- **Prices** come from `/offers`: euros, or dollars when the computer's time
+  zone is in the US. Paddle decides the real one at checkout.
+- **When our server is down**, a paid licence keeps working. Anything else
+  stops with "Our server didn't answer".
+- **Fixed on the way:** a credits run kept the 15-minute access token it
+  started with, so a task running past it was paused with "Your session
+  expired". The token is now asked for at every call. Two pages refreshing at
+  the same moment could sign the user out; one now waits for the other.
 
-  Each opens `/v1/checkout`'s URL in a tab. Also show it on `paused:credits`.
-- **Sign-in for own-key users:** they sign in too (onboarding and Keys),
-  because the free run and the licence belong to an account.
-- **Prices:** from `/offers`; EUR, or USD for US buyers.
-- **Spending:**
-  - Options › Spending says "3,000 for $5" today; replace it in all six
-    languages.
-  - Replace `PLAN_CREDITS` (`starter`/`pro`/`power`) with
-    `trial` | `credits` and show the licence on Account. Until then the
-    balance after a purchase reads "3,002 of 10 credits".
-  - Own-key spending stays in US dollars, as OpenAI bills.
-- **Providers:** the "We handle it" text now says "our providers" and that
-  they don't train on the page. The privacy policy still has to name each
-  one, and a new provider must also not train on API data.
-- **Onboarding, own key** (`onboarding.provider.byok`): it says "free", but
-  after one free run it needs the licence.
-- **Onboarding, sign-in:** the "open again" button in `HostedSignIn` opens
-  `example.com/verify`; it should open the `verify_url` from the server.
-- **Store documents:** the privacy policy names Google (Firebase, Cloud
-  Run) and Paddle as processors.
+- **Delete account** (Settings › Account) erases everything. Decided on
+  27 December: unused credits and the licence are lost, with no refund, and
+  the page and the confirmation both say so.
+  - Our server goes first (`DELETE /v1/me`): the Firebase sign-in record,
+    then sign-in codes, sessions, payments and the ledger, then the account.
+    If any of it fails, nothing on the computer is touched and the user can
+    ask again.
+  - Then this computer: every run is stopped, every table, setting, alarm and
+    granted site is cleared. Language and appearance stay.
+  - Signed out, the button only clears this computer, and says so.
+  - A payment, refund or model call that ends after the deletion doesn't bring
+    the account back. A payment made after it is logged as "needs a manual
+    look": refund it in Paddle.
+  - The same email can sign up again, with a new 10-credit trial and a new
+    free own-key run: remembering who deleted an account would mean keeping
+    data about them.
+  - **Not checked live:** the first real deletion.
+
+**Still to do**
+- **Support email**, for someone who deletes an account with a large balance
+  (planned by the user).
+- **Sign out** button: there is none.
+- **Lost reply on the free run:** if the connection drops while the server
+  answers an own-key start, the free run is used without a run. Fixing it
+  needs a run id in `/v1/runs/start`.
+- **Providers and store documents:** the "We handle it" text says "our
+  providers" and that they don't train on the page. The privacy policy still
+  has to name each one, plus Google (Firebase, Cloud Run) and Paddle as
+  processors. A new provider must also not train on API data.
 - **Tokens:** move the refresh token to encrypted storage and the access
   token to memory only (known gap below).
 - **Own-key calls to OpenAI** (`src/llm/router.ts`): add the setting that
@@ -327,9 +364,9 @@ and verified; the items marked **Open** are §13 scope still missing.
 | **8 — Tier 3, then Tier 1** | ✅ Done + E2E | Screenshot escalation after first miss; fingerprint replay cache — the second run of an automation completes with **0 model calls**. Remembered paths are keyed by automation id. |
 | **9 — Store submission** | 🟡 Prep done; blocked on accounts/decisions | `docs/store/` (permission justifications, privacy policy draft, data-disclosure worksheet, checklist). `npm run zip` now ends with `scripts/release-check.mjs --release`, which refuses a package with dev code, a key, unexpected permissions, the placeholder name/version/icon or no server address. Today it fails on exactly those last four. |
 
-## Since the last update (`f31259b` → working tree, uncommitted)
+## The credit audit (26 December)
 
-The credit audit asked for on 26 December, and its fixes.
+What was asked for then, and its fixes.
 
 - **Money leaks closed in the backend:**
   1. Production accepted unverified emails at `/auth/device/confirm`.
@@ -362,11 +399,9 @@ The credit audit asked for on 26 December, and its fixes.
 
 ## E2E suite (real Chrome, `node scripts/run-e2e.mjs all`)
 
-Run 26 December 2026 on the uncommitted billing work. `real` passed with
-0.558 credits. `hosted` reran after its fix: it once left 1 credit
-expecting the next step to run out, which no longer happens with exact
-billing. `default` and `collect` reran after the menu cap; the others ran
-just before it.
+Run 27 December 2026 with the buying screens in. `real` was left out; it
+last passed on 26 December. After the last change to how runs resume,
+`default`, `general`, `collect` and `hosted` ran again.
 
 ```
 default          PASS  complete, 3 steps, 7.488 credits (mock usage)
@@ -380,20 +415,26 @@ general          PASS  instruction → done; ask → paused:input; answer → do
 collect          PASS  setup → picker → confirm → 31 posts; rerun saves 2 new at 0 tokens
 general-collect  PASS  picker in the conversation; Save as automation adopts it
 limit            PASS  archived at the limit; spending stops; new instruction refused
-hosted           PASS  extension 0.564 credits = server charge; out of credits →
+hosted           PASS  extension 1.593 credits = server charge, start included; out of credits →
                        paused:credits → top-up → resume. Real OpenAI calls via .env key
-real             PASS  live own-key run, complete, 0.558 credits
+real             PASS  live own-key run, complete, 0.558 credits (26 December)
 ```
 
-The suite drives the extension through `__devCommand`, not the UI. A green
-suite says little about UI wiring, and nobody has clicked through the
-recent screens by hand yet.
+The suite drives the extension through `__devCommand`, not the UI, so a green
+suite says little about UI wiring. The buying screens were clicked through by
+a script on the production build with a stand-in server (69 checks: sign-in,
+running out, buying, resuming, an expired session, the server down, both
+onboarding paths, deleting the account while an agent works, all six
+languages). Nobody has done it by
+hand yet.
 
-## Unit tests — 332
+## Unit tests — 370
 
-`npm test` runs both sets, without the 26 Firestore tests.
+`npm test` runs both sets, without the 30 Firestore tests.
 
-- **Extension (223):**
+- **Extension (245):**
+  - the account: token refresh, run starts, refusals, prices, balances,
+    deletion;
   - billing, fingerprints, redaction, site matching, concurrency;
   - run labels, the ledger, General prompts, remembered paths;
   - Collect data (page script on happy-dom fixtures, recipes, health,
@@ -401,9 +442,11 @@ recent screens by hand yet.
   - the conversation limit, schedules, every language's dictionary rules;
   - preferences and the startup script, translatable errors;
   - the element menu cap.
-- **Backend (109):**
+- **Backend (125):**
   - the store contract, on memory and on the Firestore emulator;
   - sign-in with a verified Firebase token, account and run-start routes;
+  - deleting an account: nothing left that names it, nothing late brings it
+    back;
   - Paddle: checkout, signature, purchases, replays, refunds, chargebacks;
   - tokens;
   - millicredit balances: trial, exact charge, overdraw, concurrent
@@ -430,6 +473,14 @@ recent screens by hand yet.
 - Billing policy (Q7). Prices, trial and minimum charge are decided (above);
   still open are credit expiry and refunds.
 - Strict read-only rollout (Q9)
+
+**Known bug — schedules never run.** Saving an automation with a schedule
+stores it and then shows an error, and no alarm is set: `scheduler.ts` passes
+`scheduledTime` to `chrome.alarms.create`, which only takes `when`. Found on
+27 December, there since the first version. Fixing it turns on runs nobody is
+watching, so check at the same time that startup reports missed runs:
+`syncScheduleAlarms` replaces the old alarms just before
+`detectMissedSchedules` looks for them.
 
 **Known gaps against the spec:**
 - Entitlement tokens stored unencrypted in Dexie settings (work package B)

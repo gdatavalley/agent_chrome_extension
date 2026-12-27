@@ -22,3 +22,9 @@ export async function ensureOffscreen(): Promise<void> {
     });
   return creating;
 }
+
+/** Ends every loop where it stands. */
+export async function closeOffscreen(): Promise<void> {
+  await creating?.catch(() => {});
+  await chrome.offscreen.closeDocument().catch(() => {}); // there was none
+}

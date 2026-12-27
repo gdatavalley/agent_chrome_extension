@@ -39,7 +39,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'credits.estimateAbout': 'circa altre {n} attività come le tue',
   'credits.estimateRoughly': 'più o meno altre {n} attività come le tue',
   'credits.headline': '{remaining} di {allowance} crediti',
-  'credits.low': 'quasi esauriti — ricarica o passa a un piano superiore',
+  'credits.low': 'quasi esauriti',
+  'credits.none': 'esauriti',
 
   // How a run ended, in the run history.
   'outcome.completed': 'Completata',
@@ -53,6 +54,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'outcome.detached': 'In pausa, scheda scollegata',
   'outcome.credits': 'In pausa, crediti esauriti',
   'outcome.auth': 'In pausa, accesso richiesto',
+  'outcome.key': 'In pausa, problema con la chiave',
+  'outcome.licence': 'In pausa, serve la licenza',
   'outcome.input': 'In attesa di te',
   'outcome.blocked': 'Bloccata, serve l’accesso al sito',
   'outcome.starting': 'In avvio',
@@ -231,6 +234,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.approvalFirst': 'Prima gestisci la richiesta di approvazione',
   'error.answerFirst': 'Rispondi alla domanda per continuare',
   'error.limitReached': 'Questa conversazione ha raggiunto il limite di token. Iniziane una nuova per continuare.',
+  'error.serverUnreachable': 'Il nostro server non ha risposto. Controlla la connessione e riprova.',
+  'error.deleteSignIn': 'L’accesso è scaduto. Accedi di nuovo, poi elimina l’account.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
   'error.keyNotWired': 'La verifica per {provider} non è ancora disponibile.',

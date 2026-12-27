@@ -7,6 +7,7 @@
 //   POST /auth/device/confirm  — the sign-in page's confirmation
 //   POST /auth/refresh         — rotating refresh
 //   GET  /v1/me                — entitlement snapshot for the extension
+//   DELETE /v1/me              — erases the account and everything we hold on it
 //   POST /v1/runs/start        — may this run start? takes the 1-credit minimum
 //   POST /v1/checkout          — opens a Paddle checkout
 //   POST /webhooks/paddle      — payments and refunds
@@ -42,6 +43,9 @@ export interface BackendConfig {
   /** Checks a Firebase ID token; null when it isn't valid. Without it,
    *  production refuses every sign-in. */
   verifyIdToken?: (idToken: string) => Promise<VerifiedIdentity | null>;
+  /** Deletes the person's Firebase sign-in record. Must accept one that is
+   *  already gone. */
+  deleteIdentity?: (uid: string) => Promise<void>;
   /** Without it the payment routes answer 503. */
   paddle?: PaddleConfig;
   /** Sign-ins an address may start, and confirm, per hour. */
@@ -159,12 +163,26 @@ export function createApp(cfg: BackendConfig) {
 
   app.get('/v1/me', async (c) => {
     const auth = await authed(c);
-    if (!auth) return c.json({ error: 'unauthorized' }, 401);
+    // An access token outlives its account by up to 15 minutes, on another computer.
+    if (!auth || !(await cfg.store.getUser(auth.sub))) return c.json({ error: 'unauthorized' }, 401);
     const account = await cfg.store.getAccount(auth.sub);
     return c.json({
       user_id: auth.sub, plan: account.plan, credits_remaining: toCredits(account.balanceMc),
       licence: account.licence !== null, byok_free_run_available: !account.byokFreeRunUsed,
     });
+  });
+
+  // Erases everything, credits and licence included. Paddle keeps its own
+  // records of what it sold. The sign-in record goes first, because the account
+  // is where its id is kept. Every part can be repeated, so after a failure the
+  // person asks again.
+  app.delete('/v1/me', async (c) => {
+    const auth = await authed(c);
+    if (!auth) return c.json({ error: 'unauthorized' }, 401);
+    const user = await cfg.store.getUser(auth.sub);
+    if (user?.firebaseUid) await cfg.deleteIdentity?.(user.firebaseUid);
+    await cfg.store.deleteUser(auth.sub);
+    return c.json({ deleted: true });
   });
 
   // Called once, before a run's first step.
@@ -183,6 +201,7 @@ export function createApp(cfg: BackendConfig) {
     const balance = await cfg.store.getBalance(auth.sub);
     if (balance.balanceMc <= 0) return c.json({ error: 'insufficient_credits', offer: 'credits' }, 402);
     const left = await cfg.store.charge(auth.sub, RUN_FEE_MC);
+    if (left === null) return c.json({ error: 'unauthorized' }, 401);
     await cfg.store.addLedger({
       userId: auth.sub, ts: Date.now(), model: 'run-fee',
       promptTokens: 0, cachedTokens: 0, completionTokens: 0, costMc: RUN_FEE_MC,
@@ -203,6 +222,8 @@ export function createApp(cfg: BackendConfig) {
       return c.json({ error: 'product must be credits or licence' }, 400);
     }
     if (!cfg.paddle) return c.json({ error: 'payments are not configured' }, 503);
+    // Never sell to an account that has just been deleted.
+    if (!(await cfg.store.getUser(auth.sub))) return c.json({ error: 'unauthorized' }, 401);
     try {
       return c.json({ url: await createCheckout(cfg.paddle, auth.sub, product) });
     } catch (err) {
@@ -275,11 +296,12 @@ export function createApp(cfg: BackendConfig) {
     if (!reported) console.warn('[proxy] upstream reply had no usage; charging an estimate', { user: auth.sub.slice(0, 8) });
 
     const costMc = millicreditsFor(usage, price);
-    await cfg.store.charge(auth.sub, costMc);
+    const left = await cfg.store.charge(auth.sub, costMc);
     limiter.recordSpend(auth.sub, costMc);
 
-    // Metadata only (§8.4) — never prompt content.
-    await cfg.store.addLedger({
+    // Metadata only (§8.4) — never prompt content. Nothing is written about an
+    // account deleted while the call was running.
+    if (left !== null) await cfg.store.addLedger({
       userId: auth.sub, ts: Date.now(), model: price.model,
       promptTokens: usage.prompt_tokens,
       cachedTokens: usage.prompt_tokens_details?.cached_tokens ?? 0,

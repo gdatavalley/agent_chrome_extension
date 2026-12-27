@@ -23,13 +23,15 @@ let upstream: Server;
 let upstreamUrl: string;
 let upstreamCalls: Array<Record<string, unknown>>;
 let nextReply: string;
+let beforeReply: () => void | Promise<void>;
 
 beforeAll(async () => {
   upstream = createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
-    req.on('end', () => {
+    req.on('end', async () => {
       upstreamCalls.push(JSON.parse(body));
+      await beforeReply();
       res.setHeader('content-type', 'application/json');
       res.end(nextReply);
     });
@@ -42,6 +44,7 @@ afterAll(() => upstream.close());
 
 beforeEach(() => {
   upstreamCalls = [];
+  beforeReply = () => {};
   nextReply = JSON.stringify(FAKE_COMPLETION);
 });
 
@@ -221,6 +224,19 @@ describe('hosted backend, end to end', () => {
     expect((await store.getBalance(userId)).balanceMc).toBe(1 - FAKE_COST_MC);
     const refused = await call(app, access, { messages: MESSAGES });
     expect(refused.status).toBe(402);
+    expect(upstreamCalls).toHaveLength(1);
+  });
+
+  it('an account deleted while its call was running stays deleted', async () => {
+    const store = new MemoryStore();
+    const app = makeApp(store);
+    const { access, userId } = await signIn(app);
+    beforeReply = () => store.deleteUser(userId);
+    expect((await call(app, access, { messages: MESSAGES })).status).toBe(200);
+    expect(await store.getUser(userId)).toBeNull();
+    expect(await store.getBalance(userId)).toMatchObject({ balanceMc: 0 });
+    expect(store.ledgerRows).toEqual([]);
+    expect((await call(app, access, { messages: MESSAGES })).status).toBe(402);
     expect(upstreamCalls).toHaveLength(1);
   });
 

@@ -12,7 +12,7 @@
 //   #compose-from/<runId>/<stepId>      new, filled from a conversation
 import { useEffect, useMemo, useState } from 'react';
 import {
-  db, useLiveQuery, useMeter, useRuns, useTasks, useBilling,
+  db, useLiveQuery, useMeter, useRuns, useTasks, useBilling, useFreshBalance,
   relTime, scheduleLabel, creditHeadline, creditSubline, compactWhen,
 } from '../../src/ui/shared';
 import { openPanel, startAutomation, watchRun } from '../../src/ui/panel';
@@ -21,7 +21,7 @@ import { DataTable, useDataset } from '../../src/ui/DataTable';
 import { collectInfoAutomation, InfoButton } from '../../src/ui/InfoButton';
 import { send } from '../../src/shared/messages';
 import { getSetting } from '../../src/memory/db';
-import { costLabel, formatUsdFixed, isLive, stepsLabel } from '../../src/shared/run-stats';
+import { costLabel, formatUsdFixed, isLive, needsAccount, outcomeLabel, stepsLabel } from '../../src/shared/run-stats';
 import { automationDatasetId } from '../../src/collect/store';
 import { dayChoice, daysFor, type DayChoice } from '../../src/shared/schedule';
 import { DEFAULT_COLLECT_LIMITS } from '../../src/collect/dedupe';
@@ -64,6 +64,7 @@ function useRoute(): Route {
 }
 
 export function App() {
+  useFreshBalance();
   const route = useRoute();
   // A new screen starts at the top; picking another run on the same
   // automation page keeps the scroll position.
@@ -87,7 +88,8 @@ function Home() {
   const tasks = useMemo(() => all?.filter((t) => !t.draft), [all]);
   const runs = useRuns();
   const meter = useMeter();
-  const { mode, remaining, allowance } = useBilling();
+  const billing = useBilling();
+  const { mode } = billing;
   const [notice, setNotice] = useState<string | null>(null);
 
   const liveRuns = useMemo(() => (runs ?? []).filter(isLive), [runs]);
@@ -100,7 +102,7 @@ function Home() {
     return map;
   }, [runs]);
 
-  const waiting = liveRuns.filter((r) => r.state === 'paused:gate').length;
+  const waiting = liveRuns.filter((r) => r.state === 'paused:gate' || needsAccount(r)).length;
 
   const play = async (task: Task, setup?: boolean) => {
     setNotice(null);
@@ -121,7 +123,7 @@ function Home() {
         })
         : mode === 'mock'
           ? t('tasks.status.mock')
-          : creditHeadline(remaining, allowance);
+          : billing.loaded ? creditHeadline(billing) : '';
 
   return (
     <>
@@ -152,7 +154,7 @@ function Home() {
           means anything on the hosted tier. */}
       {mode === 'hosted' && (
         <div style={{ marginTop: 24 }}>
-          <span className="mono meta">{creditSubline(remaining, allowance, meter)}</span>
+          <span className="mono meta">{creditSubline(billing, meter)}</span>
         </div>
       )}
     </>
@@ -180,7 +182,8 @@ function AutomationCard({
 }) {
   // A setup run waiting on the column picker holds no slot, so isLive skips it.
   const run = runs.find(isLive) ?? runs.find((r) => r.state === 'paused:input');
-  const needsYou = run?.state === 'paused:gate' || run?.state === 'paused:input';
+  const waitingOnAccount = run != null && needsAccount(run);
+  const needsYou = run?.state === 'paused:gate' || run?.state === 'paused:input' || waitingOnAccount;
   const running = run != null && !needsYou;
   // A repair that failed (approved canvas: "Needs attention"): the card says
   // why and offers the one thing that fixes it.
@@ -204,7 +207,7 @@ function AutomationCard({
       {needsYou && (
         <div style={{ marginTop: 10 }}>
           <span className="pill" style={{ padding: '6px 9px' }}>
-            {run?.state === 'paused:input' ? t('tasks.card.chooseColumns') : t('tasks.card.awaitingApproval')}
+            {waitingOnAccount ? outcomeLabel(run) : t(run?.state === 'paused:input' ? 'tasks.card.chooseColumns' : 'tasks.card.awaitingApproval')}
           </span>
         </div>
       )}

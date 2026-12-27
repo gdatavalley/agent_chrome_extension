@@ -138,7 +138,9 @@ async function adjusted(store: Store, data: NonNullable<PaddleEvent['data']>) {
 
   const payment = await store.getPayment(data.transaction_id);
   if (!payment) {
-    console.warn('[paddle] refund for a payment we have not seen yet', data.transaction_id);
+    // Or one whose account has been deleted since. We can't tell which, and
+    // Paddle stops asking by itself after three days.
+    console.warn('[paddle] refund for a payment we do not have', data.transaction_id);
     return 'retry';
   }
   if (payment.product === 'licence') {

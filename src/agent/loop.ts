@@ -13,6 +13,7 @@ import { gateFor, readOnlyBlockReason } from './guardrails';
 import { Escalation } from './escalation';
 import { redactText } from '../llm/redact';
 import { creditsFor, usdFor } from '../shared/meter';
+import { UserError } from '../shared/messages';
 import { originAllowed, originKey, displayOrigin } from '../shared/origins';
 import { findConflict } from '../shared/concurrency';
 import { CREDIT_CAP_NOTE, STEP_LIMIT_PREFIX } from '../shared/run-stats';
@@ -22,7 +23,7 @@ import {
   type PickerDecision, type PickerState, type Recipe, type Run, type RunState, type Step, type Task,
 } from '../shared/types';
 import type { Provider } from '../llm/router';
-import { PausedError } from '../llm/router';
+import { PausedError, pausedAs } from '../llm/paused';
 import type { AgentAction, ModelResult } from '../llm/schemas';
 import type { LabelInput } from '../llm/prompts';
 import type { ModelConfig } from '../shared/types';
@@ -547,7 +548,7 @@ export class AgentLoop {
       });
     } catch (err) {
       if (err instanceof PausedError) {
-        await this.pause(err.kind === 'credits' ? 'paused:credits' : 'paused:auth');
+        await this.pauseFor(err);
         return null;
       }
       throw err;
@@ -778,6 +779,13 @@ export class AgentLoop {
     });
   }
 
+  // Out of credits, signed out, or the user's key was refused.
+  private async pauseFor(err: PausedError): Promise<void> {
+    const { state, error } = pausedAs(err);
+    this.run.error = error;
+    return this.pause(state);
+  }
+
   private async pause(state: RunState): Promise<void> {
     this.run.state = state;
     await this.checkpoint();
@@ -786,8 +794,9 @@ export class AgentLoop {
 
   private async fail(err: unknown): Promise<void> {
     const message = err instanceof Error ? err.message : String(err);
-    await this.row('failure', 'Stopped', { note: message }).catch(() => {});
-    await this.stop('stopped:cap', message).catch(() => {});
+    const noteMsg = err instanceof UserError ? err.msg : undefined;
+    await this.row('failure', 'Stopped', { note: message, noteMsg }).catch(() => {});
+    await this.stop('stopped:cap', message, noteMsg).catch(() => {});
   }
 
   private async transition(state: RunState): Promise<void> {
@@ -1138,7 +1147,7 @@ export class AgentLoop {
       return { list: r.label.list, fields: r.label.fields, key: r.label.key ?? null };
     } catch (err) {
       if (err instanceof PausedError) {
-        await this.pause(err.kind === 'credits' ? 'paused:credits' : 'paused:auth');
+        await this.pauseFor(err);
         return null;
       }
       throw err;

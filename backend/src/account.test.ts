@@ -116,6 +116,75 @@ describe('address limiter', () => {
   });
 });
 
+describe('deleting the account', () => {
+  const remove = (send: ReturnType<typeof production>['send'], auth?: Record<string, string>) =>
+    send('DELETE', '/v1/me', undefined, auth);
+
+  it('needs the account to be signed in', async () => {
+    const { send, store, signIn } = production();
+    const { id } = await signIn();
+    expect((await remove(send)).status).toBe(401);
+    expect((await remove(send, { authorization: 'Bearer nope' })).status).toBe(401);
+    expect(await store.getUser(id)).not.toBeNull();
+  });
+
+  it('erases the account and the sign-in record, credits and licence included', async () => {
+    const identities: string[] = [];
+    const { send, store, signIn, post } = production(undefined, { deleteIdentity: async (uid) => { identities.push(uid); } });
+    const { auth, id } = await signIn();
+    await store.topUp(id, 3_000_000, 'txn_1');
+    await store.grantLicence(id, 'txn_2');
+    const res = await remove(send, auth);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ deleted: true });
+    expect(identities).toEqual(['uid-ana']);
+    expect(await store.getUser(id)).toBeNull();
+    expect(await store.getPayment('txn_1')).toBeNull();
+
+    // The access token is still good for some minutes: it finds nothing, sells
+    // nothing and starts nothing. Deleting again is fine.
+    expect((await send('GET', '/v1/me', undefined, auth)).status).toBe(401);
+    expect((await post('/v1/runs/start', { mode: 'hosted' }, auth)).status).toBe(402);
+    expect((await post('/v1/runs/start', { mode: 'byok' }, auth)).status).toBe(402);
+    expect((await remove(send, auth)).status).toBe(200);
+    expect(identities).toHaveLength(1);
+    expect(store.ledgerRows).toEqual([]);
+
+    const again = await signIn();
+    expect(again.id).not.toBe(id);
+    expect(await again.me()).toMatchObject({ credits_remaining: 10, licence: false });
+  });
+
+  it('ends every session of the account', async () => {
+    const { send, post, signIn } = production();
+    const device = await (await post('/auth/device')).json();
+    await post('/auth/device/confirm', { user_code: device.user_code, id_token: 'token-ana' });
+    const elsewhere = await (await post('/auth/device/token', { device_code: device.device_code })).json();
+    await remove(send, (await signIn()).auth);
+    expect((await post('/auth/refresh', { refresh_token: elsewhere.refresh_token })).status).toBe(401);
+  });
+
+  it('keeps the account when the sign-in record cannot be deleted, so it can be asked again', async () => {
+    let down = true;
+    const { send, store, signIn } = production(undefined, { deleteIdentity: async () => { if (down) throw new Error('down'); } });
+    const { auth, id } = await signIn();
+    expect((await remove(send, auth)).status).toBe(500);
+    expect(await store.getUser(id)).not.toBeNull();
+    down = false;
+    expect((await remove(send, auth)).status).toBe(200);
+    expect(await store.getUser(id)).toBeNull();
+  });
+
+  it('the extension may send it from any page', async () => {
+    const res = await production().app.request('http://x/v1/me', {
+      method: 'OPTIONS',
+      headers: { origin: 'chrome-extension://abc', 'access-control-request-method': 'DELETE', 'access-control-request-headers': 'authorization' },
+    });
+    expect(res.headers.get('access-control-allow-methods')).toContain('DELETE');
+    expect(res.headers.get('access-control-allow-headers')).toContain('authorization');
+  });
+});
+
 describe('what the extension is told', () => {
   it('/v1/me describes a new account', async () => {
     const { id, me } = await production().signIn();

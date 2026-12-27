@@ -46,7 +46,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'credits.estimateAbout': 'unas {n} tareas más como las tuyas',
   'credits.estimateRoughly': 'en torno a {n} tareas más como las tuyas',
   'credits.headline': '{remaining} de {allowance} créditos',
-  'credits.low': 'quedan pocos — recarga o mejora tu plan',
+  'credits.low': 'quedan pocos',
+  'credits.none': 'agotados',
 
   // How a run ended, in the run history.
   'outcome.completed': 'Completada',
@@ -60,6 +61,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'outcome.detached': 'En pausa, pestaña desconectada',
   'outcome.credits': 'En pausa, sin créditos',
   'outcome.auth': 'En pausa, falta iniciar sesión',
+  'outcome.key': 'En pausa, problema con la clave',
+  'outcome.licence': 'En pausa, falta la licencia',
   'outcome.input': 'Esperándote',
   'outcome.blocked': 'Bloqueada, necesita acceso al sitio',
   'outcome.starting': 'Iniciando',
@@ -238,6 +241,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.approvalFirst': 'Primero resuelve la aprobación',
   'error.answerFirst': 'Responde a la pregunta para continuar',
   'error.limitReached': 'Esta conversación ha alcanzado su límite de tokens. Empieza una nueva para continuar.',
+  'error.serverUnreachable': 'Nuestro servidor no ha respondido. Comprueba tu conexión y vuelve a intentarlo.',
+  'error.deleteSignIn': 'Tu sesión ha caducado. Vuelve a iniciar sesión y elimina después tu cuenta.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
   'error.keyNotWired': 'La verificación para {provider} aún no está disponible.',

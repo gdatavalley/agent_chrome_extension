@@ -33,7 +33,9 @@ export const tasks = {
   'tasks.general.siteAccess': 'Needs site access',
   'tasks.general.paused': 'Paused',
   'tasks.general.noCredits': 'Out of credits',
+  'tasks.general.noLicence': 'Licence needed',
   'tasks.general.signIn': 'Sign-in needed',
+  'tasks.general.keyProblem': 'Key problem',
   'tasks.general.working': 'Working, step {n}',
   // Followed by the step count and when, e.g. "Done  12 steps  2h ago".
   'tasks.general.archived': 'Archived',

@@ -6,8 +6,10 @@
 import { db, getSetting, setSetting } from '../memory/db';
 import { decryptText } from '../shared/crypto';
 import { DEFAULT_MODEL, type LLMProviderId, type ModelConfig } from '../shared/types';
-import { DEFAULT_WORKER_URL, effectiveMode } from '../shared/build';
-import { hostedProvider, openAiProvider, PausedError, type Provider } from './router';
+import { effectiveMode } from '../shared/build';
+import { ensureAccessToken, workerUrl } from './entitlement';
+import { PausedError } from './paused';
+import { hostedProvider, openAiProvider, type Provider } from './router';
 
 export type LlmMode = 'mock' | 'byok' | 'hosted';
 
@@ -34,21 +36,11 @@ export async function resolveLlm(): Promise<ResolvedLlm> {
       ? await decryptText(rec.ciphertext, rec.iv)
       // The .env testing key, dev builds only: a production bundle must never carry it.
       : import.meta.env.DEV ? (import.meta.env.WXT_OPENAI_API_KEY as string | undefined) : undefined;
-    if (!key) throw new PausedError('auth', 'no API key stored (add one in Settings › Keys)');
+    if (!key) throw new PausedError('key', 'no API key stored (add one in Settings › Keys)');
     return { provider: openAiProvider(key), model, mode };
   }
 
-  // hosted
-  try {
-    const { ensureAccessToken } = await import('./entitlement');
-    const token = await ensureAccessToken();
-    const worker = await getSetting<string>('backend.workerUrl', DEFAULT_WORKER_URL);
-    if (!worker) throw new PausedError('auth', 'no credits server configured in this build');
-    return { provider: hostedProvider(worker, token), model, mode };
-  } catch (err) {
-    if (err instanceof PausedError) throw err;
-    throw new PausedError('auth', 'not signed in');
-  }
+  return { provider: hostedProvider(await workerUrl(), ensureAccessToken), model, mode };
 }
 
 export async function setLlmMode(mode: LlmMode): Promise<void> {

@@ -10,6 +10,9 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.language': 'Lingua',
   'onboarding.languageDetected': 'rilevata da Chrome',
 
+  'onboarding.deleted.account': 'Il tuo account e tutto ciò che l’estensione conservava su questo computer sono stati eliminati.',
+  'onboarding.deleted.data': 'Tutto ciò che l’estensione conservava su questo computer è stato eliminato.',
+
   // Step 1: welcome.
   'onboarding.welcome.title': 'Il tuo browser, al lavoro da solo',
   'onboarding.welcome.body': 'Descrivi un’attività. L’agente la porta a termine nel tuo browser, con gli account a cui hai già effettuato l’accesso.',
@@ -21,17 +24,14 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.provider.hosted': 'Ci pensiamo noi',
   'onboarding.provider.hostedBody': 'Niente da configurare. Le tue automazioni e i dati raccolti restano sul tuo computer. Per svolgere un’attività, l’agente invia la pagina su cui sta lavorando ai nostri fornitori, passando dai nostri server. Noi non la conserviamo e i nostri fornitori non la usano per l’addestramento.',
   // <b>…</b> is the clickable part.
-  'onboarding.provider.byok': 'Hai già una chiave API? <b>Usa invece la tua chiave</b> — è gratis, e nulla passa da noi.',
+  'onboarding.provider.byok': 'Hai già una chiave API? <b>Usa invece la tua chiave</b> — la prima esecuzione è gratis, poi la licenza a vita costa {price} una volta sola. Le tue pagine vanno direttamente al tuo provider, senza passare da noi.',
   'onboarding.continue': 'Continua',
   'onboarding.skip': 'Salta per ora',
 
   // Step 3, hosted: confirm the sign-in code shown here in the other tab.
   'onboarding.hosted.title': 'Conferma l’accesso',
   'onboarding.hosted.waiting': 'In attesa di conferma…',
-  'onboarding.hosted.signedIn': 'Accesso effettuato',
   'onboarding.hosted.expired': 'Il codice è scaduto. Richiedine uno nuovo per riprovare.',
-  // {error} is a technical message from the server, left untranslated.
-  'onboarding.hosted.unreachable': 'Impossibile raggiungere il server di accesso — {error}',
   'onboarding.hosted.newCode': 'Richiedi un nuovo codice',
   'onboarding.hosted.tabOpened': 'Si è appena aperta una scheda — accedi lì e inserisci questo codice.',
   'onboarding.hosted.openAgain': 'Riapri la scheda',

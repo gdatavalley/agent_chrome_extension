@@ -3,10 +3,12 @@
 // with a real one-token test round trip and the mandatory Gemini free-tier
 // warning (§6.2b, suppressed for EEA/CH/UK per spec §7.7).
 import { useEffect, useState } from 'react';
-import { DEFAULT_WORKER_URL } from '../../src/shared/build';
 import { send } from '../../src/shared/messages';
 import { isEeaChUk } from '../../src/shared/crypto';
-import { getSetting } from '../../src/memory/db';
+import { priceLabel } from '../../src/shared/offers';
+import { setLlmMode } from '../../src/llm/resolve';
+import { OwnKeySignIn, SignIn } from '../../src/ui/Purchase';
+import { useBilling, useOffers } from '../../src/ui/shared';
 import { detectLanguage, LANGS, LANGUAGE_NAMES, t, type Lang } from '../../src/i18n/core';
 import { rich } from '../../src/i18n/rich';
 import { usePrefs } from '../../src/ui/mount';
@@ -14,9 +16,14 @@ import { savePref } from '../../src/ui/prefs';
 
 type Path = 'hosted' | 'byok' | null;
 
+// Settings › Account sends the user back here once everything is erased.
+const deleted = new URLSearchParams(location.search).get('deleted');
+
 export function App() {
   const [step, setStep] = useState(1);
   const [path, setPath] = useState<Path>(null);
+  const [keyDone, setKeyDone] = useState(false);
+  const { signedIn } = useBilling();
 
   return (
     <div style={{ maxWidth: 560, margin: '48px auto', padding: '0 24px' }}>
@@ -25,10 +32,16 @@ export function App() {
           <div className="step-count mono">{t('onboarding.stepOf', { n: step, total: 6 })}</div>
           {step === 1 && <LanguagePicker />}
         </div>
+        {step === 1 && deleted && (
+          <p className="prose" role="status" style={{ margin: '20px 0 0', paddingBottom: 18, borderBottom: '1px solid var(--rule)' }}>
+            {t(deleted === 'account' ? 'onboarding.deleted.account' : 'onboarding.deleted.data')}
+          </p>
+        )}
         {step === 1 && <Welcome onNext={() => setStep(2)} />}
         {step === 2 && <ProviderChoice onPick={(p) => { setPath(p); setStep(3); }} />}
         {step === 3 && path === 'hosted' && <HostedSignIn onDone={() => setStep(4)} />}
-        {step === 3 && path === 'byok' && <KeyEntry onDone={() => setStep(4)} />}
+        {step === 3 && path === 'byok' && !keyDone && <KeyEntry onDone={() => { setKeyDone(true); if (signedIn) setStep(4); }} />}
+        {step === 3 && path === 'byok' && keyDone && <KeyAccount onNext={() => setStep(4)} />}
         {step === 4 && <PermissionExplainer onNext={() => setStep(5)} />}
         {step === 5 && <FirstSite onNext={() => setStep(6)} />}
         {step === 6 && <Handoff />}
@@ -84,6 +97,7 @@ function Welcome({ onNext }: { onNext: () => void }) {
 }
 
 function ProviderChoice({ onPick }: { onPick: (p: 'hosted' | 'byok') => void }) {
+  const offers = useOffers();
   return (
     <>
       <h2 className="h2" style={{ margin: '18px 0 20px' }}>{t('onboarding.provider.title')}</h2>
@@ -99,80 +113,18 @@ function ProviderChoice({ onPick }: { onPick: (p: 'hosted' | 'byok') => void }) 
           b: (chunk) => (
             <b style={{ color: 'var(--ink)', fontWeight: 500, cursor: 'pointer' }} onClick={() => onPick('byok')}>{chunk}</b>
           ),
-        })}
+        }, { price: priceLabel(offers.licence) })}
       </p>
     </>
   );
 }
 
-// Hosted: device-code confirmation screen (UI §6.2c). The code is the hero;
-// success advances without a button press — the poll resolving IS the confirmation.
+// Hosted: signing in opens a tab of its own; a confirmed code moves on.
 function HostedSignIn({ onDone }: { onDone: () => void }) {
-  const [code, setCode] = useState<string | null>(null);
-  const [status, setStatus] = useState(() => t('onboarding.hosted.waiting'));
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const workerUrl = await getSetting('backend.workerUrl', DEFAULT_WORKER_URL);
-        if (!workerUrl) throw new Error('this build has no credits server (WXT_WORKER_URL)');
-        const res = await fetch(`${workerUrl}/auth/device`, { method: 'POST' });
-        if (!res.ok) throw new Error(`server returned ${res.status}`);
-        const { device_code, user_code, verify_url, interval, expires_in } = await res.json();
-        if (cancelled) return;
-        setCode(user_code);
-        window.open(verify_url, '_blank');
-
-        const deadline = Date.now() + expires_in * 1000;
-        while (!cancelled && Date.now() < deadline) {
-          await new Promise((r) => setTimeout(r, Math.max(2, interval) * 1000));
-          const tok = await fetch(`${workerUrl}/auth/device/token`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ device_code }),
-          });
-          if (tok.status === 428) continue; // pending
-          if (!tok.ok) throw new Error(`sign-in failed (${tok.status})`);
-          const body = await tok.json();
-          const { storeTokenPair, refreshEntitlementSnapshot } = await import('../../src/llm/entitlement');
-          await storeTokenPair(body);
-          await refreshEntitlementSnapshot().catch(() => {});
-          const { setLlmMode } = await import('../../src/llm/resolve');
-          await setLlmMode('hosted');
-          setStatus(t('onboarding.hosted.signedIn'));
-          if (!cancelled) onDone();
-          return;
-        }
-        if (!cancelled) setError(t('onboarding.hosted.expired'));
-      } catch (err) {
-        if (!cancelled) setError(t('onboarding.hosted.unreachable', { error: err instanceof Error ? err.message : String(err) }));
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
-
   return (
     <>
       <h2 className="h2" style={{ margin: '18px 0 20px' }}>{t('onboarding.hosted.title')}</h2>
-      {error ? (
-        <>
-          <div className="alert" style={{ marginBottom: 16 }}>{error}</div>
-          <button className="btn btn--solid" onClick={() => location.reload()}>{t('onboarding.hosted.newCode')}</button>
-        </>
-      ) : (
-        <>
-          <p className="prose" style={{ color: 'var(--ink-60)', fontSize: 15, margin: '0 0 20px' }}>
-            {t('onboarding.hosted.tabOpened')}
-          </p>
-          <div className="mono" style={{ fontSize: 22, letterSpacing: 2, marginBottom: 16, userSelect: 'all' }}>
-            {code ?? '········'}
-          </div>
-          <div className="mono meta" style={{ marginBottom: 20 }}>{status}</div>
-          <button className="btn btn--ghost" onClick={() => window.open('https://example.com/verify', '_blank')}>{t('onboarding.hosted.openAgain')}</button>
-        </>
-      )}
+      <SignIn auto onDone={() => void setLlmMode('hosted').then(onDone)} />
     </>
   );
 }
@@ -253,6 +205,19 @@ function KeyEntry({ onDone }: { onDone: () => void }) {
       </div>
       <button className="btn btn--solid" style={{ padding: '0 22px' }} onClick={cont}>{t('onboarding.continue')}</button>
       <button className="btn btn--ghost" style={{ marginLeft: 8 }} onClick={onDone}>{t('onboarding.skip')}</button>
+    </>
+  );
+}
+
+// Own key: the account the free run and the licence belong to.
+function KeyAccount({ onNext }: { onNext: () => void }) {
+  return (
+    <>
+      <h2 className="h2" style={{ margin: '18px 0 20px' }}>{t('ui.signIn.button')}</h2>
+      <OwnKeySignIn onDone={onNext} />
+      <div style={{ marginTop: 16 }}>
+        <button className="btn btn--ghost" style={{ padding: 0 }} onClick={onNext}>{t('onboarding.skip')}</button>
+      </div>
     </>
   );
 }

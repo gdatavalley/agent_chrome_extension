@@ -18,6 +18,7 @@ import {
   startGeneral, sendInstruction, deleteConversation,
   decideColumns, setConversationCollect,
 } from '../src/background/run-controller';
+import { deleteAccount, eraseThisComputer } from '../src/background/account';
 import { ensureOffscreen } from '../src/background/offscreen';
 import { syncScheduleAlarms, handleScheduleAlarm, detectMissedSchedules } from '../src/background/scheduler';
 
@@ -162,6 +163,8 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
       const removed = await chrome.permissions.remove({ origins: [msg.origin] });
       return { removed };
     }
+    case 'account:delete': return deleteAccount();
+    case 'data:erase': return eraseThisComputer();
     case 'panel:watch': {
       // Records the target run only — the caller opens the panel (see run:start).
       await chrome.storage.session.set({ 'panel.currentRunId': msg.runId });
@@ -418,11 +421,12 @@ async function addKey(
   };
   await db.keys.put(rec);
   // A working key that nothing uses is the worst failure mode in the product.
-  // Adopt BYOK on the first key unless the user is signed in for credits, so
-  // this never overrides a hosted sign-in.
+  // Adopt BYOK on the first key unless the user has credits to run on, so
+  // this never overrides a hosted sign-in that works.
   const current = effectiveMode(await getSetting<string | null>('llm.mode', null));
-  const signedIn = !!(await getSetting<string | null>('entitlement.refreshToken', null));
-  if (current === 'mock' || (current === 'hosted' && !signedIn)) {
+  const hasCredits = !!(await getSetting<string | null>('entitlement.refreshToken', null))
+    && (await getSetting<number | null>('entitlement.creditsRemaining', null) ?? 1) > 0;
+  if (current === 'mock' || (current === 'hosted' && !hasCredits)) {
     await setSetting('llm.mode', 'byok');
   }
   if (refused) throw refused;

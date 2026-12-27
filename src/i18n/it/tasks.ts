@@ -35,7 +35,9 @@ export const tasks: { readonly [K in keyof typeof en]: string } = {
   'tasks.general.siteAccess': 'Serve l’accesso al sito',
   'tasks.general.paused': 'In pausa',
   'tasks.general.noCredits': 'Crediti esauriti',
+  'tasks.general.noLicence': 'Serve la licenza',
   'tasks.general.signIn': 'Accesso richiesto',
+  'tasks.general.keyProblem': 'Problema con la chiave',
   'tasks.general.working': 'In corso, passaggio {n}',
   // Followed by the step count and when, e.g. "Done  12 steps  2h ago".
   'tasks.general.archived': 'Archiviata',

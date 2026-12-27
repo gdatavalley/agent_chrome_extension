@@ -6,14 +6,24 @@ import { Firestore } from 'firebase-admin/firestore';
 import { FirestoreStore } from './firestore-store';
 import { DEFAULT_TRIAL_MC, MemoryStore, type LedgerRow, type MemoryStoreOptions, type Store } from './store';
 
-interface Subject { store: Store; ledger(): Promise<LedgerRow[]> }
+interface Subject {
+  store: Store;
+  ledger(): Promise<LedgerRow[]>;
+  /** Everything stored, as text, to check that nothing names a person any more. */
+  dump(): Promise<string>;
+}
 
 const databases: Firestore[] = [];
 afterAll(() => Promise.all(databases.map((db) => db.terminate())));
 
 const memory = (options?: MemoryStoreOptions): Subject => {
   const store = new MemoryStore(options);
-  return { store, ledger: async () => [...store.ledgerRows] };
+  const plain = (value: unknown): unknown => (value instanceof Map || value instanceof Set ? [...value] : value);
+  return {
+    store,
+    ledger: async () => [...store.ledgerRows],
+    dump: async () => JSON.stringify(Object.values(store).map(plain)),
+  };
 };
 
 // Its own project per store, so tests never see each other's data.
@@ -24,6 +34,10 @@ const firestore = (options?: MemoryStoreOptions): Subject => {
     store: new FirestoreStore(db, options),
     ledger: async () => (await db.collection('ledger').get()).docs
       .map((d) => ({ ...d.data(), ts: d.get('ts').toMillis() }) as LedgerRow),
+    dump: async () => {
+      const found = await Promise.all((await db.listCollections()).map((c) => c.get()));
+      return JSON.stringify(found.flatMap((s) => s.docs.map((d) => [d.ref.path, d.data()])));
+    },
   };
 };
 
@@ -254,6 +268,74 @@ for (const { name, open, available } of stores) {
         const { store } = open();
         await store.createRefreshToken('u1', 'hash-1', -1);
         expect(await store.consumeRefreshToken('hash-1')).toBeNull();
+      });
+    });
+
+    describe('deleting an account', () => {
+      const call = (userId: string): LedgerRow => ({
+        userId, ts: Date.now(), model: 'gpt-5.6-luna', promptTokens: 9, cachedTokens: 0, completionTokens: 6, costMc: 15,
+      });
+      // One of every record that names a person.
+      const fill = async (store: Store, email: string, tag: string) => {
+        const user = await store.createUser(email, `uid-${tag}`);
+        const code = await store.createDeviceCode(`CODE-${tag}`, 60_000);
+        await store.updateDeviceCode(code.deviceCode, { status: 'consumed', userId: user.id });
+        await store.createRefreshToken(user.id, `hash-${tag}`, 60_000);
+        await store.topUp(user.id, 3_000_000, `pay-${tag}`, 573);
+        await store.grantLicence(user.id, `lic-${tag}`);
+        await store.claimOwnKeyRun(user.id);
+        await store.addLedger(call(user.id));
+        return user;
+      };
+
+      it('leaves nothing of the person, and everyone else as they were', async () => {
+        const { store, dump, ledger } = open();
+        const ana = await fill(store, 'ana@example.com', 'ana');
+        const ben = await fill(store, 'ben@example.com', 'ben');
+        await store.deleteUser(ana.id);
+        const left = await dump();
+        expect(left).not.toContain(ana.id);
+        expect(left).not.toMatch(/ana/);
+        expect(await store.consumeRefreshToken('hash-ana')).toBeNull();
+        expect(await store.getAccount(ana.id)).toMatchObject({ balanceMc: 0, licence: null, byokFreeRunUsed: true });
+
+        expect(await store.getUser(ben.id)).toEqual(ben);
+        expect(await store.getAccount(ben.id)).toMatchObject({ balanceMc: 3_010_000, licence: { reference: 'lic-ben' } });
+        expect(await ledger()).toHaveLength(2);
+        expect(await store.consumeRefreshToken('hash-ben')).toMatchObject({ userId: ben.id });
+        // Asked for again, or for an account that never was.
+        await store.deleteUser(ana.id);
+        await store.deleteUser('nobody');
+      });
+
+      it('nothing that arrives late brings it back', async () => {
+        const { store, dump } = open();
+        const user = await store.createUser('a@b.c');
+        await store.deleteUser(user.id);
+        expect(await store.charge(user.id, 1_000)).toBeNull();
+        await expect(store.topUp(user.id, 3_000_000, 'pay_1')).rejects.toThrow();
+        await expect(store.grantLicence(user.id, 'pay_2')).rejects.toThrow();
+        await expect(store.setPlan(user.id, 'credits')).resolves.toBeUndefined();
+        await store.revokeLicence(user.id, 'pay_2');
+        expect(await store.claimOwnKeyRun(user.id)).toBe('refused');
+        expect(await dump()).not.toContain(user.id);
+      });
+
+      it('the same email can open a new account, which starts from scratch', async () => {
+        const { store } = open();
+        const old = await fill(store, 'ana@example.com', 'ana');
+        await store.deleteUser(old.id);
+        const user = await store.createUser('ana@example.com');
+        expect(user.id).not.toBe(old.id);
+        expect(await store.getAccount(user.id)).toMatchObject({ balanceMc: 10_000, plan: 'trial', licence: null, byokFreeRunUsed: false });
+      });
+
+      it('takes a long history with it', async () => {
+        const { store, ledger } = open();
+        const user = await store.createUser('a@b.c');
+        await Promise.all(Array.from({ length: 1_010 }, () => store.addLedger(call(user.id))));
+        await store.deleteUser(user.id);
+        expect(await ledger()).toEqual([]);
       });
     });
 

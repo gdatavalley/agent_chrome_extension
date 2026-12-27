@@ -4,8 +4,11 @@
 import { db } from '../../src/memory/db';
 import { AgentLoop } from '../../src/agent/loop';
 import { taskForGeneral } from '../../src/agent/general';
+import { claimRunStart, refreshEntitlementSnapshot } from '../../src/llm/entitlement';
+import { PausedError, pausedAs } from '../../src/llm/paused';
 import { resolveLlm } from '../../src/llm/resolve';
-import type { SwEvent } from '../../src/shared/messages';
+import { UserError, type SwEvent } from '../../src/shared/messages';
+import type { BillingTier, Run } from '../../src/shared/types';
 
 const loops = new Map<string, AgentLoop>();
 
@@ -51,16 +54,34 @@ function readyToRun(run: { state: string; error?: string }): boolean {
   return run.state === 'queued' || run.state === 'planning' || run.state === 'running';
 }
 
-async function runLoop(runId: string, resume: boolean): Promise<void> {
+// Before its first step a run needs our server's go-ahead: a credit to start,
+// or a licence (or the free run) on the user's own key. Null when the run was
+// stopped, or lost its tab, while the server was answering.
+async function claimStart(runId: string, mode: BillingTier): Promise<Run | null> {
+  const spent = await claimRunStart(mode);
   const run = await db.runs.get(runId);
+  if (!run) return null;
+  run.claimed = mode;
+  run.creditsUsed += spent;
+  await db.runs.update(runId, { claimed: run.claimed, creditsUsed: run.creditsUsed });
+  return readyToRun(run) ? run : null;
+}
+
+async function runLoop(runId: string, resume: boolean): Promise<void> {
+  let run = await db.runs.get(runId);
   if (!run || !readyToRun(run)) return;
   const task = run.kind === 'general' ? await taskForGeneral(run) : await db.tasks.get(run.taskId);
   if (!task) return;
   try {
     const llm = await resolveLlm();
+    if (run.claimed !== llm.mode) {
+      const claimed = await claimStart(runId, llm.mode);
+      if (!claimed) return;
+      run = claimed;
+    }
     const deps = {
       ...llm,
-      onStateChange: (r: typeof run) => {
+      onStateChange: (r: Run) => {
         if (r.state.startsWith('paused:') || r.error?.startsWith('no-access:')) {
           void devReport(r.id);
         }
@@ -72,17 +93,22 @@ async function runLoop(runId: string, resume: boolean): Promise<void> {
     loops.set(runId, loop);
     await loop.execute();
   } catch (err) {
-    // Missing key / expired token parks the run as paused:auth with its
-    // checkpoint intact (§3.5) — resumable once the user fixes the key.
-    const { PausedError } = await import('../../src/llm/router');
-    if (err instanceof PausedError) {
-      await db.runs.update(runId, { state: 'paused:auth', error: err.message });
-    } else {
-      await db.runs.update(runId, { state: 'stopped:cap', error: String(err), endedAt: Date.now() });
+    // No credits, no licence, no key or no sign-in parks the run with its
+    // checkpoint intact (§3.5) — resumable once the user has sorted it out.
+    // A Stop that landed in the meantime stands.
+    const now = await db.runs.get(runId);
+    if (now && readyToRun(now)) {
+      await db.runs.update(runId, err instanceof PausedError
+        ? pausedAs(err)
+        : err instanceof UserError
+          ? { state: 'stopped:cap', error: err.message, errorMsg: err.msg, endedAt: Date.now() }
+          : { state: 'stopped:cap', error: String(err), endedAt: Date.now() });
     }
   } finally {
     loops.delete(runId);
     await devReport(runId);
+    // What the run left on the account (nothing to ask when signed out).
+    void refreshEntitlementSnapshot().catch(() => {});
     // Housekeeping signal: the SW refreshes the badge and detaches the
     // debugger when the loop is no longer live.
     await chrome.runtime.sendMessage({ type: 'loop:exited', runId }).catch(() => {});

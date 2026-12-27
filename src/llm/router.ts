@@ -6,6 +6,7 @@ import type { ModelConfig } from '../shared/types';
 import { DEFAULT_MODEL } from '../shared/types';
 import type { AgentAction, LabelAction, LabelResult, ModelResult } from './schemas';
 import { AgentActionSchema, LabelSchema } from './schemas';
+import { PausedError } from './paused';
 import { buildLabelMessages, buildMessages, type LabelInput, type PromptInput } from './prompts';
 
 export interface CallArgs {
@@ -19,12 +20,6 @@ export interface LabelCallArgs {
   label: LabelInput;
   model: ModelConfig;
   signal?: AbortSignal;
-}
-
-export class PausedError extends Error {
-  constructor(public kind: 'credits' | 'auth', message: string) {
-    super(message);
-  }
 }
 
 export interface Provider {
@@ -73,7 +68,7 @@ async function completion(
     signal,
   });
   if (res.status === 402) throw new PausedError('credits', 'out of credits');
-  if (res.status === 401) throw new PausedError('auth', 'token expired');
+  if (res.status === 401) throw new PausedError('auth', 'not accepted');
   if (!res.ok) throw new Error(`model call failed: ${res.status} ${(await res.text()).slice(0, 200)}`);
   const data = await res.json();
   return {
@@ -104,23 +99,43 @@ export async function labelCompletions(
   return { label: parseLabel(content), usage };
 }
 
+const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+const refused = (err: unknown) => err instanceof PausedError && err.kind === 'auth';
+
 export function openAiProvider(apiKey: string): Provider {
   const url = 'https://api.openai.com/v1/chat/completions';
-  const headers = { authorization: `Bearer ${apiKey}` };
+  // Here a refusal is about the user's key, not their sign-in with us.
+  const own = async <T>(call: Promise<T>): Promise<T> => call.catch((err: unknown) => {
+    throw refused(err) ? new PausedError('key', 'the provider refused the key') : err;
+  });
   return {
     id: 'openai',
-    call: (args) => chatCompletions(url, headers, args),
-    label: (args) => labelCompletions(url, headers, args),
+    call: (args) => own(chatCompletions(url, bearer(apiKey), args)),
+    label: (args) => own(labelCompletions(url, bearer(apiKey), args)),
   };
 }
 
-export function hostedProvider(workerUrl: string, accessToken: string): Provider {
+// accessToken is asked before every call: a token lasts 15 minutes and a run
+// can last longer. Given the token that was refused, it returns a new one.
+export function hostedProvider(
+  workerUrl: string,
+  accessToken: (rejected?: string) => Promise<string>,
+): Provider {
   const url = `${workerUrl}/v1/chat/completions`;
-  const headers = { authorization: `Bearer ${accessToken}` };
+  const signed = async <T>(call: (headers: Record<string, string>) => Promise<T>): Promise<T> => {
+    const token = await accessToken();
+    try {
+      return await call(bearer(token));
+    } catch (err) {
+      if (!refused(err)) throw err;
+      return call(bearer(await accessToken(token)));
+    }
+  };
   return {
     id: 'hosted',
-    call: (args) => chatCompletions(url, headers, args),
-    label: (args) => labelCompletions(url, headers, args),
+    call: (args) => signed((headers) => chatCompletions(url, headers, args)),
+    label: (args) => signed((headers) => labelCompletions(url, headers, args)),
   };
 }
 

@@ -64,4 +64,17 @@ export const ui: { readonly [K in keyof typeof en]: string } = {
   'ui.kind.video': 'vídeo',
   'ui.kind.date': 'data',
   'ui.kind.number': 'número',
+
+  // Signing in and buying (src/ui/Purchase.tsx). {price} is a formatted
+  // amount, {credits} a number in the button and "3,002 credits" once paid.
+  'ui.signIn.button': 'Iniciar sessão',
+  'ui.buy.signIn': 'A compra fica ligada à sua conta, por isso inicie sessão primeiro.',
+  'ui.buy.credits': 'Comprar {credits} créditos — {price}',
+  'ui.buy.licence': 'Comprar a licença vitalícia — {price}',
+  'ui.buy.once': 'Um único pagamento, sem subscrição.',
+  'ui.buy.opening': 'A abrir a página de pagamento…',
+  'ui.buy.waiting': 'A página de pagamento está aberta num separador. Isto atualiza-se sozinho assim que pagar.',
+  'ui.buy.openAgain': 'Abrir novamente a página de pagamento',
+  'ui.buy.paid': 'Pagamento recebido. Tem {credits}.',
+  'ui.buy.licensed': 'A sua licença está ativa.',
 };

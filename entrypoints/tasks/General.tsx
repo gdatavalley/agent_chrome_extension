@@ -8,7 +8,7 @@ import { getSetting } from '../../src/memory/db';
 import { send } from '../../src/shared/messages';
 import { refusalFor } from '../../src/shared/concurrency';
 import { approvedOrigins } from '../../src/shared/origins';
-import { isLive } from '../../src/shared/run-stats';
+import { isKeyProblem, isLive } from '../../src/shared/run-stats';
 import { openPanel, watchRun } from '../../src/ui/panel';
 import { relTime } from '../../src/ui/shared';
 import { collectInfoGeneral, InfoButton } from '../../src/ui/InfoButton';
@@ -227,7 +227,8 @@ function ConversationState({ run }: { run: Run }) {
   if (run.state === 'queued' && run.error?.startsWith('no-access:')) return pill(t('tasks.general.siteAccess'));
   if (run.state === 'paused:detached') return pill(t('tasks.general.paused'));
   if (run.state === 'paused:credits') return pill(t('tasks.general.noCredits'));
-  if (run.state === 'paused:auth') return pill(t('tasks.general.signIn'));
+  if (run.state === 'paused:licence') return pill(t('tasks.general.noLicence'));
+  if (run.state === 'paused:auth') return pill(t(isKeyProblem(run) ? 'tasks.general.keyProblem' : 'tasks.general.signIn'));
   if (isLive(run)) {
     return (
       <span className="mono meta" style={{ color: 'var(--ink)', flex: 'none', display: 'flex', alignItems: 'center', gap: 8 }}>

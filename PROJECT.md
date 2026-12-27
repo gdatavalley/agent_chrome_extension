@@ -45,14 +45,15 @@ src/
                         client), perceive.ts, act.ts, verify.ts, guardrails.ts, escalation.ts,
                         general.ts (stand-in Task for a conversation)
   background/           run-controller.ts (start/resume/stop, startGeneral/sendInstruction),
-                        scheduler.ts, offscreen.ts
+                        scheduler.ts, offscreen.ts, account.ts (delete account, erase this computer)
   collect/              Collect data: page-script.js (detect/extract/reveal/outline, runs in an
                         isolated world), extract.ts (its typed wrappers), recipe.ts (candidate +
                         labels → Recipe), health.ts, dedupe.ts (keys, merge, stop rule), store.ts
                         (datasets/rows/media), media.ts (previews), export.ts (CSV, Excel, ZIP),
                         restricted.ts (reminder list), limit.ts (conversation limit)
   llm/                  router.ts (OpenAI + hosted providers), resolve.ts (llm.mode → provider),
-                        entitlement.ts, prompts.ts, redact.ts, schemas.ts (zod), providers/mock.ts
+                        entitlement.ts (account: session, run starts, checkout), paused.ts (why a
+                        run waits), prompts.ts, redact.ts, schemas.ts (zod), providers/mock.ts
   memory/               db.ts (Dexie: runs, steps, gates, tasks, pageMemory, audit,
                         keys, settings, meter, datasets, rows, media), fingerprint.ts,
                         paths.ts (remembered path ↔ automation)
@@ -74,7 +75,8 @@ src/
                         shared.ts (liveQuery hooks, billing display, formatters),
                         Ledger.tsx (the one step list), segments.ts (fold by instruction),
                         panel.ts (open/watch the side panel from a click), ColumnPicker.tsx,
-                        DataTable.tsx (table + exports), InfoButton.tsx
+                        DataTable.tsx (table + exports), InfoButton.tsx, Purchase.tsx (sign-in
+                        and buy buttons)
 backend/                SEPARATE PACKAGE — hono app (hosted tier, spec §8)
   src/                  app.ts (routes), auth.ts (JWT + refresh), store.ts (Store interface +
                         MemoryStore, millicredits), firestore-store.ts (production store),
@@ -106,9 +108,9 @@ when you make another one.
 |---|---|
 | §6.2 file tree (`src/background/index.ts`, `src/offscreen/loop.ts`, `src/content/`, `llm/meter.ts`, `memory/store.ts`) | WXT layout above (§6.3). The loop is `src/agent/loop.ts`, hosted by `entrypoints/offscreen/main.ts`; entitlement is in `src/llm/`, the meter in `src/shared/`, Dexie in `memory/db.ts`. OpenAI and hosted providers live in `router.ts`; `providers/` holds only the mock. |
 | §2.3 verification via content scripts | `Runtime.evaluate` probes through the same SW CDP proxy (`verify.ts`). There are no content scripts. |
-| Two billing tiers (§8.1) | Three: `llm.mode` is `mock` \| `byok` \| `hosted`. `mock` exists only in dev builds (`import.meta.env.DEV`); production builds don't contain the mock, and a stored `mock` reads as the default (`effectiveMode()`, `src/shared/build.ts`). Default: `mock` in dev, `hosted` in production. The first verified key switches to `byok` unless the user is signed in for credits. |
+| Two billing tiers (§8.1) | Three: `llm.mode` is `mock` \| `byok` \| `hosted`. `mock` exists only in dev builds (`import.meta.env.DEV`); production builds don't contain the mock, and a stored `mock` reads as the default (`effectiveMode()`, `src/shared/build.ts`). Default: `mock` in dev, `hosted` in production. The first verified key switches to `byok` unless the user is signed in and has credits left. |
 | Cloudflare Workers + Supabase (§8) | **Google Cloud**: Cloud Run (`europe-west1`), Firestore, Firebase Authentication (email link or Google), Firebase Hosting for the sign-in and payment pages, Secret Manager. The backend stays one hono app behind the `Store` interface. Live in test mode (PROGRESS.md, work package A). |
-| Monthly plans, 500 trial credits, Paddle or LemonSqueezy (§9) | **One-time purchases through Paddle:** 3,000 credits for €6.99 / $6.99 (US), and a lifetime licence for own-key use at €15.99 / $15.99. A new account gets 10 credits and one free own-key run. Every credits-mode run costs at least 1 credit, charged at start, so runs with no model call (replays, Collect data) aren't free forever. Own-key spending stays in US dollars, as OpenAI bills. |
+| Monthly plans, 500 trial credits, Paddle or LemonSqueezy (§9) | **One-time purchases through Paddle:** 3,000 credits for €6.99 / $6.99 (US), and a lifetime licence for own-key use at €15.99 / $15.99. A new account gets 10 credits and one free own-key run. Every credits-mode run takes 1 credit when it starts, on top of its steps, so runs with no model call (replays, Collect data) aren't free forever. The loop host claims the start from `/v1/runs/start` once per run (`Run.claimed`). Own-key spending stays in US dollars, as OpenAI bills. |
 | Credits rounded up per call; conditional debit refuses an unaffordable call (§9.2, §8.3) | **Exact billing in millicredits** (1 credit = 1,000 mc = $0.001), on the server and in the extension's meter. A call is refused while the balance is ≤ 0. Once made it is charged in full, so the balance can go below zero by at most one call, and the next top-up pays it. The long-context price step (past 272K input tokens) is charged too. |
 | The proxy pins the model on the client's request (§8.3) | The proxy **rebuilds** the request from the fields the agent needs (`backend/src/proxy.ts`): our model and effort, `stream:false`, 8K output cap, `store:false`, and `prompt_cache_options` set so that OpenAI doesn't bill for storing prompts (the meter doesn't count that; every call carries its full context). It refuses prompts over 250K characters (which keeps every call under the 272K-token price step), more than 2 images, and remote image URLs. A reply without `usage` is charged a deliberately high estimate. |
 | §7.1 model pinned | `DEFAULT_MODEL` (`gpt-5.6-luna`) is a config default (§7.6). BYOK users can edit the model id and reasoning effort (`off` omits the parameter, for models that reject it), in Settings › Models. That tab is hidden on credits and stays empty until there is a key; a key whose account lacks the chosen model is therefore saved as unverified, so the user can pick another. Hosted pins both server-side from `/config`. |
@@ -119,7 +121,7 @@ when you make another one.
 | Placeholders are real examples, never restatements of the label (UI spec §11, Inputs) | The two main instruction boxes say what to write instead of showing an example: Compose has "Describe what the automation should do. It repeats this every time it runs." and General has "Tell the agent what you need done". All other inputs keep example placeholders (`https://`, `sk-…`). |
 | Compose is the only free-text input; the side panel is a viewer (UI spec) | **General conversations** (`Run.kind: 'general'`). Started from the box at the top of the Tasks tab and continued from a text box in the side panel. Each message is an `instruction` step row that the loop picks up before its next model call, so the user can change course mid-run. |
 | Every run has a task with sites, a step cap and a credit cap | A conversation has no task (`taskId: ''`; `general.ts` builds a stand-in). Sites: a snapshot of every approved site (`approvedOrigins()` over `permissions.getAll()`, minus the provider and Worker hosts), refreshed on each new instruction. No step limit (`maxSteps: 0`). The Guardrails credit cap applies per instruction. Read only is off by default. Confirm gates and read-only enforcement are unchanged. |
-| Run states (§3) | New `paused:input`: the agent asked a question with the new `ask` action (`{action:'ask', question, options?}`). It holds no slot and no site lock, and the debugger is detached until the answer. Automations treat `ask` as stuck. New step kinds: `instruction` ("you" rows) and `question`. |
+| Run states (§3) | New `paused:input`: the agent asked a question with the new `ask` action (`{action:'ask', question, options?}`). It holds no slot and no site lock, and the debugger is detached until the answer. Automations treat `ask` as stuck. New `paused:licence`: own key, free run used, no licence. `paused:credits`, `paused:licence` and `paused:auth` (sign-in, or a key problem when `run.error` starts with `key:`) are set from `PausedError.kind` in one place, `src/llm/paused.ts`. New step kinds: `instruction` ("you" rows) and `question`. |
 | Concurrency locks a run's sites (§3.4) | A conversation locks only the site it is on now (`Run.activeOrigin`); waiting or finished conversations lock nothing. An automation can't start on a site a conversation is using, and a conversation can't navigate onto a site a live automation holds. Rules in `src/shared/concurrency.ts`. |
 | Leaving the allowed sites (§5) | An automation's navigate to a site off its list is a Blocked failure row. A conversation that navigates, or is taken by a click, to an unapproved site parks on the Blocked screen (state `queued`, `error: no-access:<pattern>`) before acting there. |
 | Ledger (UI spec §9) | In a conversation, finished instructions fold to their Done row ("Show steps 01 to 09"); the Done row carries "Save as automation" (`#compose-from/…`). The history page uses a compact one-line-per-step ledger. One component, `src/ui/Ledger.tsx`. |
@@ -142,15 +144,26 @@ when you make another one.
 
 The backend runs on Google Cloud with Firestore and Paddle's **sandbox**, so
 accounts persist but no real money moves. Addresses, price IDs, checks and
-the launch list are in **PROGRESS.md › Work package A**. The extension's
-paywall and licence UI don't exist yet (**work package B**), so nobody can
-buy from the extension.
+the launch list are in **PROGRESS.md › Work package A**.
+
+- **The extension's side** is `src/llm/entitlement.ts` (session, run starts,
+  checkout) and `src/ui/Purchase.tsx` (sign-in and buy buttons). What the
+  account holds is copied into `entitlement.*` settings for display; the
+  server decides. Refresh tokens work once, so every refresh goes through
+  `ensureAccessToken()`, which takes a browser-wide lock.
 
 - **Store.** `FirestoreStore` in production, `MemoryStore` in dev and tests.
   `store.test.ts` is the contract and runs against both.
 - **Sign-in.** `/verify` signs the user in with Firebase, by email link or
   Google, and posts the ID token to `/auth/device/confirm`. The email always
   comes from the verified token. E2E uses the dev-only `/test/confirm`.
+- **Deletion.** `DELETE /v1/me` erases the account and every record that names
+  it (`Store.deleteUser`), and the Firebase sign-in record. Nothing may bring
+  an account back: `charge`, `topUp` and `grantLicence` update an existing
+  account and never create one. A new collection that holds a `userId` must be
+  added to `deleteRecords` in `firestore-store.ts`, and a new place the
+  extension stores data to `eraseThisComputer` in `src/background/account.ts`
+  (Dexie tables and settings are covered already).
 - **Payments.** `/v1/checkout` returns a `/pay` link; `/webhooks/paddle`
   applies purchases, refunds and chargebacks, each once. What was bought is
   read from the price ID, never from `custom_data`.
@@ -237,7 +250,7 @@ npm run build            # production build → .output/chrome-mv3 (no mock; set
 npm run release:check    # what that build contains: no dev code, keys, extra permissions
 npm run zip              # build + zip + release check --release (store-only items too)
 npm run compile          # tsc --noEmit (must stay clean)
-npm test                 # 332 unit tests: tests/ + backend/src/*.test.ts (vitest; skips 26 Firestore ones)
+npm test                 # 350 unit tests: tests/ + backend/src/*.test.ts (vitest; skips 26 Firestore ones)
 node scripts/run-e2e.mjs all      # 13 scenarios on real Chrome, incl. the paid `real` (see below)
 node scripts/run-e2e.mjs default,replay,general   # any comma-separated subset
 node scripts/run-e2e.mjs real     # live OpenAI run (needs .env key; spends on it, ~$0.001)
@@ -354,7 +367,8 @@ E2E; the UI itself still needs a pass by hand. Backend: billing was audited
 and hardened on 26 December (exact millicredits, request whitelist, caps,
 no lost costs, idempotent top-ups), and it has been live on Google Cloud
 since then, with payments in Paddle's sandbox (PROGRESS.md, work package A).
-The extension's paywall and licence UI are next (work package B). Production builds contain no mock or dev code,
+The extension can sell credits and the licence since 27 December; what is left
+is in work package B. Production builds contain no mock or dev code,
 checked by `npm run release:check`. Submission is blocked on those, the
 vertical (§14 Q1), name and icon (Q2), and the prompt-injection review
 (Q8), which now has to cover General (a conversation reads pages on every

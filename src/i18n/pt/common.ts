@@ -46,7 +46,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'credits.estimateAbout': 'cerca de mais {n} tarefas como as suas',
   'credits.estimateRoughly': 'aproximadamente mais {n} tarefas como as suas',
   'credits.headline': '{remaining} de {allowance} créditos',
-  'credits.low': 'a acabar — carregue ou mude de plano',
+  'credits.low': 'quase esgotados',
+  'credits.none': 'esgotados',
 
   // How a run ended, in the run history.
   'outcome.completed': 'Concluída',
@@ -60,6 +61,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'outcome.detached': 'Em pausa, separador desligado',
   'outcome.credits': 'Em pausa, sem créditos',
   'outcome.auth': 'Em pausa, falta iniciar sessão',
+  'outcome.key': 'Em pausa, problema com a chave',
+  'outcome.licence': 'Em pausa, falta a licença',
   'outcome.input': 'À sua espera',
   'outcome.blocked': 'Bloqueada, precisa de acesso ao site',
   'outcome.starting': 'A iniciar',
@@ -238,6 +241,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.approvalFirst': 'Resolva primeiro a aprovação',
   'error.answerFirst': 'Responda à pergunta para continuar',
   'error.limitReached': 'Esta conversa atingiu o limite de tokens. Inicie uma nova para continuar.',
+  'error.serverUnreachable': 'O nosso servidor não respondeu. Verifique a ligação e tente novamente.',
+  'error.deleteSignIn': 'A sua sessão expirou. Inicie sessão de novo e elimine depois a conta.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
   'error.keyNotWired': 'A verificação para {provider} ainda não está disponível.',

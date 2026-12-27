@@ -10,6 +10,8 @@ export type RunState =
   | 'paused:detached'
   | 'paused:credits'
   | 'paused:auth'
+  // Own key: the free run is used up and the account has no licence.
+  | 'paused:licence'
   // General conversations only: the agent asked a question and the loop has
   // exited. Holds no concurrency slot and no debugger; an answer resumes it.
   | 'paused:input'
@@ -223,6 +225,9 @@ export interface Run {
   model?: string;
   effort?: ModelConfig['reasoningEffort'];
   billing?: BillingTier;
+  // The billing mode our server let this run start in (claimRunStart). Unset
+  // until then; a run taken up again in another mode is claimed again.
+  claimed?: BillingTier;
   outcome?: string; // the "done" sentence
   outcomeMsg?: Msg; // set when code wrote the outcome (Collect data)
   lang?: Lang; // the language the agent was asked to answer in
@@ -417,27 +422,15 @@ export const DEFAULT_MODEL: ModelConfig = {
 // the user's own provider account, 'hosted' spends credits we sold them.
 export type BillingTier = 'mock' | 'byok' | 'hosted';
 
-// Credit allowance per hosted plan (§9.4). Drives the meter denominator, so a
-// Pro user stops being told they have "N of 500 trial credits".
+// What a full meter means on each plan: the free credits of a new account, or
+// one bought pack ('credits', the plan of anyone who has paid).
 export const PLAN_CREDITS: Record<string, number> = {
   trial: 10, // $0.01 of model use, about one euro cent
-  starter: 7_000,
-  pro: 14_000,
-  power: 35_000,
+  credits: 3_000,
 };
 
-const TRIAL_CREDITS = 10;
-
 export function planAllowance(plan: string | undefined): number {
-  return PLAN_CREDITS[(plan ?? 'trial').toLowerCase()] ?? TRIAL_CREDITS;
-}
-
-// How the plan reads in the UI. BYOK and mock have no plan — saying "trial"
-// there is simply false.
-export function planLabel(mode: BillingTier, plan: string | undefined): string {
-  if (mode === 'byok') return 'your own key';
-  if (mode === 'mock') return 'mock provider';
-  return plan ?? 'trial';
+  return PLAN_CREDITS[plan ?? 'trial'] ?? PLAN_CREDITS.trial!;
 }
 
 export interface UsageObject {

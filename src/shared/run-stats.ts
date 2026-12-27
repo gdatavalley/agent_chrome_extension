@@ -2,6 +2,7 @@
 // the user pays in, and the summary figures across an automation's runs.
 // Pure — the Tasks tab, Settings › Runs and the tests all share one wording.
 import { isTerminal, type Gate, type Run, type Step } from './types';
+import { KEY_PROBLEM } from '../llm/paused';
 import { formatNumber, locale, t, tn } from '../i18n/core';
 
 // The loop writes this when the step cap stops a run (loop.ts).
@@ -26,12 +27,23 @@ export function outcomeLabel(run: Run): string {
     case 'paused:gate': return t('outcome.gate');
     case 'paused:detached': return t('outcome.detached');
     case 'paused:credits': return t('outcome.credits');
-    case 'paused:auth': return t('outcome.auth');
+    case 'paused:auth': return t(isKeyProblem(run) ? 'outcome.key' : 'outcome.auth');
+    case 'paused:licence': return t('outcome.licence');
     case 'paused:input': return t('outcome.input');
     case 'queued':
       return run.error?.startsWith('no-access:') ? t('outcome.blocked') : t('outcome.starting');
     default: return t('outcome.working');
   }
+}
+
+// Paused until the user pays, signs in or fixes their key.
+export function needsAccount(run: Run): boolean {
+  return run.state === 'paused:credits' || run.state === 'paused:licence' || run.state === 'paused:auth';
+}
+
+// paused:auth because of the user's own key rather than their sign-in.
+export function isKeyProblem(run: Run): boolean {
+  return run.state === 'paused:auth' && !!run.error?.startsWith(KEY_PROBLEM);
 }
 
 export function isLive(run: Run): boolean {
@@ -70,7 +82,7 @@ export function formatCredits(n: number): string {
   return formatNumber(Math.round(n) || 0); // || 0: no "-0"
 }
 
-function creditsLabel(n: number): string {
+export function creditsLabel(n: number): string {
   return tn('cost.credits', n > 0 ? Math.max(1, Math.round(n)) : 0, { n: formatCredits(n) });
 }
 

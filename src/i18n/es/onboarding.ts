@@ -10,6 +10,9 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.language': 'Idioma',
   'onboarding.languageDetected': 'detectado a partir de Chrome',
 
+  'onboarding.deleted.account': 'Se han eliminado tu cuenta y todo lo que la extensión guardaba en este ordenador.',
+  'onboarding.deleted.data': 'Se ha eliminado todo lo que la extensión guardaba en este ordenador.',
+
   // Step 1: welcome.
   'onboarding.welcome.title': 'Tu navegador, trabajando por su cuenta',
   'onboarding.welcome.body': 'Describe una tarea. El agente la lleva a cabo en tu propio navegador, con las cuentas en las que ya has iniciado sesión.',
@@ -21,17 +24,14 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.provider.hosted': 'Nos encargamos nosotros',
   'onboarding.provider.hostedBody': 'Nada que configurar. Tus automatizaciones y los datos recopilados se quedan en tu ordenador. Para hacer una tarea, el agente envía la página en la que trabaja a nuestros proveedores, a través de nuestros servidores. No la guardamos y nuestros proveedores no entrenan con ella.',
   // <b>…</b> is the clickable part.
-  'onboarding.provider.byok': '¿Ya tienes una clave de API? <b>Usa tu propia clave</b> — es gratis y no pasa nada por nosotros.',
+  'onboarding.provider.byok': '¿Ya tienes una clave de API? <b>Usa tu propia clave</b> — la primera ejecución es gratis; después, la licencia de por vida cuesta {price}, una sola vez. Tus páginas van directamente a tu proveedor, sin pasar por nosotros.',
   'onboarding.continue': 'Continuar',
   'onboarding.skip': 'Omitir por ahora',
 
   // Step 3, hosted: confirm the sign-in code shown here in the other tab.
   'onboarding.hosted.title': 'Confirma tu inicio de sesión',
   'onboarding.hosted.waiting': 'Esperando confirmación…',
-  'onboarding.hosted.signedIn': 'Sesión iniciada',
   'onboarding.hosted.expired': 'El código ha caducado. Pide uno nuevo para volver a intentarlo.',
-  // {error} is a technical message from the server, left untranslated.
-  'onboarding.hosted.unreachable': 'No se ha podido conectar con el servidor de inicio de sesión — {error}',
   'onboarding.hosted.newCode': 'Pedir un código nuevo',
   'onboarding.hosted.tabOpened': 'Se acaba de abrir una pestaña — inicia sesión allí e introduce este código.',
   'onboarding.hosted.openAgain': 'Volver a abrir la pestaña',

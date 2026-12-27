@@ -56,6 +56,13 @@ const app = createApp({
       return null;
     }
   },
+  deleteIdentity: async (uid) => {
+    try {
+      await auth.deleteUser(uid);
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'auth/user-not-found') throw err;
+    }
+  },
 });
 
 const server = serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 8080) }, (info) => {

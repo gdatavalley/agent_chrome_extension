@@ -32,8 +32,11 @@ export const panel = {
 
   // Paused because the hosted sign-in expired.
   'panel.signIn.title': 'Sign-in needed',
-  'panel.signIn.body': 'Your session expired. The run is paused at step {n} and resumes once you sign in again.',
-  'panel.signIn.button': 'Sign in',
+  'panel.signIn.body': 'Runs on credits need your account. Sign in, then resume this run.',
+  'panel.signIn.ownKey': 'The first run on your own key is free, later ones take a licence. Sign in so we can check which this is. We never see your key.',
+  'panel.signIn.done': 'You’re signed in',
+  'panel.key.title': 'Check your API key',
+  'panel.key.body': 'Your key is missing, or your provider refused it. Fix it in <link>Settings › Keys</link>, then resume.',
 
   // General conversation: header lines.
   'panel.general.title': 'General',
@@ -93,10 +96,16 @@ export const panel = {
 
   // Out of hosted credits. {credits} and {price} are filled in.
   'panel.credits.title': 'You’re out of credits',
-  'panel.credits.body': 'This run stopped at step {n}. Nothing was lost — it resumes from there once you top up.',
-  'panel.credits.topUp': 'Top up — {credits} for {price}',
-  'panel.credits.upgrade': 'Upgrade to Pro — {credits}/mo',
-  'panel.credits.ownKey': 'Or <b>use your own API key</b> and run without credits.',
+  'panel.credits.body': 'This run stopped at step {n}. Nothing was lost — you can resume it from there once you have credits.',
+  'panel.credits.notStarted': 'This run hasn’t started yet. You can resume it once you’ve paid.',
+  'panel.credits.ownKey': 'Or <link>use your own API key</link>. The first run is free, then it takes a one-time licence.',
+  'panel.credits.readyTitle': 'Ready to resume',
+  'panel.credits.ready': 'You have {credits}.',
+  'panel.credits.readyKey': 'This run will carry on with your own key.',
+  'panel.licence.title': 'Your free run is used up',
+  'panel.licence.body': 'More runs on your own key take a licence. You pay once, and your provider still bills you for the model.',
+  'panel.licence.waiting': 'This run stopped at step {n}. You can resume it from there once you’ve paid.',
+  'panel.licence.readyCredits': 'This run will carry on with credits.',
 
   // An automation run that finished.
   'panel.complete.notSaved': 'The automation isn’t saved yet. Go back to the New automation tab and click Save.',

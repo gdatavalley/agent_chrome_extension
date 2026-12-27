@@ -4,10 +4,11 @@
 // Holds no durable state — runs live in Dexie; this is orchestration only.
 import { db, getSetting } from '../memory/db';
 import { DEFAULT_WORKER_URL } from '../shared/build';
-import { ensureOffscreen } from './offscreen';
+import { closeOffscreen, ensureOffscreen } from './offscreen';
 import { refusalFor } from '../shared/concurrency';
 import { fail, UserError } from '../shared/messages';
 import { approvedOrigins, taskOrigins } from '../shared/origins';
+import { needsAccount } from '../shared/run-stats';
 import {
   conversationLimit, DEFAULT_GUARDRAILS, isPaused, isTerminal,
   type DetachReason, type PickerDecision, type Run,
@@ -215,9 +216,10 @@ export async function sendInstruction(runId: string, text: string): Promise<{ er
     await addInstruction(runId, instruction, collect);
     return {};
   }
-  // Paused for a reason of its own (tab detached, credits, sign-in): note the
-  // instruction and take the usual resume path, which re-checks that reason.
-  if (run.state === 'paused:detached' || run.state === 'paused:credits' || run.state === 'paused:auth') {
+  // Paused for a reason of its own (tab detached, credits, licence, sign-in):
+  // note the instruction and take the usual resume path, which re-checks that
+  // reason.
+  if (run.state === 'paused:detached' || needsAccount(run)) {
     await addInstruction(runId, instruction, collect);
     return resumeRun(runId);
   }
@@ -278,19 +280,30 @@ async function resumeInput(run: Run): Promise<{ error?: string; errorMsg?: Msg }
   return {};
 }
 
+// How to wake a run up. One that was refused before its first step (no
+// credits, no licence, signed out) starts from the top, so the loop records
+// what it runs on; billing is part of that record.
+function wake(run: Run): { state: 'queued' | 'running'; message: 'loop:start' | 'run:resume-loop' } {
+  return run.billing == null
+    ? { state: 'queued', message: 'loop:start' }
+    : { state: 'running', message: 'run:resume-loop' };
+}
+
 async function continueConversation(run: Run): Promise<{ error?: string; errorMsg?: Msg }> {
   const tabId = await ensureConversationTab(run);
+  const { state, message } = wake(run);
   await db.runs.update(run.id, {
     tabId,
-    state: 'running',
+    state,
     origins: await approvedSiteSnapshot(),
     endedAt: undefined,
     error: undefined,
+    errorMsg: undefined,
     detachReason: undefined,
   });
   await attachDebugger(tabId, run.id);
   await ensureOffscreen();
-  await sendToOffscreen({ type: 'run:resume-loop', runId: run.id });
+  await sendToOffscreen({ type: message, runId: run.id });
   await refreshBadge();
   return {};
 }
@@ -347,6 +360,18 @@ export async function stopAllRuns(): Promise<void> {
   await Promise.all(active.map((r) => stopRun(r.id)));
 }
 
+// Before everything is erased: when this returns, no loop is left to write
+// anything. A closed document can't report that its loops ended, so their
+// tabs are let go here.
+export async function endAllRuns(): Promise<void> {
+  const active = (await db.runs.toArray()).filter((r) => !isTerminal(r.state));
+  const tabs = new Set([...attachedRuns.keys(), ...active.flatMap((r) => r.tabId ?? [])]);
+  await stopAllRuns();
+  await closeOffscreen();
+  attachedRuns.clear();
+  await Promise.all([...tabs].map((tabId) => chrome.debugger.detach({ tabId }).catch(() => {})));
+}
+
 export async function resumeRun(runId: string): Promise<{ error?: string; errorMsg?: Msg }> {
   const run = await db.runs.get(runId);
   if (!run) return fail(msg('error.nothingToResume'));
@@ -387,27 +412,25 @@ export async function resumeRun(runId: string): Promise<{ error?: string; errorM
   if (run.state === 'paused:gate') return fail(msg('error.approvalFirst'));
   if (run.state === 'paused:input') return fail(msg('error.answerFirst'));
 
-  // Re-establish a controllable tab (§9.8: target_closed → reopen first).
-  if (run.state === 'paused:detached') {
-    const tabAlive = run.tabId != null && (await chrome.tabs.get(run.tabId).catch(() => null)) != null;
-    if (!tabAlive) {
-      const site = run.kind === 'general'
-        ? run.activeOrigin
-        : (await db.tasks.get(run.taskId))?.site;
-      const tab = await chrome.tabs.create({ url: site ?? 'about:blank', active: true });
-      run.tabId = tab.id;
-    }
-    await db.runs.update(runId, { tabId: run.tabId, state: 'running', detachReason: undefined });
-  } else {
-    await db.runs.update(runId, { state: 'running' });
+  // Re-establish a controllable tab (§9.8: target_closed → reopen first). A
+  // run that waited for a payment may have lost its tab too.
+  const tabAlive = run.tabId != null && (await chrome.tabs.get(run.tabId).catch(() => null)) != null;
+  if (!tabAlive) {
+    const site = run.kind === 'general'
+      ? run.activeOrigin
+      : (await db.tasks.get(run.taskId))?.site;
+    const tab = await chrome.tabs.create({ url: site ?? 'about:blank', active: true });
+    run.tabId = tab.id;
   }
+  const { state, message } = wake(run);
+  await db.runs.update(runId, { tabId: run.tabId, state, detachReason: undefined, error: undefined, errorMsg: undefined });
 
   // Loops detach on every pause (gate timer, credits, auth) — re-attach
   // before resuming regardless of the paused flavour.
   if (run.tabId != null) await attachDebugger(run.tabId, runId);
 
   await ensureOffscreen();
-  await sendToOffscreen({ type: 'run:resume-loop', runId });
+  await sendToOffscreen({ type: message, runId });
   await refreshBadge();
   return {};
 }
@@ -530,12 +553,13 @@ export async function refreshBadge(): Promise<void> {
   const live = runs.filter((r) => !isTerminal(r.state));
   const gated = live.filter((r) => r.state === 'paused:gate').length;
   const detached = live.filter((r) => r.state === 'paused:detached').length;
-  const asking = live.filter((r) => r.state === 'paused:input').length;
+  const asking = live.filter((r) => r.state === 'paused:input' || needsAccount(r)).length;
   const missed = tasks.filter((t) => t.missedReason).length;
   const running = live.filter((r) => r.state === 'running' || r.state === 'planning' || r.state === 'queued').length;
 
   // UI spec §4.2: count when running, ! when a gate waits, ? for
-  // stuck/detached/missed and for a conversation waiting on an answer. No
+  // stuck/detached/missed and for a run waiting on an answer, a payment or a
+  // sign-in (a scheduled one would otherwise wait unseen). No
   // red: the waiting "!" is the accent blue, everything else navy.
   if (gated > 0) {
     await chrome.action.setBadgeText({ text: '!' });

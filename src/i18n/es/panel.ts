@@ -34,8 +34,11 @@ export const panel: { readonly [K in keyof typeof en]: string } = {
 
   // Paused because the hosted sign-in expired.
   'panel.signIn.title': 'Falta iniciar sesión',
-  'panel.signIn.body': 'Tu sesión ha caducado. La ejecución está en pausa en el paso {n} y se reanuda en cuanto vuelvas a iniciar sesión.',
-  'panel.signIn.button': 'Iniciar sesión',
+  'panel.signIn.body': 'Para usar créditos hace falta tu cuenta. Inicia sesión y luego reanuda esta ejecución.',
+  'panel.signIn.ownKey': 'La primera ejecución con tu propia clave es gratis; las siguientes necesitan una licencia. Inicia sesión para que podamos comprobarlo. Nunca vemos tu clave.',
+  'panel.signIn.done': 'Sesión iniciada',
+  'panel.key.title': 'Revisa tu clave de API',
+  'panel.key.body': 'Falta tu clave, o tu proveedor la ha rechazado. Corrígela en <link>Ajustes › Claves</link> y luego reanuda.',
 
   // General conversation: header lines.
   'panel.general.title': 'General',
@@ -95,10 +98,16 @@ export const panel: { readonly [K in keyof typeof en]: string } = {
 
   // Out of hosted credits. {credits} and {price} are filled in.
   'panel.credits.title': 'Te has quedado sin créditos',
-  'panel.credits.body': 'Esta ejecución se ha detenido en el paso {n}. No se ha perdido nada — se reanuda desde ahí en cuanto recargues.',
-  'panel.credits.topUp': 'Recargar — {credits} por {price}',
-  'panel.credits.upgrade': 'Pasar a Pro — {credits}/mes',
-  'panel.credits.ownKey': 'O <b>usa tu propia clave de API</b> y ejecuta sin créditos.',
+  'panel.credits.body': 'Esta ejecución se ha detenido en el paso {n}. No se ha perdido nada — puedes reanudarla desde ahí cuando tengas créditos.',
+  'panel.credits.notStarted': 'Esta ejecución aún no ha empezado. Puedes reanudarla cuando hayas pagado.',
+  'panel.credits.ownKey': 'O <link>usa tu propia clave de API</link>. La primera ejecución es gratis; después hace falta una licencia de pago único.',
+  'panel.credits.readyTitle': 'Lista para reanudar',
+  'panel.credits.ready': 'Tienes {credits}.',
+  'panel.credits.readyKey': 'Esta ejecución seguirá con tu propia clave.',
+  'panel.licence.title': 'Ya has usado tu ejecución gratuita',
+  'panel.licence.body': 'Para más ejecuciones con tu propia clave hace falta una licencia. La pagas una sola vez, y tu proveedor te sigue cobrando el modelo.',
+  'panel.licence.waiting': 'Esta ejecución se ha detenido en el paso {n}. Puedes reanudarla desde ahí cuando hayas pagado.',
+  'panel.licence.readyCredits': 'Esta ejecución seguirá con créditos.',
 
   // An automation run that finished.
   'panel.complete.notSaved': 'La automatización aún no está guardada. Vuelve a la pestaña Nueva automatización y guárdala.',

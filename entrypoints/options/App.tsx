@@ -4,16 +4,17 @@
 import { useEffect, useState } from 'react';
 import { DEFAULT_LLM_MODE, DEFAULT_WORKER_URL, effectiveMode } from '../../src/shared/build';
 import {
-  db, useLiveQuery, useMeter, useBilling,
-  creditHeadline, creditSubline,
+  db, useLiveQuery, useMeter, useBilling, useFreshBalance,
+  creditHeadline, creditSubline, type Billing,
 } from '../../src/ui/shared';
+import { Buy, OwnKeySignIn, SignIn } from '../../src/ui/Purchase';
 import { watchRun } from '../../src/ui/panel';
 import { send } from '../../src/shared/messages';
-import { costLabel, formatUsdFixed, outcomeLabel } from '../../src/shared/run-stats';
+import { costLabel, creditsLabel, formatUsdFixed, outcomeLabel } from '../../src/shared/run-stats';
 import { approvedOrigins } from '../../src/shared/origins';
 import {
   DEFAULT_GUARDRAILS, DEFAULT_MODEL, conversationLimit,
-  type BillingTier, type GuardrailDefaults, type KeyRecord, type ModelConfig, type Run,
+  type GuardrailDefaults, type KeyRecord, type ModelConfig, type Run,
 } from '../../src/shared/types';
 import { getSetting, setSetting } from '../../src/memory/db';
 import { formatTokens } from '../../src/collect/limit';
@@ -37,6 +38,7 @@ const SECTIONS = [
 type Section = (typeof SECTIONS)[number]['id'];
 
 export function App() {
+  useFreshBalance();
   // Hash is `#section` or `#runs:<runId>` — the panel's "View full log" deep
   // links straight to the ledger of the run you were watching.
   const [rawHash] = useState(() => location.hash.replace('#', ''));
@@ -286,6 +288,7 @@ function Sites() {
 
 function Keys() {
   const keys = useLiveQuery(() => db.keys.toArray(), []);
+  const { loaded, mode, signedIn } = useBilling();
   return (
     <>
       <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.keys')}</h3>
@@ -297,6 +300,11 @@ function Keys() {
       <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 18 }}>
         {t('options.keys.mode')} <ModeSwitcher />
       </p>
+      {loaded && mode === 'byok' && !signedIn && (
+        <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 16, marginTop: 18, maxWidth: '58ch' }}>
+          <OwnKeySignIn />
+        </div>
+      )}
     </>
   );
 }
@@ -526,18 +534,29 @@ function Telemetry() {
 // no bar because there is no cap to draw.
 function Spending() {
   const meter = useMeter();
-  const { mode, plan, remaining, allowance } = useBilling();
+  const billing = useBilling();
+  const { mode, signedIn } = billing;
+  if (!billing.loaded) return null;
 
   if (mode === 'byok') {
     return (
       <>
         <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.spending')}</h3>
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>{t('options.spending.byokIntro')}</p>
+        <div className="setting-row"><span>{t('options.account.licence')}</span><span className="mono meta">{licenceText(billing)}</span></div>
         <div className="setting-row"><span>{t('options.spending.tokensThisMonth')}</span><span className="mono meta">{Math.round((meter?.byokTokens ?? 0) / 1000)}K</span></div>
         <div className="setting-row"><span>{t('options.spending.estimatedCost')}</span><span className="mono meta">{formatUsdFixed(meter?.byokCostUsd ?? 0)}</span></div>
         <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 14, maxWidth: '58ch' }}>
           {t('options.spending.byokNote')}
         </p>
+        {!billing.licence && (
+          <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 18, marginTop: 18 }}>
+            <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 14px', maxWidth: '58ch' }}>
+              {t('options.spending.licenceNote')}
+            </p>
+            <Buy product="licence" />
+          </div>
+        )}
       </>
     );
   }
@@ -553,63 +572,102 @@ function Spending() {
     );
   }
 
+  const estimate = creditSubline(billing, meter);
   return (
     <>
       <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.spending')}</h3>
-      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>{t('options.spending.hostedIntro')}</p>
-      <div className="setting-row"><span>{t('options.spending.plan')}</span><span className="mono meta">{plan}</span></div>
+      <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px', maxWidth: '58ch' }}>{t('options.spending.hostedIntro')}</p>
+      <div className="setting-row"><span>{t('options.spending.plan')}</span><span className="mono meta">{planText(billing)}</span></div>
       <div className="setting-row">
         <span>{t('options.spending.balance')}</span>
-        <span className="mono meta">{creditHeadline(remaining, allowance)}</span>
+        <span className="mono meta">{signedIn ? creditHeadline(billing) : t('options.account.signedOut')}</span>
       </div>
-      <div className="setting-row">
-        <span>{t('options.spending.estimate')}</span>
-        <span className="mono meta">{creditSubline(remaining, allowance, meter)}</span>
-      </div>
-      <div style={{ display: 'flex', gap: 9, marginTop: 18 }}>
-        <button className="btn btn--solid" onClick={() => window.open('https://example.com/checkout?plan=topup', '_blank')}>{t('options.spending.topUp')}</button>
-        <button className="btn btn--outline" onClick={() => window.open('https://example.com/checkout?plan=pro', '_blank')}>{t('options.spending.upgrade')}</button>
-      </div>
+      {signedIn && estimate && (
+        <div className="setting-row">
+          <span>{t('options.spending.estimate')}</span>
+          <span className="mono meta">{estimate}</span>
+        </div>
+      )}
+      <div style={{ marginTop: 18 }}><Buy product="credits" /></div>
     </>
   );
 }
 
 function Account() {
-  const { mode, plan } = useBilling();
+  const billing = useBilling();
+  const { mode, signedIn } = billing;
+  if (!billing.loaded) return null;
   return (
     <>
       <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.account')}</h3>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>{t('options.account.intro')}</p>
-      <div className="setting-row"><span>{t('options.account.plan')}</span><span className="mono meta">{planText(mode, plan)}</span></div>
+      <div className="setting-row"><span>{t('options.account.plan')}</span><span className="mono meta">{planText(billing)}</span></div>
+      {mode === 'byok' && (
+        <div className="setting-row"><span>{t('options.account.licence')}</span><span className="mono meta">{licenceText(billing)}</span></div>
+      )}
+      <div className="setting-row">
+        <span>{t('options.account.signIn')}</span>
+        <span className="mono meta">{t(signedIn ? 'options.account.signedIn' : 'options.account.signedOut')}</span>
+      </div>
+      {!signedIn && <div style={{ margin: '6px 0 12px' }}><SignIn /></div>}
       {mode === 'byok' && (
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '12px 0 0', maxWidth: '58ch' }}>
           {t('options.account.byokNote')}
         </p>
       )}
-      <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 18, marginTop: 18 }}>
-        <div className="lead" style={{ fontSize: 13, marginBottom: 8 }}>{t('options.account.delete')}</div>
-        <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 14px', maxWidth: '58ch' }}>
-          {t('options.account.deleteBody')}
-        </p>
-        <button className="btn btn--danger" onClick={() => {
-          if (confirm(t('options.account.deleteConfirm'))) {
-            void (async () => {
-              await Promise.all([
-                db.runs.clear(), db.steps.clear(), db.gates.clear(), db.pageMemory.clear(), db.keys.clear(), db.audit.clear(),
-                db.datasets.clear(), db.rows.clear(), db.media.clear(),
-              ]);
-            })();
-          }
-        }}>{t('options.account.delete')}</button>
-      </div>
+      <DeleteAccount {...billing} />
     </>
   );
 }
 
-// planLabel (shared/types) in the page's language. A paid plan's name comes
-// from the backend and shows as sent.
-function planText(mode: BillingTier, plan: string | undefined): string {
+// Signed in, this deletes the account and everything here. Signed out we can't
+// tell whose account it would be, so it clears this computer and says so.
+function DeleteAccount({ signedIn, credits, licence }: Billing) {
+  const [deleting, setDeleting] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const remove = async () => {
+    const question = signedIn
+      ? [
+          t('options.account.deleteConfirm'),
+          ...(credits > 0 ? [t('options.account.loseCredits', { credits: creditsLabel(credits) })] : []),
+          ...(licence ? [t('options.account.loseLicence')] : []),
+        ].join('\n\n')
+      : t('options.account.eraseConfirm');
+    if (!confirm(question)) return;
+    setDeleting(true);
+    setProblem(null);
+    try {
+      await send({ type: signedIn ? 'account:delete' : 'data:erase' });
+      location.replace(chrome.runtime.getURL(`onboarding.html?deleted=${signedIn ? 'account' : 'data'}`));
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+      setDeleting(false);
+    }
+  };
+
+  const body = { color: 'var(--ink-60)', margin: '0 0 14px', maxWidth: '58ch' };
+  return (
+    <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 18, marginTop: 18 }}>
+      <div className="lead" style={{ fontSize: 13, marginBottom: 8 }}>{t('options.account.delete')}</div>
+      <p className="prose" style={body}>{t(signedIn ? 'options.account.deleteBody' : 'options.account.eraseBody')}</p>
+      {signedIn && <p className="prose" style={body}>{t('options.account.deleteLoss')}</p>}
+      {problem && <div className="alert" role="alert" style={{ marginBottom: 14, maxWidth: '58ch' }}>{problem}</div>}
+      <button className="btn btn--danger" disabled={deleting} onClick={() => void remove()}>
+        {t(deleting ? 'options.account.deleting' : signedIn ? 'options.account.delete' : 'options.account.erase')}
+      </button>
+    </div>
+  );
+}
+
+function planText({ mode, plan }: Billing): string {
   if (mode === 'byok') return t('options.account.planByok');
   if (mode === 'mock') return t('options.account.planMock');
-  return plan ?? t('options.account.planTrial');
+  return t(plan === 'trial' ? 'options.account.planTrial' : 'options.account.planCredits');
+}
+
+function licenceText({ signedIn, licence, freeRun }: Billing): string {
+  if (!signedIn) return t('options.account.signedOut');
+  if (licence) return t('options.account.licenceActive');
+  return t(freeRun ? 'options.account.licenceFreeRun' : 'options.account.licenceNone');
 }

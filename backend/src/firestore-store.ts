@@ -15,7 +15,7 @@ import {
   type CollectionReference, type DocumentData, type DocumentSnapshot, type Firestore,
 } from 'firebase-admin/firestore';
 import {
-  DEFAULT_TRIAL_MC,
+  DEFAULT_TRIAL_MC, noAccount,
   type AccountRow, type BalanceRow, type DeviceCodeRow, type LedgerRow, type Licence,
   type MemoryStoreOptions, type OwnKeyRun, type PaymentRow, type RefreshRow, type Store,
   type TopUpResult, type UserRow,
@@ -27,6 +27,12 @@ const millis = (value: unknown): number => (value instanceof Timestamp ? value.t
  *  some of them (a slash, a reserved name) instead of finding nothing. */
 const isId = (id: unknown): id is string =>
   typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id) && !/^__.*__$/.test(id);
+
+/** What Firestore answers when an update finds no document. */
+const isNotFound = (err: unknown): boolean => (err as { code?: number }).code === 5;
+
+/** The most writes Firestore takes in one batch. */
+const BATCH = 500;
 
 /** Firestore refuses `undefined`, so optional fields that aren't set are left out. */
 function defined(fields: object): DocumentData {
@@ -145,15 +151,23 @@ export class FirestoreStore implements Store {
   }
 
   async setPlan(userId: string, plan: string): Promise<void> {
-    await this.users.doc(userId).update({ plan });
+    await this.users.doc(userId).update({ plan }).catch((err: unknown) => {
+      if (!isNotFound(err)) throw err; // deleted in the meantime
+    });
   }
 
-  // One atomic increment, no transaction, so concurrent charges all land.
-  async charge(userId: string, costMc: number): Promise<number> {
+  // One atomic increment, no transaction, so concurrent charges all land. An
+  // update and not a merge: a merge would bring a deleted account back.
+  async charge(userId: string, costMc: number): Promise<number | null> {
     if (!Number.isInteger(costMc) || costMc < 0) throw new Error(`invalid charge ${costMc}`);
     const ref = this.users.doc(userId);
-    await ref.set({ balanceMc: FieldValue.increment(-costMc) }, { merge: true });
-    return (await ref.get()).get('balanceMc');
+    try {
+      await ref.update({ balanceMc: FieldValue.increment(-costMc) });
+    } catch (err) {
+      if (isNotFound(err)) return null;
+      throw err;
+    }
+    return (await ref.get()).get('balanceMc') ?? null;
   }
 
   // The transaction reads only the payment, never the user: reading the user
@@ -166,7 +180,8 @@ export class FirestoreStore implements Store {
       if ((await tx.get(paymentRef)).exists) return false;
       const now = Timestamp.now();
       tx.create(paymentRef, defined({ userId, product: 'credits', amountMc, createdAt: now, paidMinor }));
-      tx.set(userRef, { balanceMc: FieldValue.increment(amountMc) }, { merge: true });
+      // Fails the whole transaction when the account is gone.
+      tx.update(userRef, { balanceMc: FieldValue.increment(amountMc) });
       tx.create(this.ledger.doc(), {
         userId, ts: now, model: `topup:${reference}`,
         promptTokens: 0, cachedTokens: 0, completionTokens: 0, costMc: -amountMc,
@@ -190,12 +205,13 @@ export class FirestoreStore implements Store {
     const paymentRef = this.payments.doc(reference);
     return this.db.runTransaction(async (tx) => {
       const [payment, user] = await tx.getAll(paymentRef, userRef);
+      if (!user!.exists) throw noAccount();
       if (payment!.exists) return { applied: false };
       const now = Timestamp.now();
       tx.create(paymentRef, defined({ userId, product: 'licence', amountMc: 0, createdAt: now, paidMinor }));
       // Bought twice by mistake: the first one stays, so refunding the second
       // doesn't take the licence away.
-      if (!user!.get('licence')) tx.set(userRef, { licence: { reference, purchasedAt: now } }, { merge: true });
+      if (!user!.get('licence')) tx.update(userRef, { licence: { reference, purchasedAt: now } });
       return { applied: true };
     });
   }
@@ -240,5 +256,27 @@ export class FirestoreStore implements Store {
       const expiresAt = millis(d.expiresAt);
       return expiresAt > Date.now() ? { id: tokenHash, userId: d.userId, tokenHash, expiresAt } : null;
     });
+  }
+
+  // The account goes last, so a deletion that stops halfway can be asked for
+  // again. The second sweep takes what a call still running wrote meanwhile.
+  async deleteUser(userId: string): Promise<void> {
+    await this.deleteRecords(userId);
+    await this.users.doc(userId).delete();
+    await this.deleteRecords(userId);
+  }
+
+  private async deleteRecords(userId: string): Promise<void> {
+    await Promise.all([this.deviceCodes, this.refreshTokens, this.payments, this.ledger].map(async (collection) => {
+      for (;;) {
+        const { docs } = await collection.where('userId', '==', userId).select().limit(BATCH).get();
+        if (docs.length > 0) {
+          const batch = this.db.batch();
+          for (const doc of docs) batch.delete(doc.ref);
+          await batch.commit();
+        }
+        if (docs.length < BATCH) return;
+      }
+    }));
   }
 }

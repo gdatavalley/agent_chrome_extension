@@ -34,8 +34,11 @@ export const panel: { readonly [K in keyof typeof en]: string } = {
 
   // Paused because the hosted sign-in expired.
   'panel.signIn.title': 'É preciso iniciar sessão',
-  'panel.signIn.body': 'A sua sessão expirou. A execução está em pausa no passo {n} e retoma quando voltar a iniciar sessão.',
-  'panel.signIn.button': 'Iniciar sessão',
+  'panel.signIn.body': 'Para usar créditos é precisa a sua conta. Inicie sessão e depois retome esta execução.',
+  'panel.signIn.ownKey': 'A primeira execução com a sua própria chave é gratuita; as seguintes precisam de uma licença. Inicie sessão para podermos verificar. Nunca vemos a sua chave.',
+  'panel.signIn.done': 'Sessão iniciada',
+  'panel.key.title': 'Verifique a sua chave de API',
+  'panel.key.body': 'A sua chave está em falta, ou o fornecedor recusou-a. Corrija-a em <link>Definições › Chaves</link> e depois retome.',
 
   // General conversation: header lines.
   'panel.general.title': 'Geral',
@@ -95,10 +98,16 @@ export const panel: { readonly [K in keyof typeof en]: string } = {
 
   // Out of hosted credits. {credits} and {price} are filled in.
   'panel.credits.title': 'Ficou sem créditos',
-  'panel.credits.body': 'Esta execução parou no passo {n}. Nada se perdeu — retoma a partir daí quando carregar créditos.',
-  'panel.credits.topUp': 'Carregar — {credits} por {price}',
-  'panel.credits.upgrade': 'Passar para Pro — {credits}/mês',
-  'panel.credits.ownKey': 'Ou <b>use a sua própria chave de API</b> e execute sem créditos.',
+  'panel.credits.body': 'Esta execução parou no passo {n}. Nada se perdeu — pode retomá-la a partir daí quando tiver créditos.',
+  'panel.credits.notStarted': 'Esta execução ainda não começou. Pode retomá-la depois de pagar.',
+  'panel.credits.ownKey': 'Ou <link>use a sua própria chave de API</link>. A primeira execução é gratuita; depois é precisa uma licença de pagamento único.',
+  'panel.credits.readyTitle': 'Pronta a retomar',
+  'panel.credits.ready': 'Tem {credits}.',
+  'panel.credits.readyKey': 'Esta execução vai continuar com a sua própria chave.',
+  'panel.licence.title': 'Já usou a sua execução gratuita',
+  'panel.licence.body': 'Para mais execuções com a sua própria chave é precisa uma licença. Paga uma só vez, e o fornecedor continua a cobrar-lhe o modelo.',
+  'panel.licence.waiting': 'Esta execução parou no passo {n}. Pode retomá-la a partir daí depois de pagar.',
+  'panel.licence.readyCredits': 'Esta execução vai continuar com créditos.',
 
   // An automation run that finished.
   'panel.complete.notSaved': 'A automatização ainda não está guardada. Volte ao separador Nova automatização e clique em Guardar.',

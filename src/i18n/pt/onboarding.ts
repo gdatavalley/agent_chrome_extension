@@ -10,6 +10,9 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.language': 'Idioma',
   'onboarding.languageDetected': 'detetado a partir do Chrome',
 
+  'onboarding.deleted.account': 'A sua conta e tudo o que a extensão guardava neste computador foram eliminados.',
+  'onboarding.deleted.data': 'Tudo o que a extensão guardava neste computador foi eliminado.',
+
   // Step 1: welcome.
   'onboarding.welcome.title': 'O seu navegador, a trabalhar sozinho',
   'onboarding.welcome.body': 'Descreva uma tarefa. O agente executa-a no seu próprio navegador, com as contas em que já tem sessão iniciada.',
@@ -21,17 +24,14 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.provider.hosted': 'Nós tratamos disso',
   'onboarding.provider.hostedBody': 'Nada para configurar. As suas automatizações e os dados recolhidos ficam no seu computador. Para fazer uma tarefa, o agente envia a página em que está a trabalhar aos nossos fornecedores, através dos nossos servidores. Não a guardamos e os nossos fornecedores não treinam com ela.',
   // <b>…</b> is the clickable part.
-  'onboarding.provider.byok': 'Já tem uma chave de API? <b>Use antes a sua própria chave</b> — é gratuito e nada passa por nós.',
+  'onboarding.provider.byok': 'Já tem uma chave de API? <b>Use antes a sua própria chave</b> — a primeira execução é gratuita; depois, a licença vitalícia custa {price}, uma só vez. As suas páginas vão diretamente para o seu fornecedor, sem passar por nós.',
   'onboarding.continue': 'Continuar',
   'onboarding.skip': 'Ignorar por agora',
 
   // Step 3, hosted: confirm the sign-in code shown here in the other tab.
   'onboarding.hosted.title': 'Confirme o início de sessão',
   'onboarding.hosted.waiting': 'À espera de confirmação…',
-  'onboarding.hosted.signedIn': 'Sessão iniciada',
   'onboarding.hosted.expired': 'O código expirou. Obtenha um novo para tentar novamente.',
-  // {error} is a technical message from the server, left untranslated.
-  'onboarding.hosted.unreachable': 'Não foi possível contactar o servidor de início de sessão — {error}',
   'onboarding.hosted.newCode': 'Obter um novo código',
   'onboarding.hosted.tabOpened': 'Acabou de abrir um separador — inicie sessão aí e introduza este código.',
   'onboarding.hosted.openAgain': 'Abrir o separador novamente',

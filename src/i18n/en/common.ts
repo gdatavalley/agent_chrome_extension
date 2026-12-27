@@ -44,7 +44,8 @@ export const common = {
   'credits.estimateAbout': 'about {n} more tasks like yours',
   'credits.estimateRoughly': 'roughly {n} more tasks like yours',
   'credits.headline': '{remaining} of {allowance} credits',
-  'credits.low': 'running low — top up or upgrade',
+  'credits.low': 'running low',
+  'credits.none': 'none left',
 
   // How a run ended, in the run history.
   'outcome.completed': 'Completed',
@@ -58,6 +59,8 @@ export const common = {
   'outcome.detached': 'Paused, tab detached',
   'outcome.credits': 'Paused, out of credits',
   'outcome.auth': 'Paused, sign-in needed',
+  'outcome.key': 'Paused, key problem',
+  'outcome.licence': 'Paused, licence needed',
   'outcome.input': 'Waiting on you',
   'outcome.blocked': 'Blocked, needs site access',
   'outcome.starting': 'Starting',
@@ -236,6 +239,8 @@ export const common = {
   'error.approvalFirst': 'Resolve the approval first',
   'error.answerFirst': 'Answer the question to carry on',
   'error.limitReached': 'This conversation reached its token limit. Start a new one to carry on.',
+  'error.serverUnreachable': 'Our server didn’t answer. Check your connection and try again.',
+  'error.deleteSignIn': 'Your sign-in has expired. Sign in again, then delete your account.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
   'error.keyNotWired': "Verification for {provider} isn't wired up yet.",

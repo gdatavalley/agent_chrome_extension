@@ -10,6 +10,9 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.language': 'Langue',
   'onboarding.languageDetected': 'détectée depuis Chrome',
 
+  'onboarding.deleted.account': 'Votre compte et tout ce que l’extension conservait sur cet ordinateur sont supprimés.',
+  'onboarding.deleted.data': 'Tout ce que l’extension conservait sur cet ordinateur est supprimé.',
+
   // Step 1: welcome.
   'onboarding.welcome.title': 'Votre navigateur, en autonomie',
   'onboarding.welcome.body': 'Décrivez une tâche. L’agent s’en charge dans votre propre navigateur, avec les comptes auxquels vous êtes déjà connecté.',
@@ -21,17 +24,14 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.provider.hosted': 'Nous nous en occupons',
   'onboarding.provider.hostedBody': 'Rien à configurer. Vos automatisations et les données collectées restent sur votre ordinateur. Pour accomplir une tâche, l’agent envoie la page sur laquelle il travaille à nos fournisseurs, en passant par nos serveurs. Nous ne la conservons pas, et nos fournisseurs ne l’utilisent pas pour entraîner leurs modèles.',
   // <b>…</b> is the clickable part.
-  'onboarding.provider.byok': 'Vous avez déjà une clé API ? <b>Utilisez plutôt votre propre clé</b> — c’est gratuit, et rien ne passe par nous.',
+  'onboarding.provider.byok': 'Vous avez déjà une clé API ? <b>Utilisez plutôt votre propre clé</b> — la première exécution est gratuite, puis la licence à vie coûte {price}, une seule fois. Vos pages vont directement à votre fournisseur, sans passer par nous.',
   'onboarding.continue': 'Continuer',
   'onboarding.skip': 'Passer pour l’instant',
 
   // Step 3, hosted: confirm the sign-in code shown here in the other tab.
   'onboarding.hosted.title': 'Confirmez votre connexion',
   'onboarding.hosted.waiting': 'En attente de confirmation…',
-  'onboarding.hosted.signedIn': 'Connecté',
   'onboarding.hosted.expired': 'Le code a expiré. Obtenez-en un nouveau pour réessayer.',
-  // {error} is a technical message from the server, left untranslated.
-  'onboarding.hosted.unreachable': 'Impossible de joindre le serveur de connexion — {error}',
   'onboarding.hosted.newCode': 'Obtenir un nouveau code',
   'onboarding.hosted.tabOpened': 'Un onglet vient de s’ouvrir — connectez-vous-y et saisissez ce code.',
   'onboarding.hosted.openAgain': 'Rouvrir l’onglet',

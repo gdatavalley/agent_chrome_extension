@@ -27,6 +27,10 @@ describe('outcomeLabel', () => {
   it('names a run that has not ended', () => {
     expect(outcomeLabel(run({ state: 'running' }))).toBe('Working');
     expect(outcomeLabel(run({ state: 'paused:input' }))).toBe('Waiting on you');
+    expect(outcomeLabel(run({ state: 'paused:credits', error: 'out of credits' }))).toBe('Paused, out of credits');
+    expect(outcomeLabel(run({ state: 'paused:licence', error: 'a licence is needed' }))).toBe('Paused, licence needed');
+    expect(outcomeLabel(run({ state: 'paused:auth', error: 'not signed in' }))).toBe('Paused, sign-in needed');
+    expect(outcomeLabel(run({ state: 'paused:auth', error: 'key: no API key stored' }))).toBe('Paused, key problem');
     expect(outcomeLabel(run({ state: 'queued', error: 'no-access:https://acme.com/*' }))).toBe('Blocked, needs site access');
   });
 });

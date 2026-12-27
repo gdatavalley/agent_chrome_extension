@@ -10,6 +10,9 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.language': 'Sprache',
   'onboarding.languageDetected': 'von Chrome erkannt',
 
+  'onboarding.deleted.account': 'Ihr Konto und alles, was die Erweiterung auf diesem Rechner gespeichert hat, sind gelöscht.',
+  'onboarding.deleted.data': 'Alles, was die Erweiterung auf diesem Rechner gespeichert hat, ist gelöscht.',
+
   // Step 1: welcome.
   'onboarding.welcome.title': 'Ihr Browser arbeitet selbstständig',
   'onboarding.welcome.body': 'Beschreiben Sie eine Aufgabe. Der Agent erledigt sie in Ihrem eigenen Browser, mit den Konten, bei denen Sie schon angemeldet sind.',
@@ -21,17 +24,14 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.provider.hosted': 'Wir kümmern uns darum',
   'onboarding.provider.hostedBody': 'Nichts einzurichten. Ihre Automatisierungen und gesammelten Daten bleiben auf Ihrem Computer. Für eine Aufgabe sendet der Agent die Seite, an der er arbeitet, über unsere Server an unsere Anbieter. Wir speichern sie nicht, und unsere Anbieter trainieren nicht damit.',
   // <b>…</b> is the clickable part.
-  'onboarding.provider.byok': 'Sie haben schon einen API-Schlüssel? <b>Stattdessen Ihren eigenen Schlüssel nutzen</b> — kostenlos, und nichts läuft über uns.',
+  'onboarding.provider.byok': 'Sie haben schon einen API-Schlüssel? <b>Stattdessen Ihren eigenen Schlüssel nutzen</b> — die erste Ausführung ist kostenlos, danach kostet die unbefristete Lizenz einmalig {price}. Ihre Seiten gehen direkt an Ihren Anbieter, nicht über uns.',
   'onboarding.continue': 'Weiter',
   'onboarding.skip': 'Vorerst überspringen',
 
   // Step 3, hosted: confirm the sign-in code shown here in the other tab.
   'onboarding.hosted.title': 'Anmeldung bestätigen',
   'onboarding.hosted.waiting': 'Warten auf Bestätigung…',
-  'onboarding.hosted.signedIn': 'Angemeldet',
   'onboarding.hosted.expired': 'Der Code ist abgelaufen. Fordern Sie einen neuen an, um es erneut zu versuchen.',
-  // {error} is a technical message from the server, left untranslated.
-  'onboarding.hosted.unreachable': 'Der Anmeldeserver war nicht erreichbar — {error}',
   'onboarding.hosted.newCode': 'Neuen Code anfordern',
   'onboarding.hosted.tabOpened': 'Gerade wurde ein Tab geöffnet — melden Sie sich dort an und geben Sie diesen Code ein.',
   'onboarding.hosted.openAgain': 'Tab erneut öffnen',

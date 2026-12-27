@@ -34,8 +34,11 @@ export const panel: { readonly [K in keyof typeof en]: string } = {
 
   // Paused because the hosted sign-in expired.
   'panel.signIn.title': 'Anmeldung nötig',
-  'panel.signIn.body': 'Ihre Sitzung ist abgelaufen. Die Ausführung ist bei Schritt {n} pausiert und geht weiter, sobald Sie sich erneut anmelden.',
-  'panel.signIn.button': 'Anmelden',
+  'panel.signIn.body': 'Credits gehören zu Ihrem Konto. Melden Sie sich an und setzen Sie die Ausführung dann fort.',
+  'panel.signIn.ownKey': 'Die erste Ausführung mit Ihrem eigenen Schlüssel ist kostenlos, weitere brauchen eine Lizenz. Melden Sie sich an, damit wir das prüfen können. Ihren Schlüssel sehen wir nie.',
+  'panel.signIn.done': 'Sie sind angemeldet',
+  'panel.key.title': 'Prüfen Sie Ihren API-Schlüssel',
+  'panel.key.body': 'Ihr Schlüssel fehlt, oder Ihr Anbieter hat ihn abgelehnt. Korrigieren Sie ihn unter <link>Einstellungen › Schlüssel</link> und setzen Sie dann fort.',
 
   // General conversation: header lines.
   'panel.general.title': 'Allgemein',
@@ -95,10 +98,16 @@ export const panel: { readonly [K in keyof typeof en]: string } = {
 
   // Out of hosted credits. {credits} and {price} are filled in.
   'panel.credits.title': 'Ihre Credits sind aufgebraucht',
-  'panel.credits.body': 'Diese Ausführung wurde bei Schritt {n} gestoppt. Nichts ging verloren — sie geht dort weiter, sobald Sie aufladen.',
-  'panel.credits.topUp': 'Aufladen — {credits} für {price}',
-  'panel.credits.upgrade': 'Auf Pro upgraden — {credits}/Monat',
-  'panel.credits.ownKey': 'Oder <b>nutzen Sie Ihren eigenen API-Schlüssel</b> und arbeiten Sie ohne Credits.',
+  'panel.credits.body': 'Diese Ausführung wurde bei Schritt {n} gestoppt. Nichts ging verloren — Sie können sie dort fortsetzen, sobald Sie Credits haben.',
+  'panel.credits.notStarted': 'Diese Ausführung hat noch nicht begonnen. Sie können sie fortsetzen, sobald Sie bezahlt haben.',
+  'panel.credits.ownKey': 'Oder <link>nutzen Sie Ihren eigenen API-Schlüssel</link>. Die erste Ausführung ist kostenlos, danach brauchen Sie eine einmalig bezahlte Lizenz.',
+  'panel.credits.readyTitle': 'Bereit zum Fortsetzen',
+  'panel.credits.ready': 'Sie haben {credits}.',
+  'panel.credits.readyKey': 'Diese Ausführung läuft mit Ihrem eigenen Schlüssel weiter.',
+  'panel.licence.title': 'Ihre kostenlose Ausführung ist verbraucht',
+  'panel.licence.body': 'Für weitere Ausführungen mit Ihrem eigenen Schlüssel brauchen Sie eine Lizenz. Sie zahlen einmal, und Ihr Anbieter berechnet Ihnen weiterhin das Modell.',
+  'panel.licence.waiting': 'Diese Ausführung wurde bei Schritt {n} gestoppt. Sie können sie dort fortsetzen, sobald Sie bezahlt haben.',
+  'panel.licence.readyCredits': 'Diese Ausführung läuft mit Credits weiter.',
 
   // An automation run that finished.
   'panel.complete.notSaved': 'Die Automatisierung ist noch nicht gespeichert. Gehen Sie zurück zum Tab Neue Automatisierung und klicken Sie auf Speichern.',

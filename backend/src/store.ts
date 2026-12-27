@@ -51,17 +51,20 @@ export interface Store {
    * Charge a call that has already happened. Always succeeds and may take the
    * balance below zero: the provider has billed us, so the cost is recorded,
    * not dropped. The proxy refuses the next call while the balance is <= 0,
-   * and the next top-up pays the difference. Returns the new balance.
+   * and the next top-up pays the difference. Returns the new balance, or null
+   * when the account has been deleted in the meantime: nothing is recorded then.
    */
-  charge(userId: string, costMc: number): Promise<number>;
+  charge(userId: string, costMc: number): Promise<number | null>;
   /**
    * Add purchased credits. Idempotent per payment reference: a webhook that is
    * delivered twice credits once (applied=false on the repeat). A refund is a
    * negative amount under its own reference, and may take the balance below zero.
+   * Throws for an account that isn't there, and records nothing.
    */
   topUp(userId: string, amountMc: number, reference: string, paidMinor?: number): Promise<TopUpResult>;
   getPayment(reference: string): Promise<PaymentRow | null>;
-  /** Idempotent per payment reference, so a replay can't undo a refund. */
+  /** Idempotent per payment reference, so a replay can't undo a refund. Throws
+   *  for an account that isn't there, like topUp. */
   grantLicence(userId: string, reference: string, paidMinor?: number): Promise<{ applied: boolean }>;
   /** Clears the licence only if `reference` is the payment that bought it. */
   revokeLicence(userId: string, reference: string): Promise<void>;
@@ -70,7 +73,15 @@ export interface Store {
   addLedger(row: LedgerRow): Promise<void>;
   createRefreshToken(userId: string, tokenHash: string, ttlMs: number): Promise<RefreshRow>;
   consumeRefreshToken(tokenHash: string): Promise<RefreshRow | null>;
+  /**
+   * Erases the account and every record that names it: sign-in codes, sessions,
+   * payments, the ledger. Credits and licence go with it. Safe to repeat, and
+   * nothing above brings a deleted account back.
+   */
+  deleteUser(userId: string): Promise<void>;
 }
+
+export const noAccount = (): Error => new Error('no such account');
 
 export interface MemoryStoreOptions {
   /** Free credits for a new account, in millicredits. */
@@ -156,17 +167,18 @@ export class MemoryStore implements Store {
     if (row) row.plan = plan;
   }
 
-  async charge(userId: string, costMc: number): Promise<number> {
+  async charge(userId: string, costMc: number): Promise<number | null> {
     if (!Number.isInteger(costMc) || costMc < 0) throw new Error(`invalid charge ${costMc}`);
-    const row = this.balances.get(userId) ?? { userId, balanceMc: 0, plan: 'trial' };
+    const row = this.balances.get(userId);
+    if (!row) return null;
     row.balanceMc -= costMc;
-    this.balances.set(userId, row);
     return row.balanceMc;
   }
 
   async topUp(userId: string, amountMc: number, reference: string, paidMinor?: number): Promise<TopUpResult> {
     if (!Number.isInteger(amountMc)) throw new Error(`invalid top-up ${amountMc}`);
-    const row = this.balances.get(userId) ?? { userId, balanceMc: 0, plan: 'trial' };
+    const row = this.balances.get(userId);
+    if (!row) throw noAccount();
     // Check and record the reference in the same step as the credit.
     if (this.payments.has(reference)) return { balanceMc: row.balanceMc, applied: false };
     this.payments.set(reference, {
@@ -174,7 +186,6 @@ export class MemoryStore implements Store {
       ...(paidMinor === undefined ? {} : { paidMinor }),
     });
     row.balanceMc += amountMc;
-    this.balances.set(userId, row);
     this.ledger.push({
       userId, ts: Date.now(), model: `topup:${reference}`,
       promptTokens: 0, cachedTokens: 0, completionTokens: 0, costMc: -amountMc,
@@ -187,6 +198,7 @@ export class MemoryStore implements Store {
   }
 
   async grantLicence(userId: string, reference: string, paidMinor?: number): Promise<{ applied: boolean }> {
+    if (!this.users.has(userId)) throw noAccount();
     if (this.payments.has(reference)) return { applied: false };
     const now = Date.now();
     this.payments.set(reference, {
@@ -227,6 +239,17 @@ export class MemoryStore implements Store {
     const row = this.refresh.get(tokenHash) ?? null;
     if (row) this.refresh.delete(tokenHash);
     return row && row.expiresAt > Date.now() ? row : null;
+  }
+
+  async deleteUser(userId: string): Promise<void> {
+    for (const rows of [this.deviceCodes, this.refresh, this.payments] as Map<string, { userId: string | null }>[]) {
+      for (const [id, row] of rows) if (row.userId === userId) rows.delete(id);
+    }
+    this.ledger = this.ledger.filter((row) => row.userId !== userId);
+    this.licences.delete(userId);
+    this.freeRunsUsed.delete(userId);
+    this.balances.delete(userId);
+    this.users.delete(userId);
   }
 
   // Test introspection (not part of the interface contract).

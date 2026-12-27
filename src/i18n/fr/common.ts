@@ -38,7 +38,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'credits.estimateAbout': 'environ {n} tâches de plus comme les vôtres',
   'credits.estimateRoughly': 'à peu près {n} tâches de plus comme les vôtres',
   'credits.headline': '{remaining} sur {allowance} crédits',
-  'credits.low': 'presque épuisés — rechargez ou changez d’offre',
+  'credits.low': 'bientôt épuisés',
+  'credits.none': 'épuisés',
 
   // How a run ended, in the run history.
   'outcome.completed': 'Terminée',
@@ -52,6 +53,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'outcome.detached': 'En pause, onglet détaché',
   'outcome.credits': 'En pause, crédits épuisés',
   'outcome.auth': 'En pause, connexion requise',
+  'outcome.key': 'En pause, problème de clé',
+  'outcome.licence': 'En pause, licence requise',
   'outcome.input': 'Attend votre réponse',
   'outcome.blocked': 'Bloquée, accès au site requis',
   'outcome.starting': 'Démarrage',
@@ -230,6 +233,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.approvalFirst': 'Répondez d’abord à la demande d’approbation',
   'error.answerFirst': 'Répondez à la question pour continuer',
   'error.limitReached': 'Cette conversation a atteint sa limite de tokens. Démarrez-en une nouvelle pour continuer.',
+  'error.serverUnreachable': 'Notre serveur n’a pas répondu. Vérifiez votre connexion et réessayez.',
+  'error.deleteSignIn': 'Votre connexion a expiré. Reconnectez-vous, puis supprimez votre compte.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
   'error.keyNotWired': 'La vérification pour {provider} n’est pas encore disponible.',

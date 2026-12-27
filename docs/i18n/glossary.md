@@ -100,6 +100,7 @@ rephrase the sentence, don't swap the term.
 | schedule / scheduled | pianificazione / pianificato | planification / planifié | programación / programado | Zeitplan / geplant | agendamento / agendado |
 | missed run | esecuzione saltata | exécution manquée | ejecución perdida | verpasste Ausführung | execução falhada |
 | credits | crediti | crédits | créditos | Credits | créditos |
+| licence (one payment, lifetime) | licenza (a vita) | licence (à vie) | licencia (de por vida) | Lizenz (unbefristet) | licença (vitalícia) |
 | your own key | la tua chiave | votre propre clé | tu propia clave | Ihr eigener Schlüssel | a sua própria chave |
 | tokens | token | tokens | tokens | Token | tokens |
 | screenshot | screenshot | capture d'écran | captura de pantalla | Screenshot | captura de ecrã |

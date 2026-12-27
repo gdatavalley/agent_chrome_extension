@@ -169,6 +169,27 @@ describe('purchases', () => {
   });
 });
 
+describe('after the account is deleted', () => {
+  it('sells it nothing more', async () => {
+    const { checkout, store, user } = await setup();
+    await store.deleteUser(user.id);
+    expect((await checkout({ product: 'credits' })).status).toBe(401);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('a late payment or refund does not bring it back', async () => {
+    const { deliver, store, user } = await setup();
+    await deliver(purchase(user.id));
+    await store.deleteUser(user.id);
+    expect((await deliver(purchase(user.id))).status).toBe(200);
+    expect((await deliver(purchase(user.id, 'pri_licence', 1, 'txn_2'))).status).toBe(200);
+    expect((await deliver(adjustment({}))).status).toBe(503); // could still be out of order
+    expect(await store.getUser(user.id)).toBeNull();
+    expect(await store.getPayment('txn_1')).toBeNull();
+    expect(store.ledgerRows).toEqual([]);
+  });
+});
+
 describe('refunds and chargebacks', () => {
   it('a full refund takes the credits back once, below zero if they were spent', async () => {
     const { deliver, user, account, store } = await setup();
