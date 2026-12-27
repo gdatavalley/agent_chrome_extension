@@ -22,7 +22,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   // Step 2: hosted credits or your own key.
   'onboarding.provider.title': '¿De dónde debe sacar el agente su inteligencia?',
   'onboarding.provider.hosted': 'Nos encargamos nosotros',
-  'onboarding.provider.hostedBody': 'Nada que configurar. Tus automatizaciones y los datos recopilados se quedan en tu ordenador. Para hacer una tarea, el agente envía la página en la que trabaja a nuestros proveedores, a través de nuestros servidores. No la guardamos y nuestros proveedores no entrenan con ella.',
+  'onboarding.provider.hostedBody': 'Nada que configurar. Tus automatizaciones y los datos recopilados se quedan en tu ordenador. Para hacer una tarea, el agente envía la página en la que trabaja a nuestros proveedores, a través de nuestros servidores. No la guardamos. Nuestros proveedores no entrenan con ella y pueden guardarla hasta 30 días para detectar abusos.',
   // <b>…</b> is the clickable part.
   'onboarding.provider.byok': '¿Ya tienes una clave de API? <b>Usa tu propia clave</b> — la primera ejecución es gratis; después, la licencia de por vida cuesta {price}, una sola vez. Tus páginas van directamente a tu proveedor, sin pasar por nosotros.',
   'onboarding.continue': 'Continuar',
@@ -47,7 +47,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.key.geminiTitle': 'Las claves gratuitas de Gemini no son privadas',
   'onboarding.key.geminiBody': 'En el nivel gratuito de Google, el contenido de las páginas que lee el agente puede usarse para entrenar los modelos de Google, y pueden leerlo revisores. Usa un proyecto con la facturación habilitada.',
   'onboarding.key.storedTitle': 'Dónde se guarda',
-  'onboarding.key.storedBody': 'Cifrada en este ordenador con Web Crypto y nunca se envía a ningún sitio salvo al proveedor que hayas elegido. Si borras los datos del navegador, se elimina.',
+  'onboarding.key.storedBody': 'Cifrada en este ordenador y enviada solo al proveedor que hayas elegido, nunca a nosotros. Se borra si la eliminas en Ajustes o si quitas la extensión.',
 
   // Step 4: the two things Chrome asks about.
   'onboarding.permissions.title': 'Dos cosas que Chrome te va a preguntar',

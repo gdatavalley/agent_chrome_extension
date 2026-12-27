@@ -1,8 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
-  costLabel, outcomeLabel, stepsLabel, stepStats, summarizeRuns, formatCredits, formatTokens, formatUsd,
+  costLabel, modelDetails, outcomeLabel, stepsLabel, stepStats, summarizeRuns, formatCredits, formatTokens, formatUsd,
 } from '../src/shared/run-stats';
 import type { Gate, Run, Step } from '../src/shared/types';
+import { LANGS, useDictionary } from '../src/i18n/core';
+import { DICTIONARIES } from '../src/i18n/all';
+import { en } from '../src/i18n/en';
 
 function run(over: Partial<Run>): Run {
   return {
@@ -32,6 +35,41 @@ describe('outcomeLabel', () => {
     expect(outcomeLabel(run({ state: 'paused:auth', error: 'not signed in' }))).toBe('Paused, sign-in needed');
     expect(outcomeLabel(run({ state: 'paused:auth', error: 'key: no API key stored' }))).toBe('Paused, key problem');
     expect(outcomeLabel(run({ state: 'queued', error: 'no-access:https://acme.com/*' }))).toBe('Blocked, needs site access');
+  });
+});
+
+describe('modelDetails (never names the model behind credits)', () => {
+  const shown = (over: Partial<Run>) => {
+    const { model, text } = modelDetails(run(over));
+    return `${model ?? ''}${text}`;
+  };
+
+  it('a credits run shows only the billing, even with a model recorded', () => {
+    expect(modelDetails(run({ billing: 'hosted', model: 'gpt-5.6-luna', effort: 'low' }))).toEqual({ text: 'hosted credits' });
+    expect(modelDetails(run({ billing: 'hosted' }))).toEqual({ text: 'hosted credits' });
+  });
+
+  it('a run recorded before billing was stored counts as credits if it spent any', () => {
+    expect(modelDetails(run({ billing: undefined, creditsUsed: 3, model: 'gpt-5.6-luna' }))).toEqual({ text: 'hosted credits' });
+    expect(modelDetails(run({ billing: undefined, creditsUsed: 0, model: 'gpt-5.6-luna' }))).toEqual({ text: 'Not recorded' });
+  });
+
+  it('an own-key run names its model and effort, the user chose them', () => {
+    expect(modelDetails(run({ billing: 'byok', model: 'gpt-5-mini', effort: 'low' })))
+      .toEqual({ model: 'gpt-5-mini', text: ', effort low, your own key' });
+    expect(shown({ billing: 'byok', model: 'gpt-5-mini', effort: 'off' })).toBe('gpt-5-mini, your own key');
+    expect(shown({ billing: 'mock', model: 'mock-1', effort: 'medium' })).toBe('mock-1, effort medium, mock provider');
+    expect(shown({ billing: 'byok', model: undefined })).toBe('Not recorded');
+  });
+
+  it('in every language, a credits run shows no model id', () => {
+    for (const lang of LANGS) {
+      useDictionary(lang, DICTIONARIES[lang]);
+      const { model, text } = modelDetails(run({ billing: 'hosted', model: 'gpt-5.6-luna', effort: 'high' }));
+      expect(model).toBeUndefined();
+      expect(text).toBe(DICTIONARIES[lang]['tasks.run.hosted']);
+    }
+    useDictionary('en', en);
   });
 });
 

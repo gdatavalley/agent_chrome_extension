@@ -22,7 +22,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   // Step 2: hosted credits or your own key.
   'onboarding.provider.title': 'Comment l’agent doit-il obtenir son intelligence ?',
   'onboarding.provider.hosted': 'Nous nous en occupons',
-  'onboarding.provider.hostedBody': 'Rien à configurer. Vos automatisations et les données collectées restent sur votre ordinateur. Pour accomplir une tâche, l’agent envoie la page sur laquelle il travaille à nos fournisseurs, en passant par nos serveurs. Nous ne la conservons pas, et nos fournisseurs ne l’utilisent pas pour entraîner leurs modèles.',
+  'onboarding.provider.hostedBody': 'Rien à configurer. Vos automatisations et les données collectées restent sur votre ordinateur. Pour accomplir une tâche, l’agent envoie la page sur laquelle il travaille à nos fournisseurs, en passant par nos serveurs. Nous ne la conservons pas. Nos fournisseurs ne l’utilisent pas pour entraîner leurs modèles et peuvent la conserver jusqu’à 30 jours pour détecter les abus.',
   // <b>…</b> is the clickable part.
   'onboarding.provider.byok': 'Vous avez déjà une clé API ? <b>Utilisez plutôt votre propre clé</b> — la première exécution est gratuite, puis la licence à vie coûte {price}, une seule fois. Vos pages vont directement à votre fournisseur, sans passer par nous.',
   'onboarding.continue': 'Continuer',
@@ -47,7 +47,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.key.geminiTitle': 'Les clés Gemini gratuites ne sont pas privées',
   'onboarding.key.geminiBody': 'Avec l’offre gratuite de Google, le contenu des pages lu par l’agent peut servir à entraîner les modèles de Google, et des réviseurs peuvent le lire. Utilisez un projet avec facturation activée.',
   'onboarding.key.storedTitle': 'Où elle est stockée',
-  'onboarding.key.storedBody': 'Chiffrée sur cette machine avec Web Crypto et jamais envoyée ailleurs qu’au fournisseur choisi. Effacer les données du navigateur la supprime.',
+  'onboarding.key.storedBody': 'Chiffrée sur cet ordinateur et envoyée uniquement au fournisseur choisi, jamais à nous. Supprimer la clé dans les Paramètres, ou désinstaller l’extension, l’efface.',
 
   // Step 4: the two things Chrome asks about.
   'onboarding.permissions.title': 'Deux choses que Chrome va vous demander',

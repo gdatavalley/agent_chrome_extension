@@ -18,7 +18,7 @@ export const options = {
   'options.toggleAria': '{label} — {value}',
 
   // Runs: every run and conversation. The filter buttons are lower case.
-  'options.runs.intro': 'Every automation run and conversation. Select one to read its steps. Re-running an automation lives in the Tasks tab.',
+  'options.runs.intro': 'Every automation run and conversation. Select one to read its steps. To run an automation again, go to General and automations.',
   'options.runs.filter.all': 'all',
   'options.runs.filter.complete': 'complete',
   'options.runs.filter.stopped': 'stopped',
@@ -35,7 +35,7 @@ export const options = {
   'options.guardrails.readOnly': 'Read only',
   'options.guardrails.maxSteps': 'Max steps',
   'options.guardrails.newTabs': 'New tabs',
-  'options.guardrails.offOrigin': 'Navigate off-origin',
+  'options.guardrails.offOrigin': 'Other sites',
   'options.guardrails.iframes': 'Enter iframes',
   'options.guardrails.limit': 'Conversation limit',
   'options.guardrails.limitNote': 'A General conversation is archived once it has used this many tokens, and you start a new one. Each step resends the conversation so far, so a long one costs more per step.',
@@ -45,10 +45,10 @@ export const options = {
   'options.sites.empty': 'Nothing granted yet. The agent asks per site, the first time it needs one.',
   'options.sites.revoke': 'Revoke',
   // {list} is the provider hosts, e.g. "api.openai.com".
-  'options.sites.providers': 'Model provider access ({list}) is how your key reaches the API. It’s managed in Keys, and the agent never browses it.',
+  'options.sites.providers': 'Access to {list} is how your key reaches your provider. It’s managed in Keys, and the agent never opens these sites.',
 
   // Keys: your own provider keys.
-  'options.keys.intro': 'Stored keys are never shown back. To rotate, add the new key and delete the old one.',
+  'options.keys.intro': 'Saved keys are never shown again. To replace a key, add the new one, then delete the old one.',
   'options.keys.verified': 'verified {date}',
   'options.keys.unverified': 'unverified',
   'options.keys.testing': 'Testing…',
@@ -59,29 +59,29 @@ export const options = {
   'options.keys.keyAria': 'OpenAI API key',
   'options.keys.verifying': 'Verifying…',
   'options.keys.add': 'Add',
-  'options.keys.addNote': 'The key is verified with a real one-token call before it’s stored, encrypted on this machine with Web Crypto. Adding the first key switches the agent to your own key. Gemini keys aren’t wired up yet.',
+  'options.keys.addNote': 'Before it’s saved, the key is checked with a tiny request to your provider. It’s stored encrypted on this computer and never shown again. Adding your first key switches the agent to your own key.',
   // Followed by the mode drop-down.
   'options.keys.mode': 'Mode:',
-  'options.keys.modeAria': 'LLM mode',
+  'options.keys.modeAria': 'Billing mode',
   'options.keys.modeMock': 'mock (dev, no key)',
   'options.keys.modeByok': 'your own key',
   'options.keys.modeHosted': 'hosted credits',
 
   // Models: model id, reasoning effort and prices.
   'options.models.needsKey': 'Add your OpenAI key in <link>Keys</link> first. Then you can choose the model and see its prices here.',
-  'options.models.intro': 'One model serves every escalation tier. Set an id your provider account can reach — a key that tests as rejected is usually a model id the account can’t use.',
+  'options.models.intro': 'The agent uses this model for every step. Choose one your provider account can use. If your key fails its test, the model is often the reason.',
   'options.models.model': 'Model',
   'options.models.modelAria': 'Model id',
   'options.models.effort': 'Reasoning effort',
   'options.models.effortLow': 'low',
   'options.models.effortMedium': 'medium',
   'options.models.effortHigh': 'high',
-  'options.models.effortOff': 'off — don’t send',
+  'options.models.effortOff': 'off',
   'options.models.input': 'Input / 1M',
   'options.models.cachedInput': 'Cached input / 1M',
   'options.models.output': 'Output / 1M',
-  // <m>…</m> is the option name in monospace: the first word of effortOff.
-  'options.models.costNote': 'Output costs about 6x input and reasoning tokens bill as output, so anything above low multiplies what a run spends. Pick <m>off</m> for models that reject the parameter.',
+  // <m>…</m> is the option name in monospace: the text of effortOff.
+  'options.models.costNote': 'Thinking is billed as output, which costs several times more than input, so a higher effort makes every run cost more. Choose <m>off</m> if your model doesn’t accept an effort setting.',
 
   // Your data: what the agent remembers about pages.
   'options.data.intro': 'The agent remembers the shape of pages it has used, so it works faster next time. This stays on your machine.',
@@ -99,7 +99,7 @@ export const options = {
   'options.data.telemetry': 'Share anonymous usage stats — run counts and credit totals, never page content, instructions, or URLs.',
 
   // Spending: what runs cost, per billing mode.
-  'options.spending.byokIntro': 'Your key, your bill with the provider. No cap from us, so no bar.',
+  'options.spending.byokIntro': 'You pay your provider directly for what the agent uses. We set no limit here, so set one with your provider.',
   'options.spending.tokensThisMonth': 'Tokens this month',
   'options.spending.estimatedCost': 'Estimated cost',
   'options.spending.byokNote': 'Estimated from the token counts your provider returns, priced with the rates in Models. Your provider’s own dashboard is the authority.',

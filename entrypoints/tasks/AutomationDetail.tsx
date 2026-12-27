@@ -16,7 +16,8 @@ import { send } from '../../src/shared/messages';
 import { displayOrigin } from '../../src/shared/origins';
 import { latestPath } from '../../src/memory/paths';
 import {
-  costLabel, formatCredits, formatTokens, formatUsd, isLive, outcomeLabel, stepsLabel, stepStats, summarizeRuns, wasReplayed,
+  costLabel, formatCredits, formatTokens, formatUsd, isLive, modelDetails, outcomeLabel, stepsLabel, stepStats, summarizeRuns,
+  wasReplayed,
 } from '../../src/shared/run-stats';
 import type { AuditEvent, Run, Step, Task } from '../../src/shared/types';
 import { formatNumber, t, tn } from '../../src/i18n/core';
@@ -457,22 +458,13 @@ function firstOf(steps: Step[], verb: string, count: number): string {
   return `${formatNumber(count)}${where}${why}`;
 }
 
-const EFFORT_KEYS = { low: 'options.models.effortLow', medium: 'options.models.effortMedium', high: 'options.models.effortHigh' } as const;
-
-function effortText(effort: string): string {
-  return effort in EFFORT_KEYS ? t(EFFORT_KEYS[effort as keyof typeof EFFORT_KEYS]) : effort;
-}
-
 function modelText(run: Run): React.ReactNode {
-  if (!run.model) return t('tasks.run.notRecorded');
-  const billing = run.billing === 'byok' ? t('tasks.run.byok')
-    : run.billing === 'hosted' ? t('tasks.run.hosted')
-      : run.billing === 'mock' ? t('tasks.run.mock') : '';
+  const { model, text } = modelDetails(run);
+  if (!model) return text;
   return (
     <>
-      <span className="mono" style={{ fontSize: 12 }}>{run.model}</span>
-      {run.effort && run.effort !== 'off' ? `, ${t('tasks.run.effort', { effort: effortText(run.effort) })}` : ''}
-      {billing ? `, ${billing}` : ''}
+      <span className="mono" style={{ fontSize: 12 }}>{model}</span>
+      {text}
     </>
   );
 }

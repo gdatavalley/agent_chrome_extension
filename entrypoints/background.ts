@@ -357,7 +357,7 @@ function providerMessage(body: string): string {
 
 // The real one-token round trip (§10.5). Assumes host access is already held.
 async function pingProvider(provider: LLMProviderId, key: string, url: string): Promise<void> {
-  if (provider !== 'openai') throw new UserError(msg('error.keyNotWired', { provider }));
+  if (provider !== 'openai') throw new UserError(msg('error.providerUnsupported', { provider }));
 
   // Model id comes from config, never a literal (§7.6) — a deprecated or
   // unavailable model must be fixable in Settings, not in a Web Store review.

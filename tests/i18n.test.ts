@@ -1,6 +1,8 @@
 // The dictionaries and the helpers that read them. The completeness checks
 // run over every language, so a translation that drops a key, a {placeholder}
 // or a <tag> fails here before anyone sees a raw key on screen.
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DICTIONARIES } from '../src/i18n/all';
 import { en } from '../src/i18n/en';
@@ -12,6 +14,7 @@ import { missedReasonText, noteText, targetText, verbText } from '../src/i18n/lo
 import { csvCell, csvDelimiter, toCsv } from '../src/collect/export';
 
 const KEYS = Object.keys(en) as Key[];
+const fromRoot = (path: string) => fileURLToPath(new URL(`../${path}`, import.meta.url));
 
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 const tags = (s: string) => [...s.matchAll(/<\/?(\w+)>/g)].map((m) => m[0]).sort();
@@ -59,6 +62,55 @@ describe('every language', () => {
     const ones = KEYS.filter((k) => k.endsWith('_one'));
     const others = KEYS.filter((k) => k.endsWith('_other'));
     expect(ones.map((k) => k.slice(0, -4)).sort()).toEqual(others.map((k) => k.slice(0, -6)).sort());
+  });
+});
+
+// Readable text never names the company behind our credits (PROJECT.md rule
+// 13). The own-key screens do name providers, because there the user picks one
+// and pastes its key. Anywhere else, say "our providers" or use {provider}.
+describe('provider names only where the user picks a provider', () => {
+  const PROVIDER = /\b(openai|anthropic|claude|gemini|openrouter|opencode)\b/i;
+  const MODEL_ID = /\b(gpt|claude|gemini)-/i;
+  const OWN_KEY = ['options.keys.', 'options.models.', 'onboarding.key.'];
+  const ownKey = (k: string) => OWN_KEY.some((area) => k.startsWith(area));
+
+  for (const lang of LANGS) {
+    const dict = DICTIONARIES[lang] as Record<string, string>;
+
+    it(`${lang} names a provider only on the own-key screens`, () => {
+      expect(KEYS.filter((k) => !ownKey(k) && (PROVIDER.test(dict[k]!) || MODEL_ID.test(dict[k]!)))).toEqual([]);
+    });
+
+    it(`${lang} has no gpt- model id in any text`, () => {
+      expect(KEYS.filter((k) => /\bgpt-/i.test(dict[k]!))).toEqual([]);
+    });
+  }
+
+  it('the store texts and our sign-in and payment pages name no provider', () => {
+    const files = [
+      ...readdirSync(fromRoot('public/_locales')).map((lang) => `public/_locales/${lang}/messages.json`),
+      ...readdirSync(fromRoot('backend/hosting')).map((name) => `backend/hosting/${name}`),
+    ];
+    expect(files.length).toBeGreaterThan(6);
+    const named = files.filter((f) => {
+      const text = readFileSync(fromRoot(f), 'utf8');
+      return PROVIDER.test(text) || MODEL_ID.test(text);
+    });
+    expect(named).toEqual([]);
+  });
+});
+
+// Every text is for the person using the product: no notes about what is or
+// isn't built yet, and no words from the code. Texts that only dev builds
+// show (the mock provider) are exempt.
+describe('texts are written for users', () => {
+  const MARKERS = /\b(TODO|FIXME|TBD)\b/; // case-sensitive: Spanish "todo" is a word
+  const CODE_WORDS = /wired up|eingebunden|Web Crypto|\bLLM\b|one-token|re-observ|escalation|off-origin|never-touch|confirm gate/i;
+
+  it.each(LANGS)('%s has no developer notes or code words', (lang) => {
+    const dict = DICTIONARIES[lang] as Record<string, string>;
+    const bad = KEYS.filter((k) => !/mock/i.test(k) && (MARKERS.test(dict[k]!) || CODE_WORDS.test(dict[k]!)));
+    expect(bad).toEqual([]);
   });
 });
 

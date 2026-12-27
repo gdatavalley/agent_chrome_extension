@@ -37,7 +37,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.guardrails.readOnly': 'Sola lettura',
   'options.guardrails.maxSteps': 'Max passaggi',
   'options.guardrails.newTabs': 'Nuove schede',
-  'options.guardrails.offOrigin': 'Navigazione verso altre origini',
+  'options.guardrails.offOrigin': 'Altri siti',
   'options.guardrails.iframes': 'Accesso agli iframe',
   'options.guardrails.limit': 'Limite per conversazione',
   'options.guardrails.limitNote': 'Una conversazione di Generale viene archiviata quando ha usato questo numero di token, e ne inizi una nuova. Ogni passaggio invia di nuovo tutta la conversazione, quindi una conversazione lunga costa di più a ogni passaggio.',
@@ -47,7 +47,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.sites.empty': 'Ancora nessun sito concesso. L’agente chiede per ogni sito, la prima volta che gli serve.',
   'options.sites.revoke': 'Revoca',
   // {list} is the provider hosts, e.g. "api.openai.com".
-  'options.sites.providers': 'L’accesso ai provider dei modelli ({list}) è il modo in cui la tua chiave raggiunge l’API. Si gestisce in Chiavi e l’agente non ci naviga mai.',
+  'options.sites.providers': 'L’accesso a {list} permette alla tua chiave di raggiungere il provider. Si gestisce in Chiavi e l’agente non apre mai questi siti.',
 
   // Keys: your own provider keys.
   'options.keys.intro': 'Le chiavi salvate non vengono mai mostrate di nuovo. Per sostituirne una, aggiungi la nuova chiave ed elimina la vecchia.',
@@ -61,29 +61,29 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.keys.keyAria': 'Chiave API OpenAI',
   'options.keys.verifying': 'Verifica in corso…',
   'options.keys.add': 'Aggiungi',
-  'options.keys.addNote': 'Prima di essere salvata, la chiave viene verificata con una vera chiamata da un token, poi viene cifrata su questo computer con Web Crypto. Aggiungendo la prima chiave, l’agente passa alla tua chiave. Le chiavi Gemini non sono ancora supportate.',
+  'options.keys.addNote': 'Prima di salvarla, la chiave viene verificata con una piccola richiesta al tuo provider. Viene conservata cifrata su questo computer e non viene più mostrata. Aggiungendo la prima chiave, l’agente passa alla tua chiave.',
   // Followed by the mode drop-down.
   'options.keys.mode': 'Modalità:',
-  'options.keys.modeAria': 'Modalità LLM',
+  'options.keys.modeAria': 'Modalità di pagamento',
   'options.keys.modeMock': 'mock (sviluppo, senza chiave)',
   'options.keys.modeByok': 'la tua chiave',
   'options.keys.modeHosted': 'crediti del servizio',
 
   // Models: model id, reasoning effort and prices.
   'options.models.needsKey': 'Prima aggiungi la tua chiave OpenAI in <link>Chiavi</link>. Poi qui potrai scegliere il modello e vederne i prezzi.',
-  'options.models.intro': 'Un solo modello serve tutti i livelli di escalation. Imposta un id accessibile al tuo account del provider — se una chiave risulta rifiutata, di solito è perché l’account non può usare quell’id di modello.',
+  'options.models.intro': 'L’agente usa questo modello per ogni passaggio. Scegline uno che il tuo account del provider può usare. Se la chiave non supera la verifica, spesso dipende dal modello.',
   'options.models.model': 'Modello',
   'options.models.modelAria': 'Id del modello',
   'options.models.effort': 'Livello di ragionamento',
   'options.models.effortLow': 'basso',
   'options.models.effortMedium': 'medio',
   'options.models.effortHigh': 'alto',
-  'options.models.effortOff': 'disattivato — non inviare',
+  'options.models.effortOff': 'disattivato',
   'options.models.input': 'Input / 1M',
   'options.models.cachedInput': 'Input in cache / 1M',
   'options.models.output': 'Output / 1M',
-  // <m>…</m> is the option name in monospace: the first word of effortOff.
-  'options.models.costNote': 'L’output costa circa 6 volte l’input e i token di ragionamento si pagano come output, quindi qualsiasi livello sopra basso moltiplica la spesa di un’esecuzione. Scegli <m>disattivato</m> per i modelli che rifiutano il parametro.',
+  // <m>…</m> is the option name in monospace: the text of effortOff.
+  'options.models.costNote': 'Il ragionamento si paga come output, che costa diverse volte più dell’input, quindi un livello più alto rende più cara ogni esecuzione. Scegli <m>disattivato</m> se il tuo modello non accetta questa impostazione.',
 
   // Your data: what the agent remembers about pages.
   'options.data.intro': 'L’agente ricorda la struttura delle pagine che ha usato, così la volta dopo lavora più in fretta. Tutto resta sul tuo computer.',
@@ -101,7 +101,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.data.telemetry': 'Condividi statistiche d’uso anonime — numero di esecuzioni e totali di crediti, mai contenuti delle pagine, istruzioni o URL.',
 
   // Spending: what runs cost, per billing mode.
-  'options.spending.byokIntro': 'La tua chiave, la tua fattura con il provider. Nessun tetto da parte nostra, quindi nessuna barra.',
+  'options.spending.byokIntro': 'Paghi direttamente il tuo provider per quello che l’agente usa. Qui non mettiamo limiti, quindi impostane uno presso il provider.',
   'options.spending.tokensThisMonth': 'Token questo mese',
   'options.spending.estimatedCost': 'Costo stimato',
   'options.spending.byokNote': 'Stimato dai conteggi di token restituiti dal provider, con le tariffe impostate in Modelli. Fa fede la dashboard del tuo provider.',

@@ -123,9 +123,9 @@ export const common = {
   'log.nothingChanged': 'nothing changed on the page',
   'log.replay_one': '{n} step from an earlier run',
   'log.replay_other': '{n} steps from an earlier run',
-  'log.notWhereItWas': '"{name}" is not where it was — re-observing',
-  'log.didNothing': '"{name}" did nothing this time — re-observing',
-  'log.menuNotEnough': 'the element menu was not enough',
+  'log.notWhereItWas': '"{name}" is not where it was — reading the page again',
+  'log.didNothing': '"{name}" did nothing this time — reading the page again',
+  'log.menuNotEnough': 'the page’s element list wasn’t enough',
   'log.items_one': '{n} item on this page',
   'log.items_other': '{n} items on this page',
   'log.noOtherList': 'No other list on this page fits the task.',
@@ -137,10 +137,10 @@ export const common = {
   'log.archived': 'Reached the {limit}-token limit. The last step finished first, so nothing was cut off halfway.',
 
   // Why a run stopped, written by code.
-  'stop.excluded': 'This site is excluded from model content (Settings → Guardrails).',
+  'stop.excluded': 'Pages on this site are never sent to a model, so the run stopped.',
   'stop.stepLimit': 'Stopped after {n} steps',
   'stop.creditCap': 'Hit the per-run credit cap.',
-  'stop.atGate': 'Stopped at a confirm gate.',
+  'stop.atGate': 'Stopped at a step that needed your approval.',
   'stop.setupCancelled': 'Column setup cancelled',
 
   // Results written by code (Collect data).
@@ -168,7 +168,7 @@ export const common = {
   'gate.detail.send': 'This will send, post or submit: {name}',
   'gate.detail.upload': 'This will upload a file: {name}',
   'gate.detail.overwrite': 'This will replace something that already exists: {name}',
-  'gate.detail.neverTouch': 'This element matches a never-touch pattern: {name}',
+  'gate.detail.neverTouch': 'This is something the agent never does on its own: {name}',
   'gate.detail.other': 'This will activate: {name}',
   'gate.approve.payment': 'Pay',
   'gate.approve.delete': 'Delete it',
@@ -248,7 +248,7 @@ export const common = {
   'error.deleteSignIn': 'Your sign-in has expired. Sign in again, then delete your account.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
-  'error.keyNotWired': "Verification for {provider} isn't wired up yet.",
+  'error.providerUnsupported': '{provider} keys can’t be used here. Choose another provider.',
   'error.keyRejected': 'The provider rejected that key. {detail}',
   'error.providerStatus': 'The provider answered {status}. {detail}',
   'error.modelRefused': 'The provider didn\'t accept model "{model}". Set one your account can reach in Settings → Models. {detail}',

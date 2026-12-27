@@ -125,9 +125,9 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'log.nothingChanged': 'nada mudou na página',
   'log.replay_one': '{n} passo de uma execução anterior',
   'log.replay_other': '{n} passos de uma execução anterior',
-  'log.notWhereItWas': '"{name}" já não está onde estava — a observar de novo',
-  'log.didNothing': '"{name}" não fez nada desta vez — a observar de novo',
-  'log.menuNotEnough': 'o menu de elementos não foi suficiente',
+  'log.notWhereItWas': '"{name}" já não está onde estava — a ler a página de novo',
+  'log.didNothing': '"{name}" não fez nada desta vez — a ler a página de novo',
+  'log.menuNotEnough': 'a lista de elementos da página não foi suficiente',
   'log.items_one': '{n} item nesta página',
   'log.items_other': '{n} itens nesta página',
   'log.noOtherList': 'Nenhuma outra lista nesta página serve para a tarefa.',
@@ -139,10 +139,10 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'log.archived': 'Atingido o limite de {limit} tokens. O último passo terminou primeiro, por isso nada ficou cortado a meio.',
 
   // Why a run stopped, written by code.
-  'stop.excluded': 'Este site está excluído do conteúdo enviado ao modelo (Definições → Limites de segurança).',
+  'stop.excluded': 'As páginas deste site nunca são enviadas a um modelo, por isso a execução parou.',
   'stop.stepLimit': 'Parado após {n} passos',
   'stop.creditCap': 'Atingido o limite de créditos por execução.',
-  'stop.atGate': 'Parado num pedido de confirmação.',
+  'stop.atGate': 'Parada num passo que precisava da sua aprovação.',
   'stop.setupCancelled': 'Configuração das colunas cancelada',
 
   // Results written by code (Collect data).
@@ -170,7 +170,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'gate.detail.send': 'Isto vai enviar, publicar ou submeter: {name}',
   'gate.detail.upload': 'Isto vai carregar um ficheiro: {name}',
   'gate.detail.overwrite': 'Isto vai substituir algo que já existe: {name}',
-  'gate.detail.neverTouch': 'Este elemento corresponde a um padrão a nunca tocar: {name}',
+  'gate.detail.neverTouch': 'Isto é algo que o agente nunca faz por iniciativa própria: {name}',
   'gate.detail.other': 'Isto vai ativar: {name}',
   'gate.approve.payment': 'Pagar',
   'gate.approve.delete': 'Eliminar',
@@ -250,7 +250,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.deleteSignIn': 'A sua sessão expirou. Inicie sessão de novo e elimine depois a conta.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
-  'error.keyNotWired': 'A verificação para {provider} ainda não está disponível.',
+  'error.providerUnsupported': 'As chaves de {provider} não podem ser usadas aqui. Escolha outro fornecedor.',
   'error.keyRejected': 'O fornecedor rejeitou essa chave. {detail}',
   'error.providerStatus': 'O fornecedor respondeu {status}. {detail}',
   'error.modelRefused': 'O fornecedor não aceitou o modelo "{model}". Defina um a que a sua conta tenha acesso em Definições → Modelos. {detail}',

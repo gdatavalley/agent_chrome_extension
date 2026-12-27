@@ -132,10 +132,10 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'log.archived': 'Raggiunto il limite di {limit} token. L’ultimo passaggio è stato completato prima, quindi nulla è rimasto a metà.',
 
   // Why a run stopped, written by code.
-  'stop.excluded': 'Questo sito è escluso dai contenuti inviati al modello (Impostazioni → Limiti di sicurezza).',
+  'stop.excluded': 'Le pagine di questo sito non vengono mai inviate a un modello, quindi l’esecuzione si è fermata.',
   'stop.stepLimit': 'Fermata dopo {n} passaggi',
   'stop.creditCap': 'Raggiunto il tetto di crediti per esecuzione.',
-  'stop.atGate': 'Fermata a una richiesta di conferma.',
+  'stop.atGate': 'Fermata a un passaggio che richiedeva la tua approvazione.',
   'stop.setupCancelled': 'Configurazione delle colonne annullata',
 
   // Results written by code (Collect data).
@@ -163,7 +163,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'gate.detail.send': 'Questa azione invierà, pubblicherà o trasmetterà: {name}',
   'gate.detail.upload': 'Questa azione caricherà un file: {name}',
   'gate.detail.overwrite': 'Questa azione sostituirà qualcosa che esiste già: {name}',
-  'gate.detail.neverTouch': 'Questo elemento corrisponde a uno schema da non toccare mai: {name}',
+  'gate.detail.neverTouch': 'Questa è un’azione che l’agente non fa mai da solo: {name}',
   'gate.detail.other': 'Questa azione attiverà: {name}',
   'gate.approve.payment': 'Paga',
   'gate.approve.delete': 'Elimina',
@@ -243,7 +243,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.deleteSignIn': 'L’accesso è scaduto. Accedi di nuovo, poi elimina l’account.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
-  'error.keyNotWired': 'La verifica per {provider} non è ancora disponibile.',
+  'error.providerUnsupported': 'Le chiavi {provider} non si possono usare qui. Scegli un altro provider.',
   'error.keyRejected': 'Il provider ha rifiutato la chiave. {detail}',
   'error.providerStatus': 'Il provider ha risposto {status}. {detail}',
   'error.modelRefused': 'Il provider non ha accettato il modello "{model}". Impostane uno accessibile al tuo account in Impostazioni → Modelli. {detail}',

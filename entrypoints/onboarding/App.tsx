@@ -170,8 +170,9 @@ function KeyEntry({ onDone }: { onDone: () => void }) {
       <div className="setting-row" style={{ borderTop: 'none' }}>
         <span>{t('onboarding.key.provider')}</span>
         <select className="input" style={{ width: 180 }} value={provider} onChange={(e) => setProvider(e.target.value as 'openai' | 'gemini')} aria-label={t('onboarding.key.provider')}>
+          {/* Only providers whose keys work are offered. Google returns with
+              its own address and the billing question (PROGRESS.md, work package D). */}
           <option value="openai">OpenAI</option>
-          <option value="gemini">Google Gemini</option>
         </select>
       </div>
       <div style={{ display: 'flex', gap: 8, margin: '12px 0 16px' }}>

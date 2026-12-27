@@ -3,14 +3,42 @@
 Status as of 27 December 2026: the Google Cloud backend is live with Paddle's
 sandbox, and the extension has its buying screens, on branch
 `google-cloud-backend` (not merged into main).
-Verification: `npm run compile` · `npm test` (384 unit tests, extension and
+Verification: `npm run compile` · `npm test` (407 unit tests, extension and
 backend together; 30 of them need the Firestore emulator and are skipped
 here) · `node scripts/run-e2e.mjs all` (14 scenarios, incl. the
 paid `real`) · `npm run release:check` (production build contents) ·
+`node scripts/prod-check.mjs` (the production build in Chrome) ·
 `cd backend && npx vitest run` (all 126 of the backend's; starts the emulator,
 which needs Java).
 
 ## Next up
+
+### The plan approved on 27 December
+
+Order: **C** (done) → **D step 1** (room for several providers, OpenAI still
+the only one) → **E** (key security; it must be done before a second provider
+goes live) → **D steps 2–5** (OpenRouter, OpenCode Zen, Google, Anthropic) →
+customer-ready leftovers (Sign out, the switches below, anything similar
+found on the way) → launch preparation.
+
+How the work runs, as agreed with the user:
+- **Without asking:** code, tests, copy fixes that follow the rule "every text
+  is for the final user" (PROJECT.md rule 11), local builds, browser checks on
+  the production build, these notes.
+- **Commit** on `google-cloud-backend` at the end of each phase, **never
+  push** without asking. One report per phase.
+- **Real model calls on the user's own keys:** up to **$1 in total** across
+  all five providers, with cheap models; list every spend in the report.
+  Anything else that costs money, deploying or changing Google Cloud or
+  Paddle, billing rules, legal texts and product decisions: ask first.
+- **Hide, don't half-show:** Settings switches that do nothing ("New tabs",
+  "Enter iframes", "Share anonymous usage stats") are hidden until they work
+  (decided 27 December).
+- **Credits mode shows no provider anywhere,** Settings › Keys and Sites
+  included: a saved own key shows only as "not used while you're on credits"
+  (asked by the user, 27 December; done in D step 1).
+- Test keys for the new providers go in `.env` under the names in PROJECT.md
+  › Keys & secrets; the user adds them.
 
 ### Work package A — Google Cloud backend (built, live in test mode)
 
@@ -289,9 +317,10 @@ extension's own buttons)
   answers an own-key start, the free run is used without a run. Fixing it
   needs a run id in `/v1/runs/start`.
 - **Providers and store documents:** the "We handle it" text says "our
-  providers" and that they don't train on the page. A new provider of ours
-  must not train on API data either. Whether the privacy policy names them is
-  an open question in work package C.
+  providers", that they don't train on the page and that they may keep it for
+  up to 30 days. A new provider of ours must not train on API data and must
+  keep it no longer, or that text and the privacy policy's list of companies
+  (work package C) change with it.
 - **Tokens:** move the refresh token to encrypted storage and the access
   token to memory only (known gap below; also in work package E).
 - **Own-key calls to OpenAI** (`src/llm/router.ts`): add the setting that
@@ -301,57 +330,89 @@ extension's own buttons)
 - **Packaging:** build with `WXT_WORKER_URL`; `npm run zip` must then pass
   the release check.
 
-### Work package C — don't name our provider (to do)
+### Work package C — don't name our provider (done, 27 December)
 
 Asked for by the user on 27 December: no text a user can read says which
-company runs the model behind **credits**. Say "our providers", the wording
-already in onboarding ("i nostri fornitori", "nos fournisseurs", "nuestros
-proveedores", "unsere Anbieter", "os nossos fornecedores").
+company runs the model behind **credits**. Say "our providers" ("i nostri
+fornitori", "nos fournisseurs", "nuestros proveedores", "unsere Anbieter",
+"os nossos fornecedores"). The own-key screens are not part of this: there
+the user picks a provider and pastes its key, so they name it.
 
-**The own-key screens are not part of this.** There the user picks a provider
-and pastes that provider's key, so "OpenAI" stays, next to the others from
-work package D.
+**What changed**
+- **Run details.** A credits run's "Model and billing" reads only "hosted
+  credits", with no model and no effort. It is decided when shown
+  (`modelDetails()` in `src/shared/run-stats.ts`), so runs recorded earlier are
+  covered, and a run recorded before billing was stored counts as credits if it
+  spent any. Own-key runs keep the model name.
+- **Onboarding**, "We handle it", in all six languages: "We don't keep it. Our
+  providers don't train on it, and may keep it for up to 30 days to detect
+  abuse." (Decided by the user on 27 December.)
+- **Privacy policy draft** (`docs/store/privacy-policy.md`), the user's choice
+  on 27 December: general wording in the body ("our model providers"), plus
+  one list, "Companies that process your data", that names OpenAI, Google
+  (Cloud Run, Firestore and Firebase, server in Belgium) and Paddle. A comment
+  in it asks a lawyer to confirm the legal entities, the places and the
+  transfer safeguards before it is published.
+- **Tests.**
+  - `tests/i18n.test.ts`, every language: provider names (OpenAI, Anthropic,
+    Claude, Gemini, OpenRouter, OpenCode) and model ids appear only in
+    `options.keys.*`, `options.models.*` and `onboarding.key.*`, and `gpt-`
+    nowhere. Also no name in `public/_locales` or `backend/hosting`. This means
+    the own-key errors of work package D must use `{provider}`.
+  - `tests/run-stats.test.ts`: the run details, in every language.
+- **Checked on the production build in Chrome:** `node scripts/prod-check.mjs
+  provider-name` (new, spends nothing). It shows a credits run, an old run and
+  an own-key run in English, Italian and German, and onboarding's text in all
+  six languages. 18 of 18 passed, twice.
 
-**What to change** (every place, as searched on 27 December)
-1. **Run details.** `modelText()` in `entrypoints/tasks/AutomationDetail.tsx`
-   prints "gpt-5.6-luna, effort low, hosted credits". For
-   `run.billing === 'hosted'` print only `tasks.run.hosted`. Runs recorded
-   earlier must be covered too, so decide it when showing, not when saving.
-   Own-key runs keep the model name.
-2. **`docs/store/privacy-policy.md`**, "Model providers": "Hosted traffic is
-   processed by OpenAI…". See the question below first.
-3. **Texts not written yet:** the store listing, the website, terms, support
-   emails, and the possible onboarding line about the 30 days ("our providers
-   may keep requests for up to 30 days to detect abuse").
-4. **A test** in `tests/i18n.test.ts`, for all six languages: "OpenAI" only in
-   `options.keys.*`, `options.models.*` and `onboarding.key.*`, and no
-   `gpt-` in any text.
+**Copy review, 27 December** (asked by the user: every text is for the final
+user, never a developer's note). Changed in all six languages:
+- Settings › Keys said "Gemini keys aren't wired up yet" and "a real
+  one-token call … Web Crypto". It now says the key is checked with a tiny
+  request, stored encrypted and never shown again. The mode list's
+  screen-reader name was "LLM mode"; it is "Billing mode".
+- Onboarding offered "Google Gemini", which always failed with "Verification
+  for gemini isn't wired up yet". It is gone until Google works (work package
+  D); the error now reads "… keys can't be used here. Choose another
+  provider." (`error.providerUnsupported`). The key's storage note no longer
+  says "Web Crypto", nor that clearing browser data removes the key, which
+  wasn't true: deleting it or removing the extension does.
+- Models: "escalation tier", "6x" (true for one model only), "off — don't
+  send". Guardrails: "Navigate off-origin" is "Other sites". Runs: "the Tasks
+  tab" (the page is "General and automations"). Spending: "no cap from us, so
+  no bar".
+- The step log said "re-observing" and "the element menu"; a stop said
+  "confirm gate"; a gate said "never-touch pattern".
+- "This site is excluded from model content (Settings → Guardrails)" pointed
+  to a setting that doesn't exist. It now just says the site's pages are never
+  sent to a model. The list behind it (`neverSendDomains`) is always empty and
+  can't be edited, so nothing shows it today.
+- English onboarding said "workflows" (the glossary term is "automations").
 
-**Leave alone:** code, tests, `PROGRESS.md`, `PROJECT.md` and
-`docs/store/data-disclosure.md`, which is our own worksheet. If a store
-reviewer asks who receives the data, give the name.
+A test in `tests/i18n.test.ts` now fails on developer notes and code words in
+any language (TODO, "wired up", "Web Crypto", "LLM", "escalation", …), and
+`node scripts/prod-check.mjs copy` reads Settings › Keys, Guardrails and the
+onboarding key step on the production build.
 
-The name can still be found by someone technical: the model id is in the
-extension's code, in our server's public `/config` and in its replies. The
-user asked about readable text only; hiding it there too would be a separate
-change to the server.
+**Found, not changed (waiting on the user):**
+- Settings › Guardrails shows **New tabs** and **Enter iframes** switches that
+  do nothing (known gap). Hide them until they work, or make them work?
+- Settings › Your data has **Share anonymous usage stats**; nothing is ever
+  sent (no analytics exist). Hide it until they do?
+- When a model call fails (rate limit, provider error, a reply that isn't
+  JSON), the side panel shows the raw English error, e.g. "model call failed:
+  429 {…}". Planned for work package E, gap 3, which rewrites that same text:
+  plain words in the reader's language, and no key in it.
+- The production build is still named "Browser Agent (dev)" (§14 Q2).
 
-**Ask the user before the privacy policy goes online: name the provider there
-or not?**
-- Chrome's store policy says the privacy policy must disclose "all parties the
-  user data will be shared with".
-- GDPR Art. 13(1)(e) allows "recipients or categories of recipients". The EU
-  guidelines (WP260) are reported to make names the default, and to ask for
-  the sector and location when only a category is given. Read the original;
-  only summaries of it were checked.
-- **Suggested:** general wording in the product, the listing and the body of
-  the policy, plus one linked "Companies that process your data" list with the
-  names: the model provider, Google (Firebase, Cloud Run) and Paddle. A lawyer
-  should confirm it.
+**Still true:** the name can be found by someone technical. The model id is in
+the extension's code, in our server's public `/config` and in its replies.
+Hiding it there would be a separate change to the server.
 
-**Done when** a search for `openai|gpt-` over `src/i18n`, `public/_locales` and
-`backend/hosting` finds only the own-key texts and code comments, a credits
-run's details show no model, and the tests pass.
+**For texts not written yet** (store listing, website, terms, support emails):
+same rule, "our providers". `docs/store/data-disclosure.md` is our own
+worksheet and keeps the name; if a store reviewer asks who receives the data,
+give it.
 
 ### Work package D — more own-key providers (to do)
 
@@ -454,7 +515,10 @@ only once work package D is built.
 3. **The provider's error text is stored in the run** (`completion()` in
    `router.ts` keeps 200 characters) and shown when a key is tested. Some
    providers repeat part of the key there. Remove the key and anything shaped
-   like one before it is stored or shown.
+   like one before it is stored or shown. The same raw text ("model call
+   failed: 429 {…}") is what the side panel shows when a call fails: replace
+   it with a translated sentence that says what happened and what to do, and
+   keep the status only.
 4. **Our own pages.** If the user moves the run's tab to our Settings, the loop
    doesn't stop: `parkIfOffList` lets every non-web address through. The key
    isn't readable there, but the agent could press its buttons. End or park
@@ -602,19 +666,25 @@ hosted           PASS  extension 1.593 credits = server charge, start included; 
 real             PASS  live own-key run, complete, 0.558 credits (26 December)
 ```
 
+Run again on 27 December after work package C and its copy review:
+`default`, `replay`, `gate`, `readonly`, `offsite`, `scheduled` and `general`
+passed. `node scripts/prod-check.mjs provider-name,copy`: 24 of 24.
+
 The suite drives the extension through `__devCommand`, not the UI, so a green
-suite says little about UI wiring. The buying screens were clicked through by
+suite says little about UI wiring. `node scripts/prod-check.mjs` covers part of
+that gap: it loads the production build into Chrome and checks its pages
+through the page itself and its database. The buying screens were clicked through by
 a script on the production build with a stand-in server (69 checks: sign-in,
 running out, buying, resuming, an expired session, the server down, both
 onboarding paths, deleting the account while an agent works, all six
 languages). Nobody has done it by
 hand yet.
 
-## Unit tests — 384
+## Unit tests — 407
 
 `npm test` runs both sets, without the 30 Firestore tests.
 
-- **Extension (258):**
+- **Extension (281):**
   - the account: token refresh, run starts, refusals, prices, balances,
     deletion;
   - billing, fingerprints, redaction, site matching, concurrency;
@@ -623,7 +693,8 @@ hand yet.
     dedupe, exports);
   - schedules: the next time due, late, missed, waiting for the site,
     starting once;
-  - the conversation limit, every language's dictionary rules;
+  - the conversation limit, every language's dictionary rules, provider
+    names only on the own-key screens, no developer notes in any text;
   - preferences and the startup script, translatable errors;
   - the element menu cap.
 - **Backend (126):**
@@ -680,11 +751,10 @@ checked in Chrome on the production build (a run saved in Compose started
 **Privacy check, 27 December.** The run history is only in the browser. Two
 corrections came out of it: the label of a clicked button went to the model
 with its card or account number (now removed, like on the rest of the page),
-and the privacy policy draft claimed too much. **Open:** pictures of the page
-(sent when the agent is lost) go unredacted, and onboarding doesn't mention
-that our provider may keep requests for up to 30 days (word it as in work
-package C). Settle both before the store
-submission.
+and the privacy policy draft claimed too much. Onboarding now says our
+providers may keep requests for up to 30 days (work package C). **Open:**
+pictures of the page (sent when the agent is lost) go unredacted. Settle it
+before the store submission.
 
 **Decided on 27 December: no list of deleted emails.** Someone who deletes
 their account can sign up again and get a new trial. It buys one short task
@@ -692,10 +762,12 @@ and costs about €0.01; stopping it would mean keeping personal data.
 
 **Known gaps against the spec:**
 - Entitlement tokens stored unencrypted in Dexie settings (work package B)
-- `allowNewTabs` and `allowIframes` stored, not enforced
+- `allowNewTabs` and `allowIframes` stored, not enforced, yet shown as
+  switches in Settings › Guardrails (hide or enforce: asked, work package C)
 - An automation's click that leads off its sites isn't stopped (needs a
   decision on sign-in redirects)
 - Sentry + PostHog (§8.2); the Options telemetry toggle is stored but unread
+  (hide it until then: asked, work package C)
 
 **Needs a check by hand:**
 - Collect data on real pages: a LinkedIn activity page, a Marketplace

@@ -22,7 +22,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   // Step 2: hosted credits or your own key.
   'onboarding.provider.title': 'Woher soll der Agent seine Intelligenz beziehen?',
   'onboarding.provider.hosted': 'Wir kümmern uns darum',
-  'onboarding.provider.hostedBody': 'Nichts einzurichten. Ihre Automatisierungen und gesammelten Daten bleiben auf Ihrem Computer. Für eine Aufgabe sendet der Agent die Seite, an der er arbeitet, über unsere Server an unsere Anbieter. Wir speichern sie nicht, und unsere Anbieter trainieren nicht damit.',
+  'onboarding.provider.hostedBody': 'Nichts einzurichten. Ihre Automatisierungen und gesammelten Daten bleiben auf Ihrem Computer. Für eine Aufgabe sendet der Agent die Seite, an der er arbeitet, über unsere Server an unsere Anbieter. Wir speichern sie nicht. Unsere Anbieter trainieren nicht damit und können sie bis zu 30 Tage aufbewahren, um Missbrauch zu erkennen.',
   // <b>…</b> is the clickable part.
   'onboarding.provider.byok': 'Sie haben schon einen API-Schlüssel? <b>Stattdessen Ihren eigenen Schlüssel nutzen</b> — die erste Ausführung ist kostenlos, danach kostet die unbefristete Lizenz einmalig {price}. Ihre Seiten gehen direkt an Ihren Anbieter, nicht über uns.',
   'onboarding.continue': 'Weiter',
@@ -47,7 +47,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.key.geminiTitle': 'Kostenlose Gemini-Schlüssel sind nicht privat',
   'onboarding.key.geminiBody': 'Im kostenlosen Kontingent von Google können Seiteninhalte, die der Agent liest, zum Training der Google-Modelle genutzt und von Prüfern gelesen werden. Nutzen Sie ein Projekt mit aktivierter Abrechnung.',
   'onboarding.key.storedTitle': 'Wo dies gespeichert wird',
-  'onboarding.key.storedBody': 'Verschlüsselt auf diesem Rechner mit Web Crypto und nur an den gewählten Anbieter gesendet. Wenn Sie die Browserdaten löschen, wird er entfernt.',
+  'onboarding.key.storedBody': 'Verschlüsselt auf diesem Computer und nur an den gewählten Anbieter gesendet, nie an uns. Er wird gelöscht, wenn Sie ihn in den Einstellungen löschen oder die Erweiterung entfernen.',
 
   // Step 4: the two things Chrome asks about.
   'onboarding.permissions.title': 'Zwei Dinge, nach denen Chrome Sie fragen wird',

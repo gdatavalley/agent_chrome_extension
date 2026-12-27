@@ -22,7 +22,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   // Step 2: hosted credits or your own key.
   'onboarding.provider.title': 'Da dove prende l’intelligenza l’agente?',
   'onboarding.provider.hosted': 'Ci pensiamo noi',
-  'onboarding.provider.hostedBody': 'Niente da configurare. Le tue automazioni e i dati raccolti restano sul tuo computer. Per svolgere un’attività, l’agente invia la pagina su cui sta lavorando ai nostri fornitori, passando dai nostri server. Noi non la conserviamo e i nostri fornitori non la usano per l’addestramento.',
+  'onboarding.provider.hostedBody': 'Niente da configurare. Le tue automazioni e i dati raccolti restano sul tuo computer. Per svolgere un’attività, l’agente invia la pagina su cui sta lavorando ai nostri fornitori, passando dai nostri server. Noi non la conserviamo. I nostri fornitori non la usano per l’addestramento e possono conservarla fino a 30 giorni per individuare abusi.',
   // <b>…</b> is the clickable part.
   'onboarding.provider.byok': 'Hai già una chiave API? <b>Usa invece la tua chiave</b> — la prima esecuzione è gratis, poi la licenza a vita costa {price} una volta sola. Le tue pagine vanno direttamente al tuo provider, senza passare da noi.',
   'onboarding.continue': 'Continua',
@@ -47,7 +47,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.key.geminiTitle': 'Le chiavi Gemini gratuite non sono private',
   'onboarding.key.geminiBody': 'Con il livello gratuito di Google, i contenuti delle pagine letti dall’agente possono essere usati per addestrare i modelli di Google, e possono leggerli dei revisori. Usa un progetto con fatturazione attiva.',
   'onboarding.key.storedTitle': 'Dove viene salvata',
-  'onboarding.key.storedBody': 'Cifrata su questo computer con Web Crypto e mai inviata altrove se non al provider che hai scelto. Cancellando i dati del browser viene rimossa.',
+  'onboarding.key.storedBody': 'Cifrata su questo computer e inviata solo al provider che hai scelto, mai a noi. Viene cancellata se la elimini nelle Impostazioni o se rimuovi l’estensione.',
 
   // Step 4: the two things Chrome asks about.
   'onboarding.permissions.title': 'Due cose che Chrome ti chiederà',

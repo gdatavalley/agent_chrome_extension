@@ -139,10 +139,10 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'log.archived': 'Limit von {limit} Token erreicht. Der letzte Schritt wurde noch beendet, es wurde also nichts mittendrin abgebrochen.',
 
   // Why a run stopped, written by code.
-  'stop.excluded': 'Diese Website ist von Modellinhalten ausgeschlossen (Einstellungen → Schutzregeln).',
+  'stop.excluded': 'Seiten dieser Website werden nie an ein Modell gesendet, daher wurde die Ausführung gestoppt.',
   'stop.stepLimit': 'Nach {n} Schritten gestoppt',
   'stop.creditCap': 'Credit-Limit pro Ausführung erreicht.',
-  'stop.atGate': 'Bei einer Genehmigungsabfrage gestoppt.',
+  'stop.atGate': 'Bei einem Schritt gestoppt, der Ihre Genehmigung brauchte.',
   'stop.setupCancelled': 'Spalteneinrichtung abgebrochen',
 
   // Results written by code (Collect data).
@@ -170,7 +170,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'gate.detail.send': 'Damit wird etwas gesendet, veröffentlicht oder übermittelt: {name}',
   'gate.detail.upload': 'Damit wird eine Datei hochgeladen: {name}',
   'gate.detail.overwrite': 'Damit wird etwas ersetzt, das bereits existiert: {name}',
-  'gate.detail.neverTouch': 'Dieses Element passt zu einem Muster, das nie berührt werden darf: {name}',
+  'gate.detail.neverTouch': 'Das tut der Agent nie von sich aus: {name}',
   'gate.detail.other': 'Damit wird ausgelöst: {name}',
   'gate.approve.payment': 'Bezahlen',
   'gate.approve.delete': 'Löschen',
@@ -250,7 +250,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.deleteSignIn': 'Ihre Anmeldung ist abgelaufen. Melden Sie sich erneut an und löschen Sie dann Ihr Konto.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
-  'error.keyNotWired': 'Die Prüfung für {provider} ist noch nicht eingebunden.',
+  'error.providerUnsupported': 'Schlüssel von {provider} lassen sich hier nicht verwenden. Wählen Sie einen anderen Anbieter.',
   'error.keyRejected': 'Der Anbieter hat diesen Schlüssel abgelehnt. {detail}',
   'error.providerStatus': 'Der Anbieter antwortete mit {status}. {detail}',
   'error.modelRefused': 'Der Anbieter hat das Modell "{model}" nicht akzeptiert. Legen Sie unter Einstellungen → Modelle eines fest, das Ihr Konto nutzen kann. {detail}',

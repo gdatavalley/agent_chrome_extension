@@ -22,7 +22,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   // Step 2: hosted credits or your own key.
   'onboarding.provider.title': 'Como deve o agente obter a sua inteligência?',
   'onboarding.provider.hosted': 'Nós tratamos disso',
-  'onboarding.provider.hostedBody': 'Nada para configurar. As suas automatizações e os dados recolhidos ficam no seu computador. Para fazer uma tarefa, o agente envia a página em que está a trabalhar aos nossos fornecedores, através dos nossos servidores. Não a guardamos e os nossos fornecedores não treinam com ela.',
+  'onboarding.provider.hostedBody': 'Nada para configurar. As suas automatizações e os dados recolhidos ficam no seu computador. Para fazer uma tarefa, o agente envia a página em que está a trabalhar aos nossos fornecedores, através dos nossos servidores. Não a guardamos. Os nossos fornecedores não treinam com ela e podem guardá-la até 30 dias para detetar abusos.',
   // <b>…</b> is the clickable part.
   'onboarding.provider.byok': 'Já tem uma chave de API? <b>Use antes a sua própria chave</b> — a primeira execução é gratuita; depois, a licença vitalícia custa {price}, uma só vez. As suas páginas vão diretamente para o seu fornecedor, sem passar por nós.',
   'onboarding.continue': 'Continuar',
@@ -47,7 +47,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.key.geminiTitle': 'As chaves Gemini gratuitas não são privadas',
   'onboarding.key.geminiBody': 'No nível gratuito da Google, o conteúdo das páginas que o agente lê pode ser usado para treinar os modelos da Google, e pode ser lido por revisores. Use um projeto com faturação ativada.',
   'onboarding.key.storedTitle': 'Onde fica guardada',
-  'onboarding.key.storedBody': 'Encriptada nesta máquina com a Web Crypto e nunca enviada para lado nenhum exceto o fornecedor que escolheu. Limpar os dados de navegação remove-a.',
+  'onboarding.key.storedBody': 'Encriptada neste computador e enviada apenas ao fornecedor que escolheu, nunca a nós. É apagada se a eliminar nas Definições ou remover a extensão.',
 
   // Step 4: the two things Chrome asks about.
   'onboarding.permissions.title': 'Duas coisas sobre as quais o Chrome vai perguntar',

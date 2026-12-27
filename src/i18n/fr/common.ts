@@ -117,8 +117,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'log.nothingChanged': 'rien n’a changé sur la page',
   'log.replay_one': '{n} étape d’une exécution précédente',
   'log.replay_other': '{n} étapes d’une exécution précédente',
-  'log.notWhereItWas': '"{name}" n’est plus à sa place — nouvelle observation',
-  'log.didNothing': '"{name}" n’a rien fait cette fois — nouvelle observation',
+  'log.notWhereItWas': '"{name}" n’est plus à sa place — nouvelle lecture de la page',
+  'log.didNothing': '"{name}" n’a rien fait cette fois — nouvelle lecture de la page',
   'log.menuNotEnough': 'la liste des éléments ne suffisait pas',
   'log.items_one': '{n} élément sur cette page',
   'log.items_other': '{n} éléments sur cette page',
@@ -131,10 +131,10 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'log.archived': 'Limite de {limit} tokens atteinte. La dernière étape s’est terminée avant, donc rien n’a été coupé en cours de route.',
 
   // Why a run stopped, written by code.
-  'stop.excluded': 'Ce site est exclu du contenu envoyé au modèle (Paramètres → Garde-fous).',
+  'stop.excluded': 'Les pages de ce site ne sont jamais envoyées à un modèle, l’exécution s’est donc arrêtée.',
   'stop.stepLimit': 'Arrêtée après {n} étapes',
   'stop.creditCap': 'Plafond de crédits par exécution atteint.',
-  'stop.atGate': 'Arrêtée à une demande d’approbation.',
+  'stop.atGate': 'Arrêtée à une étape qui demandait votre approbation.',
   'stop.setupCancelled': 'Configuration des colonnes annulée',
 
   // Results written by code (Collect data).
@@ -162,7 +162,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'gate.detail.send': 'Ceci va envoyer, publier ou soumettre : {name}',
   'gate.detail.upload': 'Ceci va importer un fichier : {name}',
   'gate.detail.overwrite': 'Ceci va remplacer quelque chose qui existe déjà : {name}',
-  'gate.detail.neverTouch': 'Cet élément correspond à un motif à ne jamais toucher : {name}',
+  'gate.detail.neverTouch': 'L’agent ne fait jamais cela de lui-même : {name}',
   'gate.detail.other': 'Ceci va activer : {name}',
   'gate.approve.payment': 'Payer',
   'gate.approve.delete': 'Supprimer',
@@ -242,7 +242,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.deleteSignIn': 'Votre connexion a expiré. Reconnectez-vous, puis supprimez votre compte.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
-  'error.keyNotWired': 'La vérification pour {provider} n’est pas encore disponible.',
+  'error.providerUnsupported': 'Les clés {provider} ne peuvent pas être utilisées ici. Choisissez un autre fournisseur.',
   'error.keyRejected': 'Le fournisseur a refusé cette clé. {detail}',
   'error.providerStatus': 'Le fournisseur a répondu {status}. {detail}',
   'error.modelRefused': 'Le fournisseur n’a pas accepté le modèle "{model}". Indiquez-en un accessible à votre compte dans Paramètres → Modèles. {detail}',

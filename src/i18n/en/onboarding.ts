@@ -21,7 +21,7 @@ export const onboarding = {
   // Step 2: hosted credits or your own key.
   'onboarding.provider.title': 'How should the agent get its intelligence?',
   'onboarding.provider.hosted': 'We handle it',
-  'onboarding.provider.hostedBody': 'Nothing to set up. Your workflows and collected data stay on your computer. To do a task, the agent sends the page it is working on through our servers to our providers. We don’t keep it, and our providers don’t train on it.',
+  'onboarding.provider.hostedBody': 'Nothing to set up. Your automations and collected data stay on your computer. To do a task, the agent sends the page it is working on through our servers to our providers. We don’t keep it. Our providers don’t train on it, and may keep it for up to 30 days to detect abuse.',
   // <b>…</b> is the clickable part.
   'onboarding.provider.byok': 'Already have an API key? <b>Use your own key instead</b> — the first run is free, then a lifetime licence costs {price} once. Your pages go straight to your provider, not through us.',
   'onboarding.continue': 'Continue',
@@ -46,7 +46,7 @@ export const onboarding = {
   'onboarding.key.geminiTitle': 'Free Gemini keys aren’t private',
   'onboarding.key.geminiBody': 'On Google’s free tier, page content the agent reads may be used to train Google’s models, and reviewers may read it. Use a billing-enabled project.',
   'onboarding.key.storedTitle': 'Where this is stored',
-  'onboarding.key.storedBody': 'Encrypted on this machine with Web Crypto and never sent anywhere except the provider you chose. Clearing browser data removes it.',
+  'onboarding.key.storedBody': 'Encrypted on this computer and sent only to the provider you chose, never to us. Deleting the key in Settings, or removing the extension, erases it.',
 
   // Step 4: the two things Chrome asks about.
   'onboarding.permissions.title': 'Two things Chrome will ask you about',

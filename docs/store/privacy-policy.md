@@ -21,8 +21,8 @@ user's API key is encrypted on their machine with Web Crypto and is never
 sent anywhere except that provider.
 
 **Hosted credits.** Page content needed for each task step passes through our
-server en route to the model provider. We do not train on it, we do not store
-it, and we never log prompt content. For each step we keep only: the account's
+server on its way to our model providers. We do not train on it, we do not
+store it, and we never log prompt content. For each step we keep only: the account's
 ID, the time, the model, the token counts, how long the answer took and what
 it cost. We do not record which sites or pages were used, what was asked, or
 what was answered.
@@ -57,8 +57,10 @@ a picture.
 ## What we never do
 
 - We never log prompt content or page text on our servers.
-- We never sell data, and never share it except with the model provider that
-  processes the task the user asked for.
+- We never sell data, and never share it except with the companies that
+  process it for us, each for the one job listed under
+  [Companies that process your data](#companies-that-process-your-data).
+  With the user's own key, page content goes only to the provider they chose.
 - We never read password fields. Card numbers, IBANs and long numbers are
   removed from page text before it leaves the machine (not from pictures, see
   above).
@@ -86,12 +88,31 @@ Without signing in, the same screen erases only what is on the machine.
 
 ## Model providers
 
-Hosted traffic is processed by OpenAI under their API terms: no training on
-API data, and OpenAI may keep requests and answers for up to 30 days to detect
-abuse. BYOK traffic is governed by the
-terms of whichever provider the user chose. Google Gemini free-tier keys are
-actively warned against in the product because free-tier content may be used
-for training.
+In credits mode, our model providers process each step under their API terms:
+they do not train on it, and they may keep requests and answers for up to
+30 days to detect abuse. The product says so before the user chooses credits.
+Who they are is listed under
+[Companies that process your data](#companies-that-process-your-data).
+
+With the user's own key, the provider the user chose receives page content
+directly from the browser, under its own terms. Google Gemini free-tier keys
+are actively warned against in the product because free-tier content may be
+used for training.
+
+## Companies that process your data
+
+<!-- DRAFT: a lawyer should confirm the legal entities, the locations and the
+transfer safeguards (for example the EU Standard Contractual Clauses or the
+EU-US Data Privacy Framework) before this is published. -->
+
+| Company | What it does for us | What it receives |
+|---|---|---|
+| OpenAI (United States) | Runs the model behind credits mode | Each step of a credits-mode task: the task, the steps so far, the page's texts, links and buttons after the removals described above, and sometimes a picture of the page |
+| Google (Google Cloud and Firebase) | Runs our server and account database in Belgium (europe-west1), the sign-in, and the sign-in and payment pages | Everything we keep on our servers, listed above. Credits-mode steps pass through our server on Google Cloud without being stored. With Google sign-in, Google also confirms the user's identity |
+| Paddle (merchant of record) | Sells the credits and the licence, and handles tax | What the checkout asks for (email, country, payment details), under Paddle's own privacy policy. Card details never reach us |
+
+This list changes when one of these companies changes, and the effective date
+above changes with it.
 
 ## Changes
 

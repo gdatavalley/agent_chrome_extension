@@ -59,7 +59,7 @@ src/
                         paths.ts (remembered path ↔ automation)
   shared/               types.ts, messages.ts (the command contract), meter.ts, crypto.ts,
                         origins.ts (site allowlist matching), concurrency.ts (3-run cap, site
-                        locks, refusal text), run-stats.ts (outcome/cost labels, history summary),
+                        locks, refusal text), run-stats.ts (outcome/cost/model labels, history summary),
                         schedule.ts (day presets, labels, the next time due), build.ts (dev vs production
                         defaults: billing mode, server address)
   i18n/                 core.ts (t, tn, tm, Msg, detectLanguage, locale), en.ts + en/*.ts (the
@@ -93,7 +93,8 @@ scripts/                i18n-sheet.mjs (translation review sheets → docs/i18n/
                         run-e2e.mjs (E2E), serve.mjs (harness server + spike.html portal +
                         feed.html, the Collect data fixture), spike-collect.mjs (Phase 1 spike),
                         sw-console.mjs / ext-errors.mjs (debugging), run-spike.mjs (M0 spike),
-                        release-check.mjs (what a production build may contain)
+                        release-check.mjs (what a production build may contain),
+                        prod-check.mjs (the production build in real Chrome, through its pages)
 docs/store/             CWS submission docs
 docs/i18n/              glossary.md (terms per language, copy rules, reviewer brief)
 Instructions/           the specs + feasibility review — read them
@@ -225,7 +226,11 @@ the launch list are in **PROGRESS.md › Work package A**.
    history → current page state (always last).
 10. **UI copy and styling follow the UI spec exactly** — tokens.css values,
     sentence case, no "successfully"/"please", the agent never says "I".
-11. **No UI text outside the dictionaries.** New text goes into
+11. **No UI text outside the dictionaries, and every text is for the final
+    user.** No notes about what isn't built yet ("not wired up"), no words
+    from the code ("LLM", "escalation", "Web Crypto"), and never offer a
+    choice that can't work; leave it out until it does. `tests/i18n.test.ts`
+    checks every language for such words. New text goes into
     `src/i18n/en/<area>.ts` and into all five other languages (tsc fails on a
     missing key; `tests/i18n.test.ts` fails on a lost `{placeholder}`). Read it
     with `t()`/`tn()` at render time, never at module level, which would freeze
@@ -244,11 +249,15 @@ the launch list are in **PROGRESS.md › Work package A**.
     `.env` key. `npm run release:check` scans the production build for them;
     `npm run zip` runs it with `--release` and fails on anything left.
 13. **Text a user can read never names our own model provider.** For credits
-    write "our providers", and show no model id. Own-key screens do name the
-    provider, because the user chose it. Applies to the product, the website,
-    the store listing and emails. Two places still break this rule; they and
-    the open question about the privacy policy are in PROGRESS.md, work
-    package C.
+    write "our providers", and show no model id (a credits run's details show
+    only "hosted credits": `modelDetails()` in `shared/run-stats.ts`). Own-key
+    screens do name the provider, because the user chose it. Applies to the
+    product, the website, the store listing and emails. `tests/i18n.test.ts`
+    allows provider names and model ids only in `options.keys.*`,
+    `options.models.*` and `onboarding.key.*`; anywhere else use
+    `{provider}`. The one exception is the privacy policy's list "Companies
+    that process your data", which names them as the law expects (PROGRESS.md,
+    work package C).
 14. **The user's API key goes only into the header of the call to its own
     provider.** Never into a prompt, a `Msg`, a step, a run, an error, a log, a
     page or our server, and never shown again after it is saved. Decrypt it
@@ -274,7 +283,7 @@ model. Everything below then reads from it.
 | `src/llm/resolve.ts` | Takes the first stored OpenAI or Gemini key |
 | `entrypoints/background.ts` | `PROVIDER_ENDPOINTS`; `pingProvider()` refuses everything but OpenAI |
 | `src/shared/origins.ts` | `PROVIDER_HOSTS`: add every new host and the site where its keys are made. Only conversations check it today (work package E) |
-| `entrypoints/onboarding/App.tsx` | `KeyEntry`: a choice of OpenAI or Gemini, but Gemini always fails |
+| `entrypoints/onboarding/App.tsx` | `KeyEntry`: OpenAI only. Gemini was offered and always failed, so it was taken out (27 December); its billing question and warning are still in the component, unused |
 | `entrypoints/options/App.tsx` | `AddKey` is OpenAI only; `Models` is a free text field with fixed prices |
 | `src/i18n/*` | `options.keys.addTitle`, `options.keys.keyAria` and `options.models.needsKey` say "OpenAI": use `{provider}` or general words |
 
@@ -329,7 +338,9 @@ npm run build            # production build → .output/chrome-mv3 (no mock; set
 npm run release:check    # what that build contains: no dev code, keys, extra permissions
 npm run zip              # build + zip + release check --release (store-only items too)
 npm run compile          # tsc --noEmit (must stay clean)
-npm test                 # 350 unit tests: tests/ + backend/src/*.test.ts (vitest; skips 26 Firestore ones)
+npm test                 # 407 unit tests: tests/ + backend/src/*.test.ts (vitest; skips 30 Firestore ones)
+node scripts/prod-check.mjs provider-name,copy   # after npm run build: the production build in
+                                  # Chrome (fresh profile, through its pages and database; no model call)
 node scripts/run-e2e.mjs all      # 14 scenarios on real Chrome, incl. the paid `real` (see below)
 node scripts/run-e2e.mjs default,replay,general   # any comma-separated subset
 node scripts/run-e2e.mjs real     # live OpenAI run (needs .env key; spends on it, ~$0.001)
@@ -415,6 +426,16 @@ check fails.
   `WXT_WORKER_URL` (the server address) is the one meant for production.
 - **The harness gives the test account 500 credits** (`TRIAL_CREDITS` on the
   backend it spawns): the real 10-credit trial can't finish scripted runs.
+- **`npm run compile` type-checks `backend/src` too**, so it fails with
+  "Cannot find module 'firebase-admin/…'" until `cd backend && npm ci` has run.
+- **The backend's own tests need Java** (the Firestore emulator). There is no
+  system Java on the development machine; a portable Microsoft OpenJDK 21 is
+  in `%USERPROFILE%\.jdks\jdk-21.0.13.1+2`. Put its `bin` first on `PATH` for
+  that one command; nothing else needs it.
+- **The production build loads through web-ext too** (`scripts/prod-check.mjs`
+  calls `webExt.cmd.run` as WXT does). CDP's `/json/new?<url>` cuts a `#route`
+  off as its own fragment: open the tab, then `Page.navigate`. Exceptions with
+  no URL come from code the checker evaluated, not from the extension.
 - **Vitest needs an upper-case drive letter on Windows:** started from `d:\…`
   every file fails with "reading 'config'" and "no tests"; use `D:\…`.
 - **Cold starts are slow here:** Chrome 8–41s, backend `npx tsx` up to ~18s.
@@ -425,7 +446,11 @@ check fails.
 
 - `.env` (gitignored): `OPENAI_API_KEY=...` — dev-only BYOK/testing key,
   bridged into the dev bundle by `wxt.config.ts`. Never print it, never
-  commit it, never let it into a production bundle.
+  commit it, never let it into a production bundle. The test keys for the
+  other own-key providers (work package D) go next to it under these names:
+  `OPENROUTER_API_KEY`, `OPENCODE_API_KEY`, `GEMINI_API_KEY`,
+  `ANTHROPIC_API_KEY`. Same rules, and the release check must look for each of
+  them by value.
 - Backend secrets (production): Google Secret Manager, exposed to Cloud Run
   as env — `OPENAI_API_KEY` (a separate production key with a monthly limit,
   never the `.env` one), `JWT_SECRET`, `PADDLE_API_KEY`,

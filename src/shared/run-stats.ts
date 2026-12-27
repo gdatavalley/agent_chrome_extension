@@ -107,6 +107,27 @@ export function costLabel(run: Run): string {
   }
 }
 
+const EFFORT_KEYS = { low: 'options.models.effortLow', medium: 'options.models.effortMedium', high: 'options.models.effortHigh' } as const;
+
+function effortText(effort: string): string {
+  return effort in EFFORT_KEYS ? t(EFFORT_KEYS[effort as keyof typeof EFFORT_KEYS]) : effort;
+}
+
+// "Model and billing" in a run's details: the model id (shown in mono), then
+// the rest, e.g. "gpt-5-mini" + ", effort low, your own key". A credits run
+// shows neither model nor effort, because readable text never names the
+// company behind our credits (PROJECT.md rule 13). Decided here, when shown,
+// so runs recorded before the rule are covered too. Only own-key and mock
+// runs name their model; a run recorded before billing was stored counts as
+// credits when it spent credits, as in costLabel().
+export function modelDetails(run: Run): { model?: string; text: string } {
+  const billing = run.billing ?? (run.creditsUsed > 0 ? 'hosted' : undefined);
+  if (billing === 'hosted') return { text: t('tasks.run.hosted') };
+  if (!run.model || !billing) return { text: t('tasks.run.notRecorded') };
+  const effort = run.effort && run.effort !== 'off' ? `, ${t('tasks.run.effort', { effort: effortText(run.effort) })}` : '';
+  return { model: run.model, text: `${effort}, ${t(billing === 'byok' ? 'tasks.run.byok' : 'tasks.run.mock')}` };
+}
+
 export function stepsLabel(run: Run): string {
   return run.maxSteps > 0 ? t('count.stepsOfMax', { n: run.stepCount, max: run.maxSteps }) : String(run.stepCount);
 }

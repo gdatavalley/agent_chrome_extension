@@ -50,6 +50,13 @@ These come from the UI spec (§14) and apply to every translation:
 - **Errors say what happened and what to do**, in one sentence, no "Error:".
 - **Keep it about as long as the English.** The side panel is 360 px wide.
   German and French run longer; shorten the wording before abbreviating.
+- **Write for the person using the product.** No notes about what isn't
+  built yet, and no words from the code ("LLM", "origin", "escalation",
+  "Web Crypto"). If the English has one, flag it in the Comment column.
+- **Never name the company behind our credits.** Say "our providers" (*i
+  nostri fornitori*, *nos fournisseurs*, *nuestros proveedores*, *unsere
+  Anbieter*, *os nossos fornecedores*). Only the own-key screens, where the
+  user picks a provider and pastes its key, name OpenAI and the others.
 
 ## How to address the user
 

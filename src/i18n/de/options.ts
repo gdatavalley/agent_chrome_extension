@@ -37,7 +37,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.guardrails.readOnly': 'Nur lesen',
   'options.guardrails.maxSteps': 'Max. Schritte',
   'options.guardrails.newTabs': 'Neue Tabs',
-  'options.guardrails.offOrigin': 'Andere Websites aufrufen',
+  'options.guardrails.offOrigin': 'Andere Websites',
   'options.guardrails.iframes': 'In Iframes wechseln',
   'options.guardrails.limit': 'Limit pro Unterhaltung',
   'options.guardrails.limitNote': 'Eine Unterhaltung in Allgemein wird archiviert, sobald sie so viele Token verbraucht hat, und Sie beginnen eine neue. Jeder Schritt sendet die bisherige Unterhaltung erneut, eine lange kostet also mehr pro Schritt.',
@@ -47,7 +47,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.sites.empty': 'Noch nichts gewährt. Der Agent fragt pro Website, wenn er sie zum ersten Mal braucht.',
   'options.sites.revoke': 'Widerrufen',
   // {list} is the provider hosts, e.g. "api.openai.com".
-  'options.sites.providers': 'Über den Zugriff auf Modellanbieter ({list}) erreicht Ihr Schlüssel die API. Er wird unter Schlüssel verwaltet, und der Agent surft dort nie.',
+  'options.sites.providers': 'Über den Zugriff auf {list} erreicht Ihr Schlüssel Ihren Anbieter. Er wird unter Schlüssel verwaltet, und der Agent öffnet diese Websites nie.',
 
   // Keys: your own provider keys.
   'options.keys.intro': 'Gespeicherte Schlüssel werden nie wieder angezeigt. Zum Wechseln fügen Sie den neuen Schlüssel hinzu und löschen den alten.',
@@ -61,29 +61,29 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.keys.keyAria': 'OpenAI-API-Schlüssel',
   'options.keys.verifying': 'Wird geprüft…',
   'options.keys.add': 'Hinzufügen',
-  'options.keys.addNote': 'Der Schlüssel wird vor dem Speichern mit einem echten Aufruf über ein Token geprüft und dann auf diesem Rechner mit Web Crypto verschlüsselt. Mit dem ersten Schlüssel wechselt der Agent zu Ihrem eigenen Schlüssel. Gemini-Schlüssel sind noch nicht eingebunden.',
+  'options.keys.addNote': 'Vor dem Speichern wird der Schlüssel mit einer kleinen Anfrage bei Ihrem Anbieter geprüft. Er wird verschlüsselt auf diesem Computer gespeichert und nie wieder angezeigt. Mit Ihrem ersten Schlüssel wechselt der Agent zu Ihrem eigenen Schlüssel.',
   // Followed by the mode drop-down.
   'options.keys.mode': 'Modus:',
-  'options.keys.modeAria': 'LLM-Modus',
+  'options.keys.modeAria': 'Abrechnungsmodus',
   'options.keys.modeMock': 'mock (Dev, kein Schlüssel)',
   'options.keys.modeByok': 'Ihr eigener Schlüssel',
   'options.keys.modeHosted': 'gehostete Credits',
 
   // Models: model id, reasoning effort and prices.
   'options.models.needsKey': 'Fügen Sie zuerst unter <link>Schlüssel</link> Ihren OpenAI-Schlüssel hinzu. Danach können Sie hier das Modell wählen und seine Preise sehen.',
-  'options.models.intro': 'Ein Modell bedient jede Eskalationsstufe. Legen Sie eine ID fest, die Ihr Anbieterkonto nutzen kann — wird ein Schlüssel beim Test abgelehnt, liegt das meist an einer Modell-ID, die das Konto nicht nutzen darf.',
+  'options.models.intro': 'Der Agent nutzt dieses Modell für jeden Schritt. Wählen Sie eines, das Ihr Anbieterkonto nutzen kann. Besteht Ihr Schlüssel den Test nicht, liegt es oft am Modell.',
   'options.models.model': 'Modell',
   'options.models.modelAria': 'Modell-ID',
   'options.models.effort': 'Denkaufwand',
   'options.models.effortLow': 'niedrig',
   'options.models.effortMedium': 'mittel',
   'options.models.effortHigh': 'hoch',
-  'options.models.effortOff': 'aus — nicht senden',
+  'options.models.effortOff': 'aus',
   'options.models.input': 'Eingabe / 1 Mio.',
   'options.models.cachedInput': 'Gecachte Eingabe / 1 Mio.',
   'options.models.output': 'Ausgabe / 1 Mio.',
-  // <m>…</m> is the option name in monospace: the first word of effortOff.
-  'options.models.costNote': 'Ausgabe kostet etwa 6x so viel wie Eingabe, und Reasoning-Token werden als Ausgabe abgerechnet; alles über niedrig vervielfacht also die Kosten einer Ausführung. Wählen Sie <m>aus</m> für Modelle, die den Parameter ablehnen.',
+  // <m>…</m> is the option name in monospace: the text of effortOff.
+  'options.models.costNote': 'Denkaufwand wird als Ausgabe abgerechnet, und Ausgabe kostet ein Vielfaches der Eingabe. Ein höherer Aufwand macht also jede Ausführung teurer. Wählen Sie <m>aus</m>, wenn Ihr Modell diese Einstellung nicht annimmt.',
 
   // Your data: what the agent remembers about pages.
   'options.data.intro': 'Der Agent merkt sich den Aufbau von Seiten, die er genutzt hat, damit er beim nächsten Mal schneller ist. Das bleibt auf Ihrem Rechner.',
@@ -101,7 +101,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.data.telemetry': 'Anonyme Nutzungsstatistiken teilen — Anzahl der Ausführungen und Credit-Summen, nie Seiteninhalte, Anweisungen oder URLs.',
 
   // Spending: what runs cost, per billing mode.
-  'options.spending.byokIntro': 'Ihr Schlüssel, Ihre Rechnung beim Anbieter. Kein Limit von uns, also kein Balken.',
+  'options.spending.byokIntro': 'Sie bezahlen Ihren Anbieter direkt für das, was der Agent nutzt. Wir setzen hier kein Limit, legen Sie also eines bei Ihrem Anbieter fest.',
   'options.spending.tokensThisMonth': 'Token diesen Monat',
   'options.spending.estimatedCost': 'Geschätzte Kosten',
   'options.spending.byokNote': 'Geschätzt aus den Token-Zahlen, die Ihr Anbieter meldet, berechnet mit den Preisen unter Modelle. Maßgeblich ist das Dashboard Ihres Anbieters.',
