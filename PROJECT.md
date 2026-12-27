@@ -60,7 +60,7 @@ src/
   shared/               types.ts, messages.ts (the command contract), meter.ts, crypto.ts,
                         origins.ts (site allowlist matching), concurrency.ts (3-run cap, site
                         locks, refusal text), run-stats.ts (outcome/cost labels, history summary),
-                        schedule.ts (day presets and labels), build.ts (dev vs production
+                        schedule.ts (day presets, labels, the next time due), build.ts (dev vs production
                         defaults: billing mode, server address)
   i18n/                 core.ts (t, tn, tm, Msg, detectLanguage, locale), en.ts + en/*.ts (the
                         English source, one file per area), it/fr/es/de/pt.ts (typed against
@@ -133,7 +133,8 @@ when you make another one.
 | Compose saves in one step | With Collect data on, Save waits for a **setup run**: "OK, find the columns" saves a draft (`Task.draft`), opens the panel and starts a run with `setup: true`. It pauses in `paused:input` on a new `columns` step (the column picker); Confirm builds the recipe and collects, and only then can Compose save. Cancel deletes the draft, its run and its data. Drafts are hidden from the list and the scheduler; startup removes drafts older than a day. |
 | Generic tasks, no site templates | Collect data is generic too. A reminder (never a block) appears when it targets a site whose terms forbid automated collection: LinkedIn, Facebook, Instagram, X/Twitter (`src/collect/restricted.ts`). |
 | Conversations have no step limit (row above) | They have a token limit instead: `conversationTokenLimit` in Guardrails, default 500K, counting every token sent and received, cached included. A notice shows at 80%. At the limit the current step finishes, an "Archived" row is written, `Run.archived` is set and sending is refused; the panel offers a new conversation with the same sites and settings. |
-| Weekly schedule on one day (UI spec Compose) | Every day, Weekdays, any single day, or a custom set of days (`src/shared/schedule.ts`). The scheduler already supported several days. |
+| Weekly schedule on one day (UI spec Compose) | Every day, Weekdays, any single day, or a custom set of days (`src/shared/schedule.ts`). |
+| Missed schedules found at startup (§5.5) | The next time due is on the automation (`Task.nextRunAt`) and is the truth; the one alarm per automation only wakes the service worker. `checkSchedules()` runs at every service-worker start and compares with the clock: up to 5 minutes late starts, later is missed. A run waits up to an hour for its site or a slot (`Task.waiting`). Runs left "working" with no offscreen document (Chrome was closed, or the extension updated) are ended first, so they don't keep their site (`endInterruptedRuns`). |
 | Monochrome palette; state by inversion, not colour (UI spec §1.4, §2.1) | A **blue-and-white light theme** and two dark styles: **Navy** (default dark) and **Black** (the original monochrome). Theme is Match Chrome, Light or Dark (Settings › Language and appearance, or the sun/moon button in the Tasks header). One accent (`--accent`) marks primary buttons, links, switches that are on, focus rings and meters. State is still shown by inversion. |
 | `--alarm` red for gates and destructive actions (UI spec §2.1) | **No red anywhere.** The gate keeps its inversion, ⚠ and wording, with a `--paper` rule; delete buttons are plain ink with the same confirmations; the toolbar badge is navy (running) or blue (waiting). |
 | IBM Plex Sans / Plex Mono (UI spec §2.2) | A **font choice**: Space Grotesk + Space Mono (default, the closest free match to the Approach family), Bricolage Grotesque, IBM Plex, Atkinson Hyperlegible. Fontsource, latin and latin-ext only; `[data-font]` swaps `--font-ui`/`--font-data`, and Chrome downloads only the font in use. |
@@ -251,7 +252,7 @@ npm run release:check    # what that build contains: no dev code, keys, extra pe
 npm run zip              # build + zip + release check --release (store-only items too)
 npm run compile          # tsc --noEmit (must stay clean)
 npm test                 # 350 unit tests: tests/ + backend/src/*.test.ts (vitest; skips 26 Firestore ones)
-node scripts/run-e2e.mjs all      # 13 scenarios on real Chrome, incl. the paid `real` (see below)
+node scripts/run-e2e.mjs all      # 14 scenarios on real Chrome, incl. the paid `real` (see below)
 node scripts/run-e2e.mjs default,replay,general   # any comma-separated subset
 node scripts/run-e2e.mjs real     # live OpenAI run (needs .env key; spends on it, ~$0.001)
 node scripts/run-e2e.mjs hosted   # full backend flow (spawns the local backend, which calls

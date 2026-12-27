@@ -3,11 +3,11 @@
 Status as of 27 December 2026: the Google Cloud backend is live with Paddle's
 sandbox, and the extension has its buying screens, on branch
 `google-cloud-backend` (not merged into main).
-Verification: `npm run compile` · `npm test` (370 unit tests, extension and
+Verification: `npm run compile` · `npm test` (384 unit tests, extension and
 backend together; 30 of them need the Firestore emulator and are skipped
-here) · `node scripts/run-e2e.mjs all` (13 scenarios, incl. the
+here) · `node scripts/run-e2e.mjs all` (14 scenarios, incl. the
 paid `real`) · `npm run release:check` (production build contents) ·
-`cd backend && npx vitest run` (all 125 of the backend's; starts the emulator,
+`cd backend && npx vitest run` (all 126 of the backend's; starts the emulator,
 which needs Java).
 
 ## Next up
@@ -360,7 +360,7 @@ and verified; the items marked **Open** are §13 scope still missing.
 | **4 — Tasks tab & guardrails** | 🟡 Done + E2E | Automation library/compose/edit/schedule, multi-origin automations, runtime permission grants + Blocked flow, read-only action-layer blocking, code-enforced confirm gates, site allowlist enforced in code on every navigation, redaction, audit log, all 8 Options sections. **Open:** per-site network hardening (§5.1 secondary layer; only the `strictReadOnly` field exists). `allowNewTabs` and `allowIframes` are stored but not enforced. An automation's click that lands off its sites isn't stopped. |
 | **5 — BYOK** | 🟡 Done + E2E | AES-GCM key storage, one-token verification, direct-to-OpenAI calls, token/$ meter, Gemini free-tier warning. Live `real` run passed 26 Dec. **Open:** Ollama provider (§10.6); Gemini verification path. |
 | **6 — Backend & credits** | 🟡 Done + E2E (local) | hono backend: device-code auth, JWT + rotating refresh, hardened model proxy with exact billing, quotas with a blocking daily ceiling, metadata-only ledger, remote config. Full hosted flow passes locally, the extension's count and the server's charge match to the thousandth of a credit. On Google Cloud since 26 Dec, with Firestore, verified sign-in and Paddle's sandbox. **Open:** the "Before launch" list in work package A. |
-| **7 — Scheduling & concurrency** | ✅ Done | `chrome.alarms` schedules, missed-run detection with reason, forced read-only for scheduled runs, 3-run cap + refusal on any origin overlap, 3-minute gate detach timer, Every day / Weekdays / custom days. |
+| **7 — Scheduling & concurrency** | ✅ Done + E2E since 27 Dec | Schedules that run while Chrome is open and the computer awake, missed runs listed with the reason, forced read-only and notifications for scheduled runs, 3-run cap + refusal on any origin overlap, 3-minute gate detach timer, Every day / Weekdays / custom days. |
 | **8 — Tier 3, then Tier 1** | ✅ Done + E2E | Screenshot escalation after first miss; fingerprint replay cache — the second run of an automation completes with **0 model calls**. Remembered paths are keyed by automation id. |
 | **9 — Store submission** | 🟡 Prep done; blocked on accounts/decisions | `docs/store/` (permission justifications, privacy policy draft, data-disclosure worksheet, checklist). `npm run zip` now ends with `scripts/release-check.mjs --release`, which refuses a package with dev code, a key, unexpected permissions, the placeholder name/version/icon or no server address. Today it fails on exactly those last four. |
 
@@ -428,21 +428,23 @@ onboarding paths, deleting the account while an agent works, all six
 languages). Nobody has done it by
 hand yet.
 
-## Unit tests — 370
+## Unit tests — 384
 
 `npm test` runs both sets, without the 30 Firestore tests.
 
-- **Extension (245):**
+- **Extension (258):**
   - the account: token refresh, run starts, refusals, prices, balances,
     deletion;
   - billing, fingerprints, redaction, site matching, concurrency;
   - run labels, the ledger, General prompts, remembered paths;
   - Collect data (page script on happy-dom fixtures, recipes, health,
     dedupe, exports);
-  - the conversation limit, schedules, every language's dictionary rules;
+  - schedules: the next time due, late, missed, waiting for the site,
+    starting once;
+  - the conversation limit, every language's dictionary rules;
   - preferences and the startup script, translatable errors;
   - the element menu cap.
-- **Backend (125):**
+- **Backend (126):**
   - the store contract, on memory and on the Firestore emulator;
   - sign-in with a verified Firebase token, account and run-start routes;
   - deleting an account: nothing left that names it, nothing late brings it
@@ -452,6 +454,7 @@ hand yet.
   - millicredit balances: trial, exact charge, overdraw, concurrent
     charges, idempotent top-up;
   - billing incl. the long-context step;
+  - nothing of a task, page, picture or answer is stored or logged;
   - the full app with a stub upstream: field whitelist, size and image
     caps, missing-usage estimate, unreadable reply, overdraw then 402, the
     blocking ceiling, production refusing unverified confirmation, refresh
@@ -474,13 +477,35 @@ hand yet.
   still open are credit expiry and refunds.
 - Strict read-only rollout (Q9)
 
-**Known bug — schedules never run.** Saving an automation with a schedule
-stores it and then shows an error, and no alarm is set: `scheduler.ts` passes
-`scheduledTime` to `chrome.alarms.create`, which only takes `when`. Found on
-27 December, there since the first version. Fixing it turns on runs nobody is
-watching, so check at the same time that startup reports missed runs:
-`syncScheduleAlarms` replaces the old alarms just before
-`detectMissedSchedules` looks for them.
+**Fixed on 27 December — schedules never ran.** One wrong property name meant
+no alarm was ever set, and no test had ever set a real one. Rewritten and
+checked in Chrome on the production build (a run saved in Compose started
+36 ms after its time with the service worker stopped):
+- The next time due is stored on the automation (`Task.nextRunAt`); the alarm
+  only wakes the extension. Restarts, sleep and updates neither lose nor
+  repeat a run.
+- Up to 5 minutes late still runs; later is missed and listed.
+- Two automations due together on one site run one after the other. A run
+  waits up to an hour for its site or a free slot.
+- A new time is missed, with a notification, while the last run still waits
+  for the user.
+- Saving a schedule asks for access to its sites straight away.
+- A run cut off by closing Chrome used to keep its site locked for good. It
+  is now ended when Chrome starts again.
+- Automations saved with a schedule before the fix start running once the
+  extension is updated.
+
+**Privacy check, 27 December.** The run history is only in the browser. Two
+corrections came out of it: the label of a clicked button went to the model
+with its card or account number (now removed, like on the rest of the page),
+and the privacy policy draft claimed too much. **Open:** pictures of the page
+(sent when the agent is lost) go unredacted, and onboarding doesn't mention
+that OpenAI may keep requests for up to 30 days. Settle both before the store
+submission.
+
+**Decided on 27 December: no list of deleted emails.** Someone who deletes
+their account can sign up again and get a new trial. It buys one short task
+and costs about €0.01; stopping it would mean keeping personal data.
 
 **Known gaps against the spec:**
 - Entitlement tokens stored unencrypted in Dexie settings (work package B)
@@ -495,8 +520,10 @@ watching, so check at the same time that startup reports missed runs:
 - Exports in Excel set to a European region (CSV uses semicolons there)
 - Language, theme, dark style and font switched with the side panel open; a
   General task in Italian
-- A scheduled collecting run at its real time; General with Collect data on
-  a real model
+- A scheduled collecting run at its real time, and a schedule across a real
+  sleep and wake; General with Collect data on a real model
+- Chrome's question for site access when a schedule is saved: that it opens is
+  checked, answering it isn't (a test can't click it)
 
 **Not yet built / open engineering items:**
 - Prompt-injection adversarial review (§14 Q8). It has to cover General and

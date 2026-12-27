@@ -148,7 +148,7 @@ function tableRows(runs: Run[], missed: AuditEvent[], filter: Filter): TableRow[
     ...missed.map((e): TableRow => ({
       kind: 'missed', id: e.id ?? e.ts,
       at: typeof e.meta?.scheduledFor === 'number' ? e.meta.scheduledFor : e.ts,
-      reason: e.summary,
+      reason: missedReasonText(e),
     })),
   ].sort((a, b) => b.at - a.at);
   return all.filter((row) => {
@@ -372,7 +372,7 @@ function MissedRow({ at, reason }: { at: number; reason: string }) {
       <td style={cell(false, mono)}>—</td>
       <td style={cell(false, mono)}>—</td>
       <td style={cell(false, mono)}>—</td>
-      <td style={cell(false)}>{missedReasonText(reason)}</td>
+      <td style={cell(false)}>{reason}</td>
     </tr>
   );
 }

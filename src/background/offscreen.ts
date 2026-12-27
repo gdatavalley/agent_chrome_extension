@@ -3,13 +3,16 @@
 // required by Chrome and shown in review.
 let creating: Promise<void> | null = null;
 
-export async function ensureOffscreen(): Promise<void> {
-  const url = chrome.runtime.getURL('offscreen.html');
+export async function hasOffscreen(): Promise<boolean> {
   const existing = await chrome.runtime.getContexts({
     contextTypes: ['OFFSCREEN_DOCUMENT'],
-    documentUrls: [url],
+    documentUrls: [chrome.runtime.getURL('offscreen.html')],
   }).catch(() => []);
-  if (existing.length > 0) return;
+  return existing.length > 0;
+}
+
+export async function ensureOffscreen(): Promise<void> {
+  if (await hasOffscreen()) return;
 
   creating ??= chrome.offscreen
     .createDocument({

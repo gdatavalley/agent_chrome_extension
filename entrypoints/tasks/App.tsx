@@ -26,9 +26,10 @@ import { automationDatasetId } from '../../src/collect/store';
 import { dayChoice, daysFor, type DayChoice } from '../../src/shared/schedule';
 import { DEFAULT_COLLECT_LIMITS } from '../../src/collect/dedupe';
 import { firstRestricted } from '../../src/collect/restricted';
+import { permissionPattern, taskOrigins } from '../../src/shared/origins';
 import { formatNumber, locale, t, tm, tn, type Key } from '../../src/i18n/core';
 import { rich } from '../../src/i18n/rich';
-import { errorText, missedReasonText } from '../../src/i18n/log';
+import { errorText } from '../../src/i18n/log';
 import { DEFAULT_GUARDRAILS, type GuardrailDefaults, type Run, type Task, type TaskCollect } from '../../src/shared/types';
 import { AutomationDetail } from './AutomationDetail';
 import { GeneralSection } from './General';
@@ -226,7 +227,7 @@ function AutomationCard({
                   <><a href={href} onClick={stop} style={{ color: 'var(--ink)' }}>{tn('count.runs', runs.length)}</a>{' · '}</>
                 )}
                 {task.missedReason
-                  ? `${scheduleLabel(task)} · ${missedReasonText(task.missedReason)}`
+                  ? `${scheduleLabel(task)} · ${tm(task.missedMsg, task.missedReason)}`
                   : `${lastCompleted != null ? t('tasks.card.lastCompleted', { when: compactWhen(lastCompleted) }) : relTime(task.lastRunAt)} · ${scheduleLabel(task)}`}
               </>
             )}
@@ -481,10 +482,9 @@ function Compose({ existing, prefill }: { existing?: Task; prefill?: Prefill }) 
       allowNewTabs: existing?.allowNewTabs ?? defaults.allowNewTabs,
       allowOffOrigin: existing?.allowOffOrigin ?? defaults.allowOffOrigin,
       allowIframes: existing?.allowIframes ?? defaults.allowIframes,
-      schedule: scheduled ? { days: daysFor(day, existing?.schedule?.days ?? []), time } : null,
+      schedule: scheduled ? { days: daysFor(day, existing?.schedule?.days ?? []), time: time || '09:00' } : null,
       createdAt: existing?.createdAt ?? stored?.createdAt ?? Date.now(),
       lastRunAt: existing?.lastRunAt,
-      missedReason: existing?.missedReason,
     };
   };
 
@@ -517,6 +517,12 @@ function Compose({ existing, prefill }: { existing?: Task; prefill?: Prefill }) 
       : undefined;
     setBusy(true);
     try {
+      // Nobody will be there to allow a site when the run starts. Must come
+      // before any other await: Chrome only asks right after a click.
+      if (task.schedule && !(await chrome.permissions.request({ origins: taskOrigins(task).map(permissionPattern) }))) {
+        setError(t('tasks.compose.scheduleAccess'));
+        return;
+      }
       await send({ type: 'task:save', task: collect ? { ...task, collect } : task });
       leave();
     } catch (err) {

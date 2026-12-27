@@ -143,8 +143,9 @@ export const tasks: { readonly [K in keyof typeof en]: string } = {
   'tasks.compose.everyDay': 'Todos los días',
   'tasks.compose.weekdays': 'De lunes a viernes',
   'tasks.compose.time': 'Hora',
-  'tasks.compose.chromeOpen': 'Las automatizaciones programadas solo se ejecutan mientras Chrome está abierto. Si Chrome está cerrado a esa hora, la ejecución se marca como perdida y te espera.',
+  'tasks.compose.chromeOpen': 'Las automatizaciones programadas solo se ejecutan mientras Chrome está abierto y el ordenador activo. Si no es así, la ejecución se marca como perdida y puedes iniciarla tú. Cada ejecución abre su sitio en una pestaña nueva.',
   'tasks.compose.staysReadOnly': 'Como nadie está mirando, las ejecuciones programadas siguen en solo lectura. Si algo necesita aprobación, se pone en pausa y te avisa.',
+  'tasks.compose.scheduleAccess': 'Cuando empieza una ejecución programada no hay nadie para permitir el acceso al sitio, así que hay que permitirlo ahora. Guarda de nuevo y elige Permitir.',
 
   // One automation's page: header and setup.
   'tasks.detail.back': '← Automatizaciones',

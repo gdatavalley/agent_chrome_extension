@@ -38,6 +38,7 @@ export type Request =
   | { type: 'data:erase' }
   | { type: 'panel:watch'; runId: string }
   | { type: 'loop:exited'; runId: string }
+  | { type: 'run:gated'; runId: string }
   | {
       type: 'dev:command';
       command: {

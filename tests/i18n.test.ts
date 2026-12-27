@@ -127,8 +127,8 @@ describe('stored messages', () => {
   });
 
   it('translates the scheduler’s missed-run reasons', () => {
-    expect(missedReasonText('Chrome closed')).toBe(en['missed.chromeClosed']);
-    expect(missedReasonText('Something else')).toBe('Something else');
+    expect(missedReasonText({ summary: 'english', meta: { reason: msg('missed.chromeClosed') } })).toBe(en['missed.chromeClosed']);
+    expect(missedReasonText({ summary: 'only english' })).toBe('only english');
   });
 });
 

@@ -85,6 +85,11 @@ async function runLoop(runId: string, resume: boolean): Promise<void> {
         if (r.state.startsWith('paused:') || r.error?.startsWith('no-access:')) {
           void devReport(r.id);
         }
+        // The loop stays while it waits for an approval, so nothing else
+        // would tell the service worker.
+        if (r.state === 'paused:gate') {
+          void chrome.runtime.sendMessage({ type: 'run:gated', runId: r.id }).catch(() => {});
+        }
       },
     };
     const loop = resume

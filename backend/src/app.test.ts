@@ -3,6 +3,7 @@
 // strip. The upstream OpenAI is a local stub whose reply each test can set.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
+import { inspect } from 'node:util';
 import { createApp } from './app';
 import { MemoryStore } from './store';
 
@@ -225,6 +226,38 @@ describe('hosted backend, end to end', () => {
     const refused = await call(app, access, { messages: MESSAGES });
     expect(refused.status).toBe(402);
     expect(upstreamCalls).toHaveLength(1);
+  });
+
+  it('keeps and logs nothing of what was asked, seen or answered', async () => {
+    const store = new MemoryStore();
+    const logged: unknown[] = [];
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const)
+      .map((m) => vi.spyOn(console, m).mockImplementation((...args) => { logged.push(args); }));
+    try {
+      const app = makeApp(store);
+      const { access, userId } = await signIn(app);
+      await store.topUp(userId, 1_000_000, 'pay_1'); // enough for every call
+      const ask = [
+        { role: 'system', content: 'CANARY-task pay the invoices on https://canary-site.test/account' },
+        { role: 'user', content: [
+          { type: 'text', text: 'CANARY-page IBAN IT60X0542811101000000123456' },
+          { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,CANARYscreenshot' } },
+        ] },
+      ];
+      // An ordinary reply, one without usage, an unreadable one, and an error.
+      const reply = { ...FAKE_COMPLETION, choices: [{ message: { role: 'assistant', content: 'CANARY-answer' } }] };
+      const replies = [JSON.stringify(reply), JSON.stringify({ choices: reply.choices }), 'CANARY-not json', '{"error":{"message":"CANARY-error"}}'];
+      for (nextReply of replies) await call(app, access, { messages: ask });
+      expect(upstreamCalls).toHaveLength(replies.length);
+      expect(JSON.stringify(upstreamCalls)).toMatch(/CANARY-task.*CANARY-page.*CANARYscreenshot/);
+      const kept = inspect(store, { depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity });
+      expect(kept).toContain('promptTokens');
+      expect(kept).not.toMatch(/canary/i);
+      expect(logged.length).toBeGreaterThan(0);
+      expect(inspect(logged, { depth: Infinity, maxStringLength: Infinity })).not.toMatch(/canary/i);
+    } finally {
+      spies.forEach((s) => s.mockRestore());
+    }
   });
 
   it('an account deleted while its call was running stays deleted', async () => {

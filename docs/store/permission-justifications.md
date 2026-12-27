@@ -55,14 +55,14 @@ than restarts.
 ## alarms
 
 Users can schedule tasks (e.g. "Mondays 09:00"). Alarms fire the schedule,
-and missed schedules (browser closed) are detected and shown to the user
-with the reason.
+and missed schedules (browser closed, computer asleep) are detected and shown
+to the user with the reason.
 
 ## notifications
 
-Notifies the user when a run completes, when it pauses waiting for an
-approval decision, and when a scheduled run was missed because Chrome was
-closed. No marketing use.
+Notifies the user when a run loses its tab, and when a scheduled run waits for
+them, stops early, couldn't start or was missed because Chrome was closed. No
+marketing use.
 
 ## optional_host_permissions (`https://*/*`, `http://localhost/*`)
 

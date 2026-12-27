@@ -141,8 +141,9 @@ export const tasks = {
   'tasks.compose.everyDay': 'Every day',
   'tasks.compose.weekdays': 'Weekdays',
   'tasks.compose.time': 'Time',
-  'tasks.compose.chromeOpen': 'Scheduled automations only run while Chrome is open. If Chrome is closed at the time, the run is marked as missed and waits for you.',
+  'tasks.compose.chromeOpen': 'Scheduled automations only run while Chrome is open and the computer is awake. If they can’t, the run is marked as missed and you can start it yourself. Each run opens its site in a new tab.',
   'tasks.compose.staysReadOnly': 'Because nobody is watching, scheduled runs stay read only. Anything needing approval pauses and notifies you instead.',
+  'tasks.compose.scheduleAccess': 'Nobody is there to allow the site when a scheduled run starts, so it has to be allowed now. Save again and choose Allow.',
 
   // One automation's page: header and setup.
   'tasks.detail.back': '← Automations',

@@ -22,10 +22,17 @@ sent anywhere except that provider.
 
 **Hosted credits.** Page content needed for each task step passes through our
 server en route to the model provider. We do not train on it, we do not store
-it, and we never log prompt content. We log metadata only: user ID, model,
-token counts, cached-token count, latency, credits consumed, step number, and
-a structural page fingerprint (page shape — roles and hierarchy — never page
-text).
+it, and we never log prompt content. For each step we keep only: the account's
+ID, the time, the model, the token counts, how long the answer took and what
+it cost. We do not record which sites or pages were used, what was asked, or
+what was answered.
+
+**What a step sends, in both modes.** The task, the steps so far, and a list
+of the texts, links and buttons on the page. Card numbers, IBANs and digit
+runs of 8 or more are removed from the page's part of it first, and password
+fields are left out. When the agent cannot find its way from that list, it
+also sends a picture of the visible part of the page. Nothing is removed from
+a picture.
 
 ## What is stored, and where
 
@@ -40,9 +47,11 @@ text).
   analytics. The user can view, export and delete it from the automation's
   Data tab; deleting the automation deletes it too.
 - **On our servers, for anyone who signs in:** the account's email address,
-  its sign-in record and sessions, credit balance, licence, a reference and
-  amount for each payment, and (hosted mode only) the metadata-only usage
-  ledger described above. Card details never reach us: Paddle takes the
+  its sign-in record (with Google sign-in, Google also passes the name and
+  profile picture, which are kept there) and sessions, credit balance,
+  licence, a reference and amount for each payment, and (hosted mode only)
+  the usage record described above. The run history itself is never sent to
+  us. Card details never reach us: Paddle takes the
   payment.
 
 ## What we never do
@@ -50,8 +59,9 @@ text).
 - We never log prompt content or page text on our servers.
 - We never sell data, and never share it except with the model provider that
   processes the task the user asked for.
-- We never read password fields; card and ID-number patterns are redacted
-  before any content leaves the machine.
+- We never read password fields. Card numbers, IBANs and long numbers are
+  removed from page text before it leaves the machine (not from pictures, see
+  above).
 - Analytics are off unless the user opts in (Settings → Your data), and the
   opt-in states exactly what would be sent.
 
@@ -76,8 +86,9 @@ Without signing in, the same screen erases only what is on the machine.
 
 ## Model providers
 
-Hosted traffic is processed by OpenAI under their API terms (no training on
-API data; 30-day abuse-monitoring retention). BYOK traffic is governed by the
+Hosted traffic is processed by OpenAI under their API terms: no training on
+API data, and OpenAI may keep requests and answers for up to 30 days to detect
+abuse. BYOK traffic is governed by the
 terms of whichever provider the user chose. Google Gemini free-tier keys are
 actively warned against in the product because free-tier content may be used
 for training.

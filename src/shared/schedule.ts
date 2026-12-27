@@ -47,3 +47,16 @@ export function scheduleLabel(task: Pick<Task, 'schedule'>): string {
     .join(', ');
   return t('schedule.days', { days, time });
 }
+
+// The first time after `after` that the schedule falls on, in the computer's
+// own time zone. Counted in calendar days, so it stays at 09:00 when the
+// clocks change. Null for a list with no days in it.
+export function nextOccurrence({ days, time }: NonNullable<Task['schedule']>, after: number): number | null {
+  const [h = 0, m = 0] = time.split(':').map(Number);
+  const start = new Date(after);
+  for (let i = 0; i <= 7; i++) {
+    const at = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i, h, m);
+    if (at.getTime() > after && days.includes(at.getDay())) return at.getTime();
+  }
+  return null;
+}

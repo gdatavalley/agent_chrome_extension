@@ -3,7 +3,7 @@
 // Pure — the Tasks tab, Settings › Runs and the tests all share one wording.
 import { isTerminal, type Gate, type Run, type Step } from './types';
 import { KEY_PROBLEM } from '../llm/paused';
-import { formatNumber, locale, t, tn } from '../i18n/core';
+import { formatNumber, locale, t, tn, type Key } from '../i18n/core';
 
 // The loop writes this when the step cap stops a run (loop.ts).
 export const STEP_LIMIT_PREFIX = 'Stopped after ';
@@ -15,25 +15,32 @@ export function wasReplayed(run: Run): boolean {
   return run.state === 'complete' && run.tier === 1;
 }
 
-export function outcomeLabel(run: Run): string {
+export function outcomeKey(run: Run): Key {
   switch (run.state) {
-    case 'complete': return wasReplayed(run) ? t('outcome.replayed') : t('outcome.completed');
-    case 'stopped:stuck': return t('outcome.stuck');
-    case 'stopped:user': return t('outcome.byUser');
+    case 'complete': return wasReplayed(run) ? 'outcome.replayed' : 'outcome.completed';
+    case 'stopped:stuck': return 'outcome.stuck';
+    case 'stopped:user': return 'outcome.byUser';
     case 'stopped:cap':
-      if (run.error?.startsWith(STEP_LIMIT_PREFIX)) return t('outcome.stepLimit');
-      if (run.error === CREDIT_CAP_NOTE) return t('outcome.creditCap');
-      return t('outcome.error');
-    case 'paused:gate': return t('outcome.gate');
-    case 'paused:detached': return t('outcome.detached');
-    case 'paused:credits': return t('outcome.credits');
-    case 'paused:auth': return t(isKeyProblem(run) ? 'outcome.key' : 'outcome.auth');
-    case 'paused:licence': return t('outcome.licence');
-    case 'paused:input': return t('outcome.input');
+      if (run.error?.startsWith(STEP_LIMIT_PREFIX)) return 'outcome.stepLimit';
+      if (run.error === CREDIT_CAP_NOTE) return 'outcome.creditCap';
+      return 'outcome.error';
+    case 'paused:gate': return 'outcome.gate';
+    case 'paused:detached': return 'outcome.detached';
+    case 'paused:credits': return 'outcome.credits';
+    case 'paused:auth': return isKeyProblem(run) ? 'outcome.key' : 'outcome.auth';
+    case 'paused:licence': return 'outcome.licence';
+    case 'paused:input': return 'outcome.input';
     case 'queued':
-      return run.error?.startsWith('no-access:') ? t('outcome.blocked') : t('outcome.starting');
-    default: return t('outcome.working');
+      return run.error?.startsWith('no-access:') ? 'outcome.blocked' : 'outcome.starting';
+    default: return 'outcome.working';
   }
+}
+
+export const outcomeLabel = (run: Run): string => t(outcomeKey(run));
+
+// Nothing more happens until the user does something.
+export function isWaitingOnUser(run: Run): boolean {
+  return run.state.startsWith('paused:') || (run.state === 'queued' && !!run.error?.startsWith('no-access:'));
 }
 
 // Paused until the user pays, signs in or fixes their key.

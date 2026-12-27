@@ -4,28 +4,22 @@
 // Holds no durable state — runs live in Dexie; this is orchestration only.
 import { db, getSetting } from '../memory/db';
 import { DEFAULT_WORKER_URL } from '../shared/build';
-import { closeOffscreen, ensureOffscreen } from './offscreen';
+import { closeOffscreen, ensureOffscreen, hasOffscreen } from './offscreen';
 import { refusalFor } from '../shared/concurrency';
 import { fail, UserError } from '../shared/messages';
-import { approvedOrigins, taskOrigins } from '../shared/origins';
-import { needsAccount } from '../shared/run-stats';
+import { approvedOrigins, permissionPattern, taskOrigins } from '../shared/origins';
+import { isWaitingOnUser, needsAccount, outcomeKey } from '../shared/run-stats';
 import {
   conversationLimit, DEFAULT_GUARDRAILS, isPaused, isTerminal,
   type DetachReason, type PickerDecision, type Run,
 } from '../shared/types';
 import { deleteDatasets } from '../collect/store';
 import { NOTIFY_DICTIONARIES } from '../i18n/notify';
-import { inLanguage, msg, resolveLanguage, type Msg } from '../i18n/core';
+import { inEnglish, inLanguage, msg, resolveLanguage, type Msg } from '../i18n/core';
 
 const GATE_DETACH_ALARM = 'gate-detach:'; // §3.4: detach after 3 min on a gate
 
 const attachedRuns = new Map<number, string>(); // tabId → runId (ephemeral)
-
-// Chrome match patterns don't support ports — strip them for permission ops.
-export function permissionPattern(siteOrOrigin: string): string {
-  const u = new URL(siteOrOrigin);
-  return `${u.protocol}//${u.hostname}/*`;
-}
 
 // The offscreen document's listener takes a beat to register after
 // createDocument resolves — retry instead of racing it.
@@ -91,24 +85,50 @@ export async function startRun(
     ...(hasAccess ? {} : { error: `no-access:${missing[0]}/*` }),
   };
   await db.runs.put(run);
-  await db.tasks.update(taskId, { missedReason: undefined });
+  await db.tasks.update(taskId, { missedReason: undefined, missedMsg: undefined });
   await db.audit.add({ ts: Date.now(), runId: run.id, taskId, type: 'run:start', summary: task.title });
 
   if (!hasAccess) {
+    await notifyIfUnattended(run);
     await refreshBadge();
     return { runId: run.id }; // parked; resume happens via the Blocked screen
   }
 
-  const tab = await chrome.tabs.create({ url: task.site, active: true });
-  if (tab.id == null) return fail(msg('error.noTabRun'));
-  run.tabId = tab.id;
-  await db.runs.update(run.id, { tabId: tab.id });
-
-  await attachDebugger(tab.id, run.id);
-  await ensureOffscreen();
-  await sendToOffscreen({ type: 'loop:start', runId: run.id });
+  try {
+    const tab = await openTab(task.site);
+    if (tab?.id == null) throw new UserError(msg('error.noTabRun'));
+    await db.runs.update(run.id, { tabId: tab.id });
+    await attachDebugger(tab.id, run.id);
+    await ensureOffscreen();
+    await sendToOffscreen({ type: 'loop:start', runId: run.id });
+  } catch (err) {
+    // Left as it is, the run would sit there as "Starting" and keep its site
+    // and its slot from every later one.
+    const why = err instanceof UserError ? err.msg : msg('error.startFailed', { detail: String(err) });
+    await db.runs.update(run.id, { state: 'stopped:cap', endedAt: Date.now(), error: inEnglish(why), errorMsg: why });
+    await detachForRun(run.id);
+    await refreshBadge();
+    return { runId: run.id, ...fail(why) };
+  }
   await refreshBadge();
   return { runId: run.id };
+}
+
+// Chrome can be running with no window open (always possible on a Mac).
+async function openTab(url: string): Promise<chrome.tabs.Tab | undefined> {
+  return chrome.tabs.create({ url, active: true })
+    .catch(async () => (await chrome.windows.create({ url }))?.tabs?.[0]);
+}
+
+// Nobody is watching a scheduled run, so it says when it needs someone.
+export async function notifyIfUnattended(run: Run): Promise<void> {
+  if (!run.scheduled) return;
+  const waiting = isWaitingOnUser(run) && run.state !== 'paused:detached'; // that one has its own
+  if (!waiting && run.state !== 'stopped:stuck' && run.state !== 'stopped:cap') return;
+  await notify(
+    msg(waiting ? 'notify.scheduleWaiting' : 'notify.scheduleStopped'),
+    msg('notify.scheduleFailedBody', { task: run.taskTitle, error: msg(outcomeKey(run)) }),
+  );
 }
 
 // ------------------------------------------------- general conversations ---
@@ -372,6 +392,26 @@ export async function endAllRuns(): Promise<void> {
   await Promise.all([...tabs].map((tabId) => chrome.debugger.detach({ tabId }).catch(() => {})));
 }
 
+// When the service worker starts and there is no offscreen document, Chrome was
+// closed (or the extension updated) in the middle of whatever still says it is
+// working. Those runs would keep their site and slot from every later one.
+// What they are is read before anything else gets to start a run.
+export async function endInterruptedRuns(): Promise<void> {
+  const [runs, loopsAlive] = await Promise.all([db.runs.toArray(), hasOffscreen()]);
+  if (loopsAlive) return;
+  // Closing Chrome can also reach us as "the tab was closed". A run the user
+  // started can be resumed from there; a scheduled one makes way for the next.
+  const cut = runs.filter((r) => loopIsLive(r) || (r.scheduled && r.state === 'paused:detached'));
+  const why = msg('error.interrupted');
+  for (const { id } of cut) {
+    await db.gates.where('runId').equals(id).filter((g) => g.status === 'pending')
+      .modify({ status: 'stopped', resolvedAt: Date.now() });
+    await db.runs.update(id, { state: 'stopped:cap', endedAt: Date.now(), error: inEnglish(why), errorMsg: why });
+    await notifyIfUnattended((await db.runs.get(id))!);
+  }
+  if (cut.length > 0) await refreshBadge();
+}
+
 export async function resumeRun(runId: string): Promise<{ error?: string; errorMsg?: Msg }> {
   const run = await db.runs.get(runId);
   if (!run) return fail(msg('error.nothingToResume'));
@@ -508,6 +548,7 @@ export async function onLoopExited(runId: string): Promise<void> {
   await detachForRun(runId);
   await armGateDetachTimer();
   const run = await db.runs.get(runId);
+  if (run) await notifyIfUnattended(run);
   const carryOn = run?.kind === 'general'
     && !run.archived
     && (run.state === 'complete' || run.state === 'stopped:stuck' || run.state === 'paused:input')

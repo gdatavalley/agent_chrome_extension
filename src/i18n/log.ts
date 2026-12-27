@@ -2,8 +2,8 @@
 // outcomes and gates keep their English text (the model's history and runs
 // recorded before translation read it); the Msg next to it, when there is
 // one, is what the screens show.
-import { t, tm, type Key } from './core';
-import type { Gate, Run, Step } from '../shared/types';
+import { t, tm, type Key, type Msg } from './core';
+import type { AuditEvent, Gate, Run, Step } from '../shared/types';
 
 const VERBS: Record<string, Key> = {
   Clicked: 'verb.clicked',
@@ -71,9 +71,7 @@ export function gateApproveText(gate: Pick<Gate, 'approveLabel' | 'approveMsg'>)
   return tm(gate.approveMsg, gate.approveLabel);
 }
 
-// A scheduled run that never happened: the audit summary the scheduler wrote.
-export function missedReasonText(summary: string): string {
-  if (summary === 'Chrome closed') return t('missed.chromeClosed');
-  if (summary === "The columns aren't confirmed yet") return t('missed.notConfirmed');
-  return summary;
+// Why a scheduled run never happened, from its row in the audit log.
+export function missedReasonText(e: Pick<AuditEvent, 'summary' | 'meta'>): string {
+  return tm(e.meta?.reason as Msg | undefined, e.summary);
 }

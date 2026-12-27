@@ -9,6 +9,8 @@
 //   stuck    [stuck] task hands off at tier 5 → stopped:stuck
 //   gate      [gate] task parks on a confirm gate → approved → completes
 //   readonly  [type] task in read-only mode → typing blocked → stuck
+//   scheduled an automation saved for the next minute starts by itself, once,
+//             read-only (takes up to a minute)
 //   offsite   [offsite] automation tries to leave its sites → blocked in code
 //   general   a conversation: start → done → ask (paused:input) → an
 //             automation runs meanwhile → answer → done → off-list site parks
@@ -90,6 +92,23 @@ const SCENARIOS = {
     expect: (r) =>
       r.run.state === 'stopped:stuck' &&
       r.steps.some((s) => s.kind === 'failure' && /read-only/.test(s.note ?? '')),
+  },
+  // Compose's Save with a schedule, then nothing but the clock. The time is
+  // worked out when the scenario starts, at least 5 seconds ahead.
+  scheduled: {
+    command: () => {
+      const at = new Date(Date.now() + 65_000);
+      const time = [at.getHours(), at.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':');
+      return { kind: 'saveTask', task: {
+        id: 'e2e-scheduled', title: 'Download invoices on time', site: `${HARNESS}/spike.html`, readOnly: false, maxSteps: 25,
+        allowNewTabs: false, allowOffOrigin: false, allowIframes: true, createdAt: Date.now(),
+        schedule: { days: [0, 1, 2, 3, 4, 5, 6], time },
+      } };
+    },
+    expect: (r) =>
+      r.run.state === 'complete' && r.run.taskId === 'e2e-scheduled' &&
+      r.run.scheduled === true && r.run.readOnly === true &&
+      new Date(r.run.startedAt).getSeconds() < 30 && r.task.nextRunAt > Date.now() + 20 * 3_600_000,
   },
   // The site allowlist is enforced in code (§5.2): the mock's first answer
   // navigates to example.com, which isn't one of the automation's sites. It
@@ -270,7 +289,7 @@ async function runScenario(name) {
   if (!sc) throw new Error(`unknown scenario ${name}`);
   if (existsSync(RESULTS)) rmSync(RESULTS);
 
-  await pushCommand(sc.command);
+  await pushCommand(typeof sc.command === 'function' ? sc.command() : sc.command);
   console.log(`[e2e] scenario "${name}" started`);
 
   // 180s, not 90s: the `real` scenario makes several live model calls, each a

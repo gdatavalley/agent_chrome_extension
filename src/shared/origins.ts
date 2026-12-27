@@ -1,6 +1,6 @@
 // Site allowlists, enforced in code (spec §5.2: guardrails never live only in
 // the prompt). Matching ignores ports, the same rule Chrome's match patterns
-// follow — and the reason permissionPattern() in run-controller strips them.
+// follow — and the reason permissionPattern() strips them.
 // Pure: no chrome.* calls, so it runs in the SW, the offscreen loop and tests.
 import type { Task } from './types';
 
@@ -87,6 +87,12 @@ export function approvedOrigins(patterns: readonly string[], workerUrl?: string)
 export function taskOrigins(task: Pick<Task, 'site' | 'extraSites'>): string[] {
   const start = new URL(task.site).origin;
   return [...new Set([start, ...(task.extraSites ?? [])])];
+}
+
+// Chrome match patterns don't support ports — strip them for permission ops.
+export function permissionPattern(siteOrOrigin: string): string {
+  const u = new URL(siteOrOrigin);
+  return `${u.protocol}//${u.hostname}/*`;
 }
 
 // "https://acme.com" → "acme.com"; how origins read in the UI.

@@ -30,7 +30,7 @@ export interface LedgerRow {
   costMc: number;
   /** True when the provider sent no usage and the charge is our estimate. */
   estimated?: boolean;
-  latencyMs?: number; stepNumber?: number; fingerprint?: string;
+  latencyMs?: number;
 }
 export interface RefreshRow { id: string; userId: string; tokenHash: string; expiresAt: number }
 export interface TopUpResult { balanceMc: number; applied: boolean }

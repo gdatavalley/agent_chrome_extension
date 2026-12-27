@@ -143,8 +143,9 @@ export const tasks: { readonly [K in keyof typeof en]: string } = {
   'tasks.compose.everyDay': 'Ogni giorno',
   'tasks.compose.weekdays': 'Giorni lavorativi',
   'tasks.compose.time': 'Ora',
-  'tasks.compose.chromeOpen': 'Le automazioni pianificate vengono eseguite solo mentre Chrome è aperto. Se a quell’ora Chrome è chiuso, l’esecuzione viene segnata come saltata e ti aspetta.',
+  'tasks.compose.chromeOpen': 'Le automazioni pianificate vengono eseguite solo mentre Chrome è aperto e il computer è attivo. Altrimenti l’esecuzione viene segnata come saltata e puoi avviarla tu. Ogni esecuzione apre il sito in una nuova scheda.',
   'tasks.compose.staysReadOnly': 'Dato che nessuno controlla, le esecuzioni pianificate restano in sola lettura. Tutto ciò che richiede approvazione si mette in pausa e ti avvisa.',
+  'tasks.compose.scheduleAccess': 'Quando parte un’esecuzione pianificata non c’è nessuno che possa consentire l’accesso al sito, quindi va consentito ora. Salva di nuovo e scegli Consenti.',
 
   // One automation's page: header and setup.
   'tasks.detail.back': '← Automazioni',

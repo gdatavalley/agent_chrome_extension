@@ -41,7 +41,12 @@ export interface Task {
   strictReadOnly?: boolean; // per-site network hardening (§5.1 secondary layer)
   createdAt: number;
   lastRunAt?: number;
-  missedReason?: string; // e.g. "Chrome closed"
+  // The next time the schedule is due, set by the scheduler. While waiting is
+  // on, that moment has come and the run waits for its site or a free slot.
+  nextRunAt?: number;
+  waiting?: boolean;
+  missedReason?: string; // why the last scheduled run didn't happen, in English
+  missedMsg?: Msg;
   // Saved by Compose before the column-setup run, so that run has a task to
   // drive. Hidden from the cards list and the scheduler; Save clears it,
   // Cancel deletes it, and startup removes drafts older than a day.

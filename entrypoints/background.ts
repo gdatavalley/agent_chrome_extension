@@ -14,35 +14,41 @@ import { msg, type Msg } from '../src/i18n/core';
 import type { DetachReason } from '../src/shared/types';
 import {
   startRun, stopRun, stopAllRuns, resumeRun, resolveGate,
-  onDebuggerDetach, onLoopExited, handleAlarm, refreshBadge, notify,
+  onDebuggerDetach, onLoopExited, handleAlarm, refreshBadge, notifyIfUnattended,
   startGeneral, sendInstruction, deleteConversation,
   decideColumns, setConversationCollect,
 } from '../src/background/run-controller';
 import { deleteAccount, eraseThisComputer } from '../src/background/account';
 import { ensureOffscreen } from '../src/background/offscreen';
-import { syncScheduleAlarms, handleScheduleAlarm, detectMissedSchedules } from '../src/background/scheduler';
+import { checkSchedules, isScheduleAlarm, startSchedules } from '../src/background/scheduler';
 
 export default defineBackground(() => {
+  startSchedules();
+
   // The action icon opens the Tasks tab, never the panel (UI spec §4.1).
   void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
   // Focus an already-open Tasks tab rather than stacking a new one on every
   // click — repeated clicks used to pile up duplicates, which read as "the
   // icon does nothing" when you were already looking at Tasks.
-  chrome.action.onClicked.addListener(() => {
-    void (async () => {
-      const url = chrome.runtime.getURL('tasks.html');
-      // Query broadly and compare: tabs.query match patterns are unreliable
-      // here, the same reason permissionPattern() exists in run-controller.
-      const open = (await chrome.tabs.query({})).find((t) => t.url?.startsWith(url));
-      if (open?.id != null) {
-        await chrome.tabs.update(open.id, { active: true });
-        if (open.windowId != null) {
-          await chrome.windows.update(open.windowId, { focused: true }).catch(() => {});
-        }
-        return;
+  const openTasks = async () => {
+    const url = chrome.runtime.getURL('tasks.html');
+    // Query broadly and compare: tabs.query match patterns are unreliable
+    // here, the same reason permissionPattern() exists.
+    const open = (await chrome.tabs.query({})).find((t) => t.url?.startsWith(url));
+    if (open?.id != null) {
+      await chrome.tabs.update(open.id, { active: true });
+      if (open.windowId != null) {
+        await chrome.windows.update(open.windowId, { focused: true }).catch(() => {});
       }
-      await chrome.tabs.create({ url });
-    })();
+      return;
+    }
+    await chrome.tabs.create({ url });
+  };
+  chrome.action.onClicked.addListener(() => void openTasks());
+  // Every notification is about a run or an automation, and both are there.
+  chrome.notifications.onClicked.addListener((id) => {
+    void chrome.notifications.clear(id);
+    void openTasks();
   });
 
   chrome.runtime.onInstalled.addListener((details) => {
@@ -56,8 +62,6 @@ export default defineBackground(() => {
   chrome.runtime.onStartup.addListener(() => {
     void (async () => {
       await cleanupDrafts();
-      await syncScheduleAlarms();
-      await detectMissedSchedules();
       await refreshBadge();
     })();
   });
@@ -73,7 +77,7 @@ export default defineBackground(() => {
   });
 
   chrome.alarms.onAlarm.addListener((alarm) => {
-    if (alarm.name.startsWith('sched:')) void handleScheduleAlarm(alarm.name);
+    if (isScheduleAlarm(alarm.name)) void checkSchedules();
     else void handleAlarm(alarm.name);
   });
 
@@ -182,7 +186,11 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
     case 'dev:command':
       if (import.meta.env.DEV) return devCommand(msg.command);
       throw new Error('dev commands are dev-build only');
-    case 'loop:exited': return onLoopExited((msg as unknown as { runId: string }).runId);
+    case 'loop:exited': return onLoopExited(msg.runId);
+    case 'run:gated': {
+      const run = await db.runs.get(msg.runId);
+      return run ? notifyIfUnattended(run) : null;
+    }
     default:
       throw new Error(`unknown message type: ${(msg as { type: string }).type}`);
   }
@@ -241,8 +249,12 @@ async function saveTask(task: Task): Promise<null> {
   // draft flag must not survive it, or the automation stays hidden, never
   // runs on schedule, and is swept with old drafts a day later.
   delete next.draft;
+  if (JSON.stringify(existing?.schedule ?? null) !== JSON.stringify(next.schedule ?? null)) {
+    delete next.nextRunAt; // the scheduler works out the new one
+    delete next.waiting;
+  }
   await db.tasks.put(next);
-  await syncScheduleAlarms();
+  await checkSchedules();
   return null;
 }
 
@@ -316,7 +328,7 @@ async function deleteAutomation(taskId: string): Promise<null> {
     await db.tasks.delete(taskId);
   });
   if (task) await forgetRememberedPaths(task);
-  await syncScheduleAlarms();
+  await checkSchedules();
   await refreshBadge();
   return null;
 }

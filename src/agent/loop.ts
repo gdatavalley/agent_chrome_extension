@@ -125,7 +125,9 @@ export class AgentLoop {
       } else if (s.kind === 'info' && s.verb === 'Collected') {
         this.history.push(`Collected: ${s.note ?? ''}`);
       } else if (s.kind === 'action') {
-        this.history.push(`${s.n}. ${s.verb}${s.target ? ` ${s.target}` : ''}`);
+        // A row with a ref names something on the page: redacted for the
+        // model, like the page itself.
+        this.history.push(`${s.n}. ${s.verb}${s.target ? ` ${s.ref ? redactText(s.target) : s.target}` : ''}`);
       } else if (s.kind === 'system' && s.verb === 'Done') {
         this.history.push(`Done: ${s.note ?? ''}`);
       } else if (s.kind === 'question') {
@@ -373,7 +375,7 @@ export class AgentLoop {
       run.stepCount += 1;
       const verb = VERBS[action.action] ?? 'Acted';
       const target = el?.name ?? (action.action === 'navigate' ? action.url : action.action === 'scroll' ? action.direction : '');
-      this.history.push(`${run.stepCount}. ${verb}${target ? ` ${target}` : ''}`);
+      this.history.push(`${run.stepCount}. ${verb}${target ? ` ${el ? redactText(target) : target}` : ''}`);
       if (el && action.action === 'click') this.replayTrail.push({ role: el.role, name: el.name });
       await this.row('action', verb, {
         target,
@@ -540,7 +542,7 @@ export class AgentLoop {
           collect: this.collecting,
           language: LANGUAGE_IN_ENGLISH[this.lang],
           history: this.history,
-          failureRecord: this.escalation.failurePrompt(),
+          failureRecord: redactText(this.escalation.failurePrompt()),
           menu: redactText(perception.menu),
           screenshotBase64,
         },
@@ -649,7 +651,7 @@ export class AgentLoop {
 
   private async miss(run: Run, summary: string, _perception: Perception): Promise<void> {
     this.escalation.noteMiss(run.stepCount, summary);
-    this.history.push(`· ${summary}`);
+    this.history.push(`· ${redactText(summary)}`);
     await this.checkpoint();
   }
 
