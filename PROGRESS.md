@@ -571,6 +571,8 @@ don't copy another tool's login. What the providers' own pages said that day:
    - The start model is `gpt-5.6-luna`, as for the others; the user decides
      whether `gpt-6-luna` (half the cost, read every code) replaces it.
 4. **Google:** its OpenAI-compatible address, plus the privacy check below.
+   **Waiting** for the user (27 December): funds on the test key's project,
+   and two decisions (see "Google: what was found").
 5. **Anthropic:** the only one that needs its own request and reply format.
 
 **What each provider needs** (addresses answered a made-up key on 27 December)
@@ -591,6 +593,39 @@ in D step 1; its texts are still in the dictionaries
 (`onboarding.key.billingConfirm`, `geminiTitle`, `geminiBody`). With Google,
 ask the question everywhere, in onboarding and in Settings › Keys, and store
 it on the key (`KeyRecord.billingEnabledConfirmed`).
+
+**Google: what was found** (27 December, its docs at aistudio.google.com/docs
+and free calls on the test key)
+- **The test key can't make calls:** `402`, "your prepayment credits are
+  depleted". Its model list answers (75 models, ids `models/…`, key needed,
+  so Settings › Models can't read it without the key, unlike OpenRouter and
+  OpenCode: Google gets a fixed list with prices).
+- **Its terms say the Gemini API is "for professional or business purposes,
+  not for consumer use"**, and that apps offered to users in the EEA,
+  Switzerland or the UK may use only paid services ("Paid" means a project
+  with an active billing account). **For the user to decide** (a lawyer's
+  question): offer Google to everyone, and should a Google key be accepted
+  only when the user confirms billing is on (recommended: yes, for everyone,
+  no location check)?
+- **Prices change on 1 January 2027:** `gemini-3.6-flash` and
+  `gemini-3.8-flash` go from $0.75 / $0.075 / $3.75 to $1.50 / $0.15 / $7.50
+  (input / cached / output per million). Unchanged: `gemini-3.5-flash-lite`
+  $0.30 / $0.03 / $2.50, `gemini-3.1-flash-lite` $0.25 / $0.025 / $1.50.
+  Output includes thinking. Google's answers carry no cost, so the price list
+  is the only source: use the 2027 prices.
+- **Not documented, to check live:** `response_format: json_object` on the
+  OpenAI-style address; whether `completion_tokens` includes thinking tokens
+  (it is billed); cached-token fields. Thinking can't be turned off on Gemini
+  3; `reasoning_effort` takes minimal (some models), low, medium, high.
+- **Errors:** wrapped in a JSON array (`[{ "error": { code, message, status }
+  }]`). A bad or missing key is a bare `400 INVALID_ARGUMENT` whose only
+  clue is the message ("Invalid Auth key.", "Please pass a valid API key"),
+  so Google needs its own reader that looks at the message without keeping
+  it. No funds: `402 RESOURCE_EXHAUSTED`. Docs: 403 permission, 404 model
+  not found, 429 rate limit.
+- **Keys:** the new format is `AQ.` and about 50 characters; the old one
+  `AIza…`. Add `AQ.` to `redactKeys()`, `KEY_FORMATS` and
+  `tests/fake-keys.ts`.
 
 **From the user**
 - Test keys: all four are in `.env` (27 December). OpenRouter ($5 limit)
