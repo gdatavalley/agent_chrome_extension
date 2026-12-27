@@ -2,9 +2,14 @@
 // Durable state lives in Dexie; orchestration lives in src/background/*.
 import { db, getSetting, setSetting } from '../src/memory/db';
 import { encryptText, decryptText } from '../src/shared/crypto';
-import { DEFAULT_MODEL, isTerminal } from '../src/shared/types';
+import { isTerminal } from '../src/shared/types';
 import { effectiveMode } from '../src/shared/build';
-import type { KeyRecord, LLMProviderId, Task, TaskCollect } from '../src/shared/types';
+import type { KeyRecord, ProviderId, Task, TaskCollect } from '../src/shared/types';
+import { displayOrigin } from '../src/shared/origins';
+import { isProviderId, PROVIDERS, type ProviderSpec } from '../src/llm/providers';
+import { getModelChoice } from '../src/llm/models';
+import { chooseKey } from '../src/llm/resolve';
+import { CallFailed, ownKeyProblem, pingProvider } from '../src/llm/router';
 import { automationDatasetId, clearDataset, deleteDatasets } from '../src/collect/store';
 import { DEFAULT_COLLECT_LIMITS } from '../src/collect/dedupe';
 import { initialColumns } from '../src/collect/recipe';
@@ -150,7 +155,7 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
     }
     case 'keys:add': return addKey(msg.provider, msg.key, msg.billingEnabledConfirmed);
     case 'keys:test': return testKey(msg.keyId);
-    case 'keys:delete': return db.keys.delete(msg.keyId);
+    case 'keys:delete': return deleteKey(msg.keyId);
     case 'task:save': return saveTask(msg.task);
     case 'task:draft': return saveDraft(msg.task);
     case 'task:cancelDraft': return cancelDraft(msg.taskId);
@@ -335,51 +340,32 @@ async function deleteAutomation(taskId: string): Promise<null> {
 
 // ---------------------------------------------------------------- keys ---
 // §10.5: verify with a real one-token round trip before accepting; encrypt
-// with Web Crypto; never render a stored key back (§11).
-
-const PROVIDER_ENDPOINTS: Partial<Record<LLMProviderId, { origin: string; url: string }>> = {
-  openai: { origin: 'https://api.openai.com/*', url: 'https://api.openai.com/v1/chat/completions' },
-  gemini: { origin: 'https://generativelanguage.googleapis.com/*', url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent' },
-};
+// with Web Crypto; never render a stored key back (§11). Each provider's
+// address and headers come from src/llm/providers.
 
 // The provider knows the key but won't run the model with it.
 class ModelRefusedError extends UserError {}
 
-// Extracts the provider's own message from an error body so a wrong model id
-// doesn't masquerade as a bad key.
-function providerMessage(body: string): string {
-  try {
-    const parsed = JSON.parse(body) as { error?: { message?: string } };
-    if (parsed.error?.message) return parsed.error.message;
-  } catch { /* not JSON — fall through to the raw text */ }
-  return body.slice(0, 200);
-}
-
 // The real one-token round trip (§10.5). Assumes host access is already held.
-async function pingProvider(provider: LLMProviderId, key: string, url: string): Promise<void> {
-  if (provider !== 'openai') throw new UserError(msg('error.providerUnsupported', { provider }));
-
-  // Model id comes from config, never a literal (§7.6) — a deprecated or
-  // unavailable model must be fixable in Settings, not in a Web Store review.
-  const { model } = await getSetting('model.config', DEFAULT_MODEL);
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ping' }] }),
-  });
-  if (res.ok) return;
-
-  const body = await res.text().catch(() => '');
-  const detail = providerMessage(body);
-  // OpenAI answers 403 with this code when the key's project lacks the model.
-  const noAccess = res.status === 403 && body.includes('model_not_found');
-  if (noAccess || res.status === 404 || res.status === 400) {
-    throw new ModelRefusedError(msg('error.modelRefused', { model, detail }));
+// What goes wrong is said in our own words: the provider's message can repeat
+// part of the key, so it is never shown.
+async function checkKey(spec: ProviderSpec, key: string): Promise<void> {
+  // The model chosen for this provider, so a deprecated or unavailable model
+  // is fixable in Settings, not in a Web Store review (§7.6).
+  const { model } = await getModelChoice(spec.id);
+  try {
+    await pingProvider(spec, key, model);
+  } catch (err) {
+    if (!(err instanceof CallFailed)) throw err;
+    switch (ownKeyProblem(err)) {
+      case 'model': throw new ModelRefusedError(msg('error.modelRefused', { model }));
+      case 'balance': throw new UserError(msg('error.keyBalance'));
+      case 'refused': throw new UserError(msg('error.keyRejected'));
+      default:
+        if (err.status === 429) throw new UserError(msg('error.call.busy'));
+        throw new UserError(msg('error.providerStatus', { status: err.status }));
+    }
   }
-  if (res.status === 401 || res.status === 403) {
-    throw new UserError(msg('error.keyRejected', { detail }));
-  }
-  throw new UserError(msg('error.providerStatus', { status: res.status, detail }));
 }
 
 // Add path. chrome.permissions.request MUST be the first await here: the
@@ -387,33 +373,34 @@ async function pingProvider(provider: LLMProviderId, key: string, url: string): 
 // is gone after a single microtask — a settings or Dexie read above this line
 // makes the grant fail with "must be called during a user gesture". The check
 // runs even for an already-granted origin, so this path always needs a gesture.
-async function verifyKeyRoundTrip(provider: LLMProviderId, key: string): Promise<void> {
-  const ep = PROVIDER_ENDPOINTS[provider];
-  if (!ep) throw new Error(`unknown provider ${provider}`);
-  const granted = await chrome.permissions.request({ origins: [ep.origin] });
-  if (!granted) throw new UserError(msg('error.accessRefused', { site: ep.origin }));
-  await pingProvider(provider, key, ep.url);
+async function verifyKeyRoundTrip(spec: ProviderSpec, key: string): Promise<void> {
+  const granted = await chrome.permissions.request({ origins: [spec.origin] });
+  if (!granted) throw new UserError(msg('error.accessRefused', { site: displayOrigin(spec.origin) }));
+  await checkKey(spec, key);
 }
 
 // Re-test path. Runs after Dexie reads, so it can never satisfy the gesture
 // check — it asserts existing access with permissions.contains(), which has no
 // gesture requirement, instead of asking for it again.
-async function revalidateKey(provider: LLMProviderId, key: string): Promise<void> {
-  const ep = PROVIDER_ENDPOINTS[provider];
-  if (!ep) throw new Error(`unknown provider ${provider}`);
-  const has = await chrome.permissions.contains({ origins: [ep.origin] });
-  if (!has) throw new UserError(msg('error.accessMissing', { site: ep.origin }));
-  await pingProvider(provider, key, ep.url);
+async function revalidateKey(spec: ProviderSpec, key: string): Promise<void> {
+  const has = await chrome.permissions.contains({ origins: [spec.origin] });
+  if (!has) throw new UserError(msg('error.accessMissing', { site: displayOrigin(spec.origin) }));
+  await checkKey(spec, key);
 }
 
 async function addKey(
-  provider: LLMProviderId,
+  provider: ProviderId,
   key: string,
   billingEnabledConfirmed?: boolean,
 ): Promise<{ keyId: string; label: string }> {
+  // Checked before anything awaits, so the permission request below still
+  // has the click (see verifyKeyRoundTrip).
+  if (!isProviderId(provider)) throw new Error('unknown provider');
+  key = key.trim();
+  const spec = PROVIDERS[provider];
   // A key that works, on an account without the chosen model, is kept as
   // unverified: Settings › Models only opens once there is a key.
-  const refused = await verifyKeyRoundTrip(provider, key).then(() => null, (err: unknown) => {
+  const refused = await verifyKeyRoundTrip(spec, key).then(() => null, (err: unknown) => {
     if (err instanceof ModelRefusedError) return err;
     throw err;
   });
@@ -432,6 +419,8 @@ async function addKey(
     ...(refused ? {} : { lastVerifiedAt: Date.now() }),
   };
   await db.keys.put(rec);
+  // The key just added is the one the agent uses.
+  await chooseKey(rec.id);
   // A working key that nothing uses is the worst failure mode in the product.
   // Adopt BYOK on the first key unless the user has credits to run on, so
   // this never overrides a hosted sign-in that works.
@@ -447,11 +436,24 @@ async function addKey(
 
 async function testKey(keyId: string): Promise<{ verified: boolean }> {
   const rec = await db.keys.get(keyId);
-  if (!rec) throw new Error('key not found');
+  if (!rec || !isProviderId(rec.provider)) throw new Error('key not found');
   const key = await decryptText(rec.ciphertext, rec.iv);
-  await revalidateKey(rec.provider, key);
+  await revalidateKey(PROVIDERS[rec.provider], key);
   await db.keys.update(keyId, { lastVerifiedAt: Date.now() });
   return { verified: true };
+}
+
+// Deleting a provider's last key also gives back access to its address:
+// nothing needs it any more.
+async function deleteKey(keyId: string): Promise<null> {
+  const rec = await db.keys.get(keyId);
+  await db.keys.delete(keyId);
+  if (rec && isProviderId(rec.provider)) {
+    const others = await db.keys.filter((k) => k.provider === rec.provider).count();
+    if (others === 0) await chrome.permissions.remove({ origins: [PROVIDERS[rec.provider].origin] }).catch(() => false);
+  }
+  if (await getSetting<string | null>('llm.keyId', null) === keyId) await setSetting('llm.keyId', null);
+  return null;
 }
 
 // Re-sync badge whenever runs change underneath us (SW restarts lose nothing

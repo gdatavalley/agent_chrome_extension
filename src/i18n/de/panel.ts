@@ -37,8 +37,14 @@ export const panel: { readonly [K in keyof typeof en]: string } = {
   'panel.signIn.body': 'Credits gehören zu Ihrem Konto. Melden Sie sich an und setzen Sie die Ausführung dann fort.',
   'panel.signIn.ownKey': 'Die erste Ausführung mit Ihrem eigenen Schlüssel ist kostenlos, weitere brauchen eine Lizenz. Melden Sie sich an, damit wir das prüfen können. Ihren Schlüssel sehen wir nie.',
   'panel.signIn.done': 'Sie sind angemeldet',
-  'panel.key.title': 'Prüfen Sie Ihren API-Schlüssel',
-  'panel.key.body': 'Ihr Schlüssel fehlt, oder Ihr Anbieter hat ihn abgelehnt. Korrigieren Sie ihn unter <link>Einstellungen › Schlüssel</link> und setzen Sie dann fort.',
+  'panel.key.missing.title': 'Fügen Sie Ihren API-Schlüssel hinzu',
+  'panel.key.missing.body': 'Es ist kein Schlüssel gespeichert. Fügen Sie unter <link>Einstellungen › Schlüssel</link> einen hinzu und setzen Sie dann fort.',
+  'panel.key.refused.title': 'Ihr Anbieter hat Ihren Schlüssel abgelehnt',
+  'panel.key.refused.body': 'Prüfen Sie ihn unter <link>Einstellungen › Schlüssel</link> oder fügen Sie dort einen neuen hinzu, und setzen Sie dann fort.',
+  'panel.key.balance.title': 'Ihr Anbieterkonto hat kein Guthaben mehr',
+  'panel.key.balance.body': 'Laden Sie bei Ihrem Anbieter Guthaben auf oder erhöhen Sie Ihr Ausgabenlimit, und setzen Sie dann fort.',
+  'panel.key.model.title': 'Ihr Anbieter führt dieses Modell nicht aus',
+  'panel.key.model.body': 'Wählen Sie unter <link>Einstellungen › Modelle</link> ein anderes Modell oder schalten Sie den Denkaufwand aus, und setzen Sie dann fort.',
 
   // General conversation: header lines.
   'panel.general.title': 'Allgemein',

@@ -230,6 +230,9 @@ export interface Run {
   model?: string;
   effort?: ModelConfig['reasoningEffort'];
   billing?: BillingTier;
+  provider?: ProviderId; // own key: whose key the run used
+  // Own key: some calls had no known price, so costUsd leaves them out.
+  unpriced?: boolean;
   // The billing mode our server let this run start in (claimRunStart). Unset
   // until then; a run taken up again in another mode is claimed again.
   claimed?: BillingTier;
@@ -338,15 +341,17 @@ export interface AuditEvent {
   meta?: Record<string, unknown>;
 }
 
-export type LLMProviderId = 'openai' | 'gemini' | 'ollama' | 'hosted' | 'mock';
+// The providers a user can bring an API key for. Everything about each one
+// (address, headers, prices) is in src/llm/providers/index.ts.
+export type ProviderId = 'openai';
 
 export interface KeyRecord {
   id: string;
-  provider: LLMProviderId;
+  provider: ProviderId;
   label: string; // sk-··········4f2a — never the key itself
   ciphertext: number[]; // AES-GCM
   iv: number[];
-  billingEnabledConfirmed?: boolean; // Gemini §7.7 hazard checkbox
+  billingEnabledConfirmed?: boolean; // Google: the user said billing is on (§7.7)
   createdAt: number;
   lastVerifiedAt?: number;
 }
@@ -357,6 +362,8 @@ export interface MeterStats {
   completedRuns: number;
   byokTokens: number;
   byokCostUsd: number;
+  // Tokens of models with no known price: in byokTokens, not in byokCostUsd.
+  byokUnpricedTokens?: number;
   monthBucket: string; // "2026-09" — BYOK totals reset monthly
 }
 
@@ -409,6 +416,9 @@ export interface ModelConfig {
   longContextThreshold?: number;
   longContextInputMultiplier?: number;
   longContextOutputMultiplier?: number;
+  // No known price (an own-key model the price list lacks): the prices above
+  // are 0, and runs show tokens without a cost.
+  unpriced?: boolean;
 }
 
 // Fallback only — §7.6: model IDs and prices live in remote config.
@@ -442,4 +452,6 @@ export interface UsageObject {
   prompt_tokens: number;
   completion_tokens: number;
   prompt_tokens_details?: { cached_tokens?: number };
+  // US dollars, when an own-key provider reports what the call cost.
+  cost?: number;
 }

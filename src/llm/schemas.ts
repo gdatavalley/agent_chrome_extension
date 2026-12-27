@@ -64,5 +64,6 @@ export interface ModelResult {
     prompt_tokens: number;
     completion_tokens: number;
     prompt_tokens_details?: { cached_tokens?: number };
+    cost?: number; // US dollars, when an own-key provider reports it
   };
 }

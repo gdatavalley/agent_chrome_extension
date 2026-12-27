@@ -70,6 +70,7 @@ export const common = {
   'cost.credits_one': '{n} credit',
   'cost.credits_other': '{n} credits',
   'cost.byok': '{tokens} tokens · {usd}',
+  'cost.tokens': '{tokens} tokens',
   'cost.mock': '{tokens} tokens · mock',
   'count.steps_one': '{n} step',
   'count.steps_other': '{n} steps',
@@ -248,10 +249,15 @@ export const common = {
   'error.deleteSignIn': 'Your sign-in has expired. Sign in again, then delete your account.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
-  'error.providerUnsupported': '{provider} keys can’t be used here. Choose another provider.',
-  'error.keyRejected': 'The provider rejected that key. {detail}',
-  'error.providerStatus': 'The provider answered {status}. {detail}',
-  'error.modelRefused': 'The provider didn\'t accept model "{model}". Set one your account can reach in Settings → Models. {detail}',
+  'error.keyRejected': 'Your provider refused this key. Check that you copied all of it and that it’s still active.',
+  'error.providerStatus': 'Your provider answered with error {status}. Try again in a few minutes.',
+  'error.modelRefused': 'The key is saved, but your provider won’t run model "{model}" with it. Choose a model your account can use in Settings › Models, then test the key again.',
+  'error.keyBalance': 'Your provider account has no funds left. Add funds with your provider, then try again.',
+  'error.call.busy': 'The model is getting too many requests right now. Try again in a few minutes.',
+  'error.call.failed': 'The model call failed with error {status}. Try again in a few minutes.',
+  'error.call.network': 'The model couldn’t be reached. Check your connection and try again.',
+  'error.call.unreadable': 'The model’s answer couldn’t be read. Try again.',
+  'error.call.unreadableOwn': 'The model’s answer couldn’t be read. Try again, or choose another model in Settings › Models.',
   'error.accessRefused': 'Access to {site} was not granted.',
   'error.accessMissing': "Access to {site} isn't granted. Delete this key and add it again.",
 } as const;

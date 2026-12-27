@@ -65,6 +65,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'cost.credits_one': '{n} credito',
   'cost.credits_other': '{n} crediti',
   'cost.byok': '{tokens} token · {usd}',
+  'cost.tokens': '{tokens} token',
   'cost.mock': '{tokens} token · mock',
   'count.steps_one': '{n} passaggio',
   'count.steps_other': '{n} passaggi',
@@ -243,10 +244,15 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.deleteSignIn': 'L’accesso è scaduto. Accedi di nuovo, poi elimina l’account.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
-  'error.providerUnsupported': 'Le chiavi {provider} non si possono usare qui. Scegli un altro provider.',
-  'error.keyRejected': 'Il provider ha rifiutato la chiave. {detail}',
-  'error.providerStatus': 'Il provider ha risposto {status}. {detail}',
-  'error.modelRefused': 'Il provider non ha accettato il modello "{model}". Impostane uno accessibile al tuo account in Impostazioni → Modelli. {detail}',
+  'error.keyRejected': 'Il provider ha rifiutato questa chiave. Controlla di averla copiata per intero e che sia ancora attiva.',
+  'error.providerStatus': 'Il provider ha risposto con l’errore {status}. Riprova tra qualche minuto.',
+  'error.modelRefused': 'La chiave è salvata, ma il provider non esegue il modello "{model}" con questa chiave. Scegli un modello che il tuo account può usare in Impostazioni › Modelli, poi verifica di nuovo la chiave.',
+  'error.keyBalance': 'Il tuo account del provider ha esaurito i fondi. Aggiungi fondi presso il provider, poi riprova.',
+  'error.call.busy': 'Il modello sta ricevendo troppe richieste in questo momento. Riprova tra qualche minuto.',
+  'error.call.failed': 'La chiamata al modello non è riuscita (errore {status}). Riprova tra qualche minuto.',
+  'error.call.network': 'Non è stato possibile raggiungere il modello. Controlla la connessione e riprova.',
+  'error.call.unreadable': 'Non è stato possibile leggere la risposta del modello. Riprova.',
+  'error.call.unreadableOwn': 'Non è stato possibile leggere la risposta del modello. Riprova, o scegli un altro modello in Impostazioni › Modelli.',
   'error.accessRefused': 'L’accesso a {site} non è stato concesso.',
   'error.accessMissing': 'L’accesso a {site} non è concesso. Elimina questa chiave e aggiungila di nuovo.',
 };

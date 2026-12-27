@@ -251,7 +251,8 @@ export const tasks: { readonly [K in keyof typeof en]: string } = {
   // Model and billing: "gpt-5-mini, effort low, your own key".
   'tasks.run.effort': 'esfuerzo {effort}',
   'tasks.run.byok': 'tu propia clave',
-  'tasks.run.hosted': 'créditos del servicio',
+  'tasks.run.byokProvider': 'tu propia clave de {provider}',
+  'tasks.run.hosted': 'créditos',
   'tasks.run.mock': 'proveedor mock',
   // Guardrails then: "Read only on, max 50 steps, new tabs off, other sites blocked".
   'tasks.run.gReadOnly': 'Solo lectura: {state}',

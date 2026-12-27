@@ -13,13 +13,15 @@ import { send } from '../../src/shared/messages';
 import { costLabel, creditsLabel, formatUsdFixed, outcomeLabel } from '../../src/shared/run-stats';
 import { approvedOrigins } from '../../src/shared/origins';
 import {
-  DEFAULT_GUARDRAILS, DEFAULT_MODEL, conversationLimit,
-  type GuardrailDefaults, type KeyRecord, type ModelConfig, type Run,
+  DEFAULT_GUARDRAILS, conversationLimit,
+  type GuardrailDefaults, type KeyRecord, type ProviderId, type Run,
 } from '../../src/shared/types';
 import { getSetting, setSetting } from '../../src/memory/db';
 import { formatTokens } from '../../src/collect/limit';
-import { setLlmMode, type LlmMode } from '../../src/llm/resolve';
-import { locale, t, tn, type Key } from '../../src/i18n/core';
+import { chooseKey, setLlmMode, type LlmMode } from '../../src/llm/resolve';
+import { getModelChoice, modelConfig, setModelChoice, type ModelChoice } from '../../src/llm/models';
+import { isProviderId, keyInUse, knownModel, PROVIDER_IDS, PROVIDERS } from '../../src/llm/providers';
+import { formatNumber, locale, t, tn, type Key } from '../../src/i18n/core';
 import { rich } from '../../src/i18n/rich';
 import { Appearance } from './Appearance';
 
@@ -249,6 +251,7 @@ function Row({ label, on, onState }: { label: string; on: () => void; onState: b
 
 // Sites must mirror chrome.permissions live — re-read on focus (UI §10.1).
 function Sites() {
+  const { mode } = useBilling();
   const [all, setAll] = useState<string[]>([]);
   const [worker, setWorker] = useState<string | undefined>();
   const refresh = () => {
@@ -277,7 +280,8 @@ function Sites() {
           <button className="btn btn--danger" onClick={() => void send({ type: 'permissions:revoke', origin: o }).then(refresh)}>{t('options.sites.revoke')}</button>
         </div>
       ))}
-      {providers.length > 0 && (
+      {/* On credits this would name a provider the agent doesn't use. */}
+      {providers.length > 0 && mode !== 'hosted' && (
         <p className="meta" style={{ color: 'var(--ink-60)', marginTop: 14 }}>
           {t('options.sites.providers', { list: providers.map((p) => p.replace(/^https?:\/\//, '').replace(/\/\*?$/, '')).join(', ') })}
         </p>
@@ -286,21 +290,52 @@ function Sites() {
   );
 }
 
+// The key the agent uses, live: the chosen one, or else the newest.
+function useKeys(): { keys: KeyRecord[]; inUse?: KeyRecord } | undefined {
+  return useLiveQuery(async () => {
+    const keys = await db.keys.toArray();
+    return { keys, inUse: keyInUse(keys, await getSetting<string | null>('llm.keyId', null)) };
+  }, []);
+}
+
 function Keys() {
-  const keys = useLiveQuery(() => db.keys.toArray(), []);
+  const saved = useKeys();
   const { loaded, mode, signedIn } = useBilling();
+  if (!loaded || !saved) return null;
+  const { keys, inUse } = saved;
+  const modeRow = (
+    <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 18 }}>
+      {t('options.keys.mode')} <ModeSwitcher />
+    </p>
+  );
+  // On credits the agent uses none of the user's keys, and nothing here names
+  // a provider (PROJECT.md rule 13).
+  if (mode === 'hosted') {
+    return (
+      <>
+        <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.keys')}</h3>
+        <p className="prose" style={{ color: 'var(--ink-60)', margin: 0, maxWidth: '58ch' }}>
+          {t('options.keys.creditsIntro')}
+        </p>
+        {keys.length > 0 && (
+          <p className="prose" style={{ color: 'var(--ink-60)', margin: '10px 0 0', maxWidth: '58ch' }}>
+            {tn('options.keys.unused', keys.length)}
+          </p>
+        )}
+        {modeRow}
+      </>
+    );
+  }
   return (
     <>
       <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.keys')}</h3>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px' }}>
         {t('options.keys.intro')}
       </p>
-      {(keys ?? []).map((k) => <KeyRow key={k.id} rec={k} />)}
+      {keys.map((k) => <KeyRow key={k.id} rec={k} inUse={k.id === inUse?.id} several={keys.length > 1} />)}
       <AddKey />
-      <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 18 }}>
-        {t('options.keys.mode')} <ModeSwitcher />
-      </p>
-      {loaded && mode === 'byok' && !signedIn && (
+      {modeRow}
+      {mode === 'byok' && !signedIn && (
         <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 16, marginTop: 18, maxWidth: '58ch' }}>
           <OwnKeySignIn />
         </div>
@@ -309,7 +344,7 @@ function Keys() {
   );
 }
 
-function KeyRow({ rec }: { rec: KeyRecord }) {
+function KeyRow({ rec, inUse, several }: { rec: KeyRecord; inUse: boolean; several: boolean }) {
   const [state, setState] = useState<'idle' | 'testing' | 'ok'>('idle');
   const [error, setError] = useState<string | null>(null);
 
@@ -326,12 +361,15 @@ function KeyRow({ rec }: { rec: KeyRecord }) {
 
   return (
     <>
-      <div className="setting-row">
-        <span style={{ flex: 1 }}>{rec.provider}</span>
+      <div className="setting-row" style={{ gap: 10 }}>
+        <span style={{ flex: 1 }}>{providerName(rec.provider)}</span>
         <span className="mono meta">{rec.label}</span>
         <span className="mono meta">
           {rec.lastVerifiedAt ? t('options.keys.verified', { date: shortDate(rec.lastVerifiedAt) }) : t('options.keys.unverified')}
         </span>
+        {several && (inUse
+          ? <span className="mono meta" style={{ color: 'var(--ink)' }}>{t('options.keys.inUse')}</span>
+          : <button className="btn btn--ghost" onClick={() => void chooseKey(rec.id)}>{t('options.keys.use')}</button>)}
         <button className="btn btn--outline" onClick={test}>
           {state === 'testing' ? t('options.keys.testing') : state === 'ok' ? t('options.keys.works') : t('options.keys.test')}
         </button>
@@ -345,19 +383,25 @@ function KeyRow({ rec }: { rec: KeyRecord }) {
   );
 }
 
+function providerName(id: string): string {
+  return isProviderId(id) ? PROVIDERS[id].name : id;
+}
+
 // Adding a key requests the provider's host permission inside the keys:add
 // route, and that grant only sees this click's gesture while nothing has
 // awaited yet — so send() is the first statement here, and the result is
 // handled with .then rather than await to keep it that way.
 function AddKey() {
+  const [provider, setProvider] = useState<ProviderId>(PROVIDER_IDS[0]!);
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const spec = PROVIDERS[provider];
 
   const add = () => {
     setBusy(true);
     setError(null);
-    void send({ type: 'keys:add', provider: 'openai', key })
+    void send({ type: 'keys:add', provider, key })
       .then(() => setKey(''))
       .catch((err) => setError(err instanceof Error ? err.message : String(err)))
       .finally(() => setBusy(false));
@@ -367,11 +411,18 @@ function AddKey() {
     <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 16 }}>
       <div className="lead" style={{ fontSize: 13, marginBottom: 9 }}>{t('options.keys.addTitle')}</div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+        <select
+          className="input" style={{ width: 150, flex: 'none' }} aria-label={t('options.keys.provider')}
+          value={provider} onChange={(e) => { setProvider(e.target.value as ProviderId); setError(null); }}
+        >
+          {PROVIDER_IDS.map((id) => <option key={id} value={id}>{PROVIDERS[id].name}</option>)}
+        </select>
         <input
-          className="input" type="password" aria-label={t('options.keys.keyAria')} placeholder="sk-…"
+          className="input" type="password" autoComplete="off" spellCheck={false}
+          aria-label={t('options.keys.keyAria', { provider: spec.name })} placeholder={spec.keyPlaceholder}
           value={key} onChange={(e) => { setKey(e.target.value); setError(null); }}
         />
-        <button className="btn btn--outline" style={{ flex: 'none' }} onClick={add}>
+        <button className="btn btn--outline" style={{ flex: 'none' }} disabled={busy || key.trim().length < 8} onClick={add}>
           {busy ? t('options.keys.verifying') : t('options.keys.add')}
         </button>
       </div>
@@ -399,13 +450,20 @@ function ModeSwitcher() {
   );
 }
 
+// The model of the provider whose key is in use: one choice per provider.
 function Models({ onOpenKeys }: { onOpenKeys: () => void }) {
   const { mode } = useBilling();
-  const keyCount = useLiveQuery(() => db.keys.count(), []);
-  const [m, setM] = useState<ModelConfig | null>(null);
-  useEffect(() => { void getSetting('model.config', DEFAULT_MODEL).then(setM); }, []);
-  if (!m || keyCount === undefined) return null;
-  if (mode === 'byok' && keyCount === 0) {
+  const saved = useKeys();
+  // Dev builds can run the mock without a key; they show OpenAI's choice.
+  const provider: ProviderId = saved?.inUse?.provider ?? 'openai';
+  const [choice, setChoice] = useState<{ provider: ProviderId; value: ModelChoice } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void getModelChoice(provider).then((value) => { if (live) setChoice({ provider, value }); });
+    return () => { live = false; };
+  }, [provider]);
+  if (!saved || choice?.provider !== provider) return null;
+  if (mode === 'byok' && !saved.inUse) {
     return (
       <>
         <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.models')}</h3>
@@ -419,10 +477,14 @@ function Models({ onOpenKeys }: { onOpenKeys: () => void }) {
       </>
     );
   }
-  const update = async (patch: Partial<ModelConfig>) => {
-    const next = { ...m, ...patch };
-    setM(next);
-    await setSetting('model.config', next);
+  const spec = PROVIDERS[provider];
+  const value = choice.value;
+  const m = modelConfig(provider, value);
+  const fixedEffort = knownModel(provider, value.model)?.noEffort === true;
+  const update = (patch: Partial<ModelChoice>) => {
+    const next = { ...value, ...patch };
+    setChoice({ provider, value: next });
+    void setModelChoice(provider, next);
   };
   return (
     <>
@@ -430,19 +492,24 @@ function Models({ onOpenKeys }: { onOpenKeys: () => void }) {
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 18px', maxWidth: '58ch' }}>
         {t('options.models.intro')}
       </p>
+      <div className="setting-row"><span>{t('options.models.provider')}</span><span>{spec.name}</span></div>
       <div className="setting-row">
         <span>{t('options.models.model')}</span>
         <input
           className="input mono" style={{ width: 260, fontSize: 12 }} aria-label={t('options.models.modelAria')}
-          value={m.model} onChange={(e) => void update({ model: e.target.value })}
+          list="model-suggestions" spellCheck={false}
+          value={value.model} onChange={(e) => update({ model: e.target.value })}
         />
+        <datalist id="model-suggestions">
+          {spec.suggested.map((id) => <option key={id} value={id} />)}
+        </datalist>
       </div>
       <div className="setting-row">
         <span>{t('options.models.effort')}</span>
         <select
           className="input" style={{ width: 130 }} aria-label={t('options.models.effort')}
-          value={m.reasoningEffort}
-          onChange={(e) => void update({ reasoningEffort: e.target.value as ModelConfig['reasoningEffort'] })}
+          value={m.reasoningEffort} disabled={fixedEffort}
+          onChange={(e) => update({ reasoningEffort: e.target.value as ModelChoice['reasoningEffort'] })}
         >
           <option value="low">{t('options.models.effortLow')}</option>
           <option value="medium">{t('options.models.effortMedium')}</option>
@@ -450,9 +517,18 @@ function Models({ onOpenKeys }: { onOpenKeys: () => void }) {
           <option value="off">{t('options.models.effortOff')}</option>
         </select>
       </div>
-      <div className="setting-row"><span>{t('options.models.input')}</span><span className="mono meta">{formatUsdFixed(m.inputPer1M)}</span></div>
-      <div className="setting-row"><span>{t('options.models.cachedInput')}</span><span className="mono meta">{formatUsdFixed(m.cachedInputPer1M)}</span></div>
-      <div className="setting-row"><span>{t('options.models.output')}</span><span className="mono meta">{formatUsdFixed(m.outputPer1M)}</span></div>
+      {m.unpriced ? (
+        <>
+          <div className="setting-row"><span>{t('options.models.prices')}</span><span className="mono meta">{t('options.models.unpriced')}</span></div>
+          <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 14, maxWidth: '58ch' }}>{t('options.models.unpricedNote')}</p>
+        </>
+      ) : (
+        <>
+          <div className="setting-row"><span>{t('options.models.input')}</span><span className="mono meta">{formatUsdFixed(m.inputPer1M)}</span></div>
+          <div className="setting-row"><span>{t('options.models.cachedInput')}</span><span className="mono meta">{formatUsdFixed(m.cachedInputPer1M)}</span></div>
+          <div className="setting-row"><span>{t('options.models.output')}</span><span className="mono meta">{formatUsdFixed(m.outputPer1M)}</span></div>
+        </>
+      )}
       <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 14, maxWidth: '58ch' }}>
         {rich('options.models.costNote', { m: (chunk) => <span className="mono" style={{ fontSize: 12 }}>{chunk}</span> })}
       </p>
@@ -549,6 +625,11 @@ function Spending() {
         <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 14, maxWidth: '58ch' }}>
           {t('options.spending.byokNote')}
         </p>
+        {(meter?.byokUnpricedTokens ?? 0) > 0 && (
+          <p className="prose" style={{ color: 'var(--ink-60)', marginTop: 10, maxWidth: '58ch' }}>
+            {t('options.spending.unpricedNote', { tokens: formatNumber(Math.round((meter?.byokUnpricedTokens ?? 0) / 1000)) })}
+          </p>
+        )}
         {!billing.licence && (
           <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 18, marginTop: 18 }}>
             <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 14px', maxWidth: '58ch' }}>

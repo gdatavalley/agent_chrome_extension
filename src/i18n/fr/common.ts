@@ -64,6 +64,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'cost.credits_one': '{n} crédit',
   'cost.credits_other': '{n} crédits',
   'cost.byok': '{tokens} tokens · {usd}',
+  'cost.tokens': '{tokens} tokens',
   'cost.mock': '{tokens} tokens · mock',
   'count.steps_one': '{n} étape',
   'count.steps_other': '{n} étapes',
@@ -242,10 +243,15 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.deleteSignIn': 'Votre connexion a expiré. Reconnectez-vous, puis supprimez votre compte.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
-  'error.providerUnsupported': 'Les clés {provider} ne peuvent pas être utilisées ici. Choisissez un autre fournisseur.',
-  'error.keyRejected': 'Le fournisseur a refusé cette clé. {detail}',
-  'error.providerStatus': 'Le fournisseur a répondu {status}. {detail}',
-  'error.modelRefused': 'Le fournisseur n’a pas accepté le modèle "{model}". Indiquez-en un accessible à votre compte dans Paramètres → Modèles. {detail}',
+  'error.keyRejected': 'Votre fournisseur a refusé cette clé. Vérifiez que vous l’avez copiée en entier et qu’elle est toujours active.',
+  'error.providerStatus': 'Votre fournisseur a répondu avec l’erreur {status}. Réessayez dans quelques minutes.',
+  'error.modelRefused': 'La clé est enregistrée, mais votre fournisseur n’exécute pas le modèle "{model}" avec elle. Choisissez un modèle accessible à votre compte dans Paramètres › Modèles, puis testez à nouveau la clé.',
+  'error.keyBalance': 'Votre compte fournisseur n’a plus de fonds. Ajoutez des fonds chez votre fournisseur, puis réessayez.',
+  'error.call.busy': 'Le modèle reçoit trop de requêtes en ce moment. Réessayez dans quelques minutes.',
+  'error.call.failed': 'L’appel au modèle a échoué (erreur {status}). Réessayez dans quelques minutes.',
+  'error.call.network': 'Impossible de joindre le modèle. Vérifiez votre connexion et réessayez.',
+  'error.call.unreadable': 'La réponse du modèle n’a pas pu être lue. Réessayez.',
+  'error.call.unreadableOwn': 'La réponse du modèle n’a pas pu être lue. Réessayez, ou choisissez un autre modèle dans Paramètres › Modèles.',
   'error.accessRefused': 'L’accès à {site} n’a pas été accordé.',
   'error.accessMissing': 'L’accès à {site} n’est pas accordé. Supprimez cette clé et ajoutez-la à nouveau.',
 };

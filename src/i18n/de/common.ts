@@ -72,6 +72,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'cost.credits_one': '{n} Credit',
   'cost.credits_other': '{n} Credits',
   'cost.byok': '{tokens} Token · {usd}',
+  'cost.tokens': '{tokens} Token',
   'cost.mock': '{tokens} Token · mock',
   'count.steps_one': '{n} Schritt',
   'count.steps_other': '{n} Schritte',
@@ -250,10 +251,15 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.deleteSignIn': 'Ihre Anmeldung ist abgelaufen. Melden Sie sich erneut an und löschen Sie dann Ihr Konto.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
-  'error.providerUnsupported': 'Schlüssel von {provider} lassen sich hier nicht verwenden. Wählen Sie einen anderen Anbieter.',
-  'error.keyRejected': 'Der Anbieter hat diesen Schlüssel abgelehnt. {detail}',
-  'error.providerStatus': 'Der Anbieter antwortete mit {status}. {detail}',
-  'error.modelRefused': 'Der Anbieter hat das Modell "{model}" nicht akzeptiert. Legen Sie unter Einstellungen → Modelle eines fest, das Ihr Konto nutzen kann. {detail}',
+  'error.keyRejected': 'Ihr Anbieter hat diesen Schlüssel abgelehnt. Prüfen Sie, ob Sie ihn vollständig kopiert haben und ob er noch aktiv ist.',
+  'error.providerStatus': 'Ihr Anbieter antwortete mit Fehler {status}. Versuchen Sie es in ein paar Minuten erneut.',
+  'error.modelRefused': 'Der Schlüssel ist gespeichert, aber Ihr Anbieter führt das Modell "{model}" damit nicht aus. Wählen Sie unter Einstellungen › Modelle eines, das Ihr Konto nutzen kann, und testen Sie den Schlüssel dann erneut.',
+  'error.keyBalance': 'Ihr Anbieterkonto hat kein Guthaben mehr. Laden Sie bei Ihrem Anbieter Guthaben auf und versuchen Sie es dann erneut.',
+  'error.call.busy': 'Das Modell erhält gerade zu viele Anfragen. Versuchen Sie es in ein paar Minuten erneut.',
+  'error.call.failed': 'Der Modellaufruf ist fehlgeschlagen (Fehler {status}). Versuchen Sie es in ein paar Minuten erneut.',
+  'error.call.network': 'Das Modell war nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.',
+  'error.call.unreadable': 'Die Antwort des Modells konnte nicht gelesen werden. Versuchen Sie es erneut.',
+  'error.call.unreadableOwn': 'Die Antwort des Modells konnte nicht gelesen werden. Versuchen Sie es erneut oder wählen Sie unter Einstellungen › Modelle ein anderes Modell.',
   'error.accessRefused': 'Der Zugriff auf {site} wurde nicht gewährt.',
   'error.accessMissing': 'Der Zugriff auf {site} ist nicht gewährt. Löschen Sie diesen Schlüssel und fügen Sie ihn erneut hinzu.',
 };

@@ -45,12 +45,12 @@ describe('modelDetails (never names the model behind credits)', () => {
   };
 
   it('a credits run shows only the billing, even with a model recorded', () => {
-    expect(modelDetails(run({ billing: 'hosted', model: 'gpt-5.6-luna', effort: 'low' }))).toEqual({ text: 'hosted credits' });
-    expect(modelDetails(run({ billing: 'hosted' }))).toEqual({ text: 'hosted credits' });
+    expect(modelDetails(run({ billing: 'hosted', model: 'gpt-5.6-luna', effort: 'low' }))).toEqual({ text: 'credits' });
+    expect(modelDetails(run({ billing: 'hosted' }))).toEqual({ text: 'credits' });
   });
 
   it('a run recorded before billing was stored counts as credits if it spent any', () => {
-    expect(modelDetails(run({ billing: undefined, creditsUsed: 3, model: 'gpt-5.6-luna' }))).toEqual({ text: 'hosted credits' });
+    expect(modelDetails(run({ billing: undefined, creditsUsed: 3, model: 'gpt-5.6-luna' }))).toEqual({ text: 'credits' });
     expect(modelDetails(run({ billing: undefined, creditsUsed: 0, model: 'gpt-5.6-luna' }))).toEqual({ text: 'Not recorded' });
   });
 
@@ -60,6 +60,11 @@ describe('modelDetails (never names the model behind credits)', () => {
     expect(shown({ billing: 'byok', model: 'gpt-5-mini', effort: 'off' })).toBe('gpt-5-mini, your own key');
     expect(shown({ billing: 'mock', model: 'mock-1', effort: 'medium' })).toBe('mock-1, effort medium, mock provider');
     expect(shown({ billing: 'byok', model: undefined })).toBe('Not recorded');
+  });
+
+  it('an own-key run says whose key it used, when it recorded that', () => {
+    expect(shown({ billing: 'byok', model: 'gpt-5.4-mini', effort: 'low', provider: 'openai' }))
+      .toBe('gpt-5.4-mini, effort low, your own OpenAI key');
   });
 
   it('in every language, a credits run shows no model id', () => {
@@ -78,6 +83,10 @@ describe('costLabel (the unit the user pays in)', () => {
     expect(costLabel(run({ billing: 'hosted', creditsUsed: 1234 }))).toBe('1,234 credits');
     expect(costLabel(run({ billing: 'byok', tokens: 18_240, costUsd: 0.00412 }))).toBe('18k tokens · $0.0041');
     expect(costLabel(run({ billing: 'mock', tokens: 900 }))).toBe('900 tokens · mock');
+  });
+
+  it('a model with no known price shows its tokens and no amount', () => {
+    expect(costLabel(run({ billing: 'byok', tokens: 18_240, unpriced: true }))).toBe('18k tokens');
   });
 
   it('shows credits whole, however exact the charge was', () => {

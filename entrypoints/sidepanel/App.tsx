@@ -16,7 +16,8 @@ import { costLabel, creditsLabel, formatTokens, formatUsdFixed, isKeyProblem } f
 import { DEFAULT_COLLECT_LIMITS } from '../../src/collect/dedupe';
 import { conversationUsage, formatTokens as formatLimitTokens, type ConversationUsage } from '../../src/collect/limit';
 import { csvDelimiter, dateLabel, exportFileName, toCsv } from '../../src/collect/export';
-import { formatNumber, language, t, tn } from '../../src/i18n/core';
+import { formatNumber, language, t, tn, type Key } from '../../src/i18n/core';
+import { keyProblemOf, type KeyProblem } from '../../src/llm/paused';
 import { errorText, gateApproveText, gateDetailText, noteText, outcomeText } from '../../src/i18n/log';
 import { rich } from '../../src/i18n/rich';
 import { getSetting } from '../../src/memory/db';
@@ -268,16 +269,28 @@ function DetachedNotice({ run }: { run: Run }) {
   );
 }
 
+// What the panel says about each problem with the user's own key, and which
+// Settings section its link opens.
+const KEY_NOTICES: Record<KeyProblem, { title: Key; body: Key; section: string }> = {
+  missing: { title: 'panel.key.missing.title', body: 'panel.key.missing.body', section: 'keys' },
+  refused: { title: 'panel.key.refused.title', body: 'panel.key.refused.body', section: 'keys' },
+  balance: { title: 'panel.key.balance.title', body: 'panel.key.balance.body', section: 'keys' },
+  model: { title: 'panel.key.model.title', body: 'panel.key.model.body', section: 'models' },
+};
+
 // The run waits for a sign-in, or for the user to fix their own key.
 function SignInNotice({ run }: { run: Run }) {
   const { loaded, mode, signedIn } = useBilling();
   if (!loaded) return null;
-  if (isKeyProblem(run)) {
+  const problem = keyProblemOf(run.error);
+  if (isKeyProblem(run) && problem) {
+    // Each problem says what to do about it; none of them offers our credits.
+    const { title, body, section } = KEY_NOTICES[problem];
     return (
       <>
-        <div className="lead" style={{ marginBottom: 12 }}>{t('panel.key.title')}</div>
+        <div className="lead" style={{ marginBottom: 12 }}>{t(title)}</div>
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 16px' }}>
-          {rich('panel.key.body', { link: (chunk) => <SettingsAnchor section="keys">{chunk}</SettingsAnchor> })}
+          {rich(body, { link: (chunk) => <SettingsAnchor section={section}>{chunk}</SettingsAnchor> })}
         </p>
         <ResumeOrStop run={run} ready />
       </>

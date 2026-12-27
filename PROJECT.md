@@ -51,9 +51,13 @@ src/
                         labels → Recipe), health.ts, dedupe.ts (keys, merge, stop rule), store.ts
                         (datasets/rows/media), media.ts (previews), export.ts (CSV, Excel, ZIP),
                         restricted.ts (reminder list), limit.ts (conversation limit)
-  llm/                  router.ts (OpenAI + hosted providers), resolve.ts (llm.mode → provider),
-                        entitlement.ts (account: session, run starts, checkout), paused.ts (why a
-                        run waits), prompts.ts, redact.ts, schemas.ts (zod), providers/mock.ts
+  llm/                  providers/index.ts (THE OWN-KEY PROVIDER TABLE: address, headers, prices,
+                        start model; keyInUse), models.ts (one model choice per provider, its
+                        prices; credits always DEFAULT_MODEL), router.ts (calls, retries, what a
+                        failed call means), resolve.ts (llm.mode → provider), entitlement.ts
+                        (account: session, run starts, checkout), paused.ts (why a run waits,
+                        the four key problems), prompts.ts, redact.ts, schemas.ts (zod),
+                        providers/mock.ts
   memory/               db.ts (Dexie: runs, steps, gates, tasks, pageMemory, audit,
                         keys, settings, meter, datasets, rows, media), fingerprint.ts,
                         paths.ts (remembered path ↔ automation)
@@ -250,8 +254,9 @@ the launch list are in **PROGRESS.md › Work package A**.
     `npm run zip` runs it with `--release` and fails on anything left.
 13. **Text a user can read never names our own model provider.** For credits
     write "our providers", and show no model id (a credits run's details show
-    only "hosted credits": `modelDetails()` in `shared/run-stats.ts`). Own-key
-    screens do name the provider, because the user chose it. Applies to the
+    only "credits": `modelDetails()` in `shared/run-stats.ts`). Own-key
+    screens do name the provider, because the user chose it; on credits,
+    Settings › Keys and Sites show no provider and no saved key. Applies to the
     product, the website, the store listing and emails. `tests/i18n.test.ts`
     allows provider names and model ids only in `options.keys.*`,
     `options.models.*` and `onboarding.key.*`; anywhere else use
@@ -266,70 +271,72 @@ the launch list are in **PROGRESS.md › Work package A**.
 
 ## Adding an own-key provider
 
-Only OpenAI works today, and every provider is reached with an API key the
-user pastes; signing in with a subscription is out of scope. The plan and the
-addresses are in **PROGRESS.md › Work package D**, the key's protection in
-**work package E**. This is how it fits the code.
+Only OpenAI is in the table today, and every provider is reached with an API
+key the user pastes; signing in with a subscription is out of scope. The plan
+and the addresses are in **PROGRESS.md › Work package D**, the key's
+protection in **work package E**. Room for several providers was made on
+27 December (D step 1); this is how a new one fits.
 
-**One table instead of scattered checks.** Put each provider's facts in one
-place, e.g. `src/llm/providers/index.ts`: id, name, host permission, address,
-headers, request and reply format, key placeholder, where to get a key, start
-model. Everything below then reads from it.
+**One table.** Each provider is one entry in `PROVIDERS`
+(`src/llm/providers/index.ts`): id, name, host permission (`origin`), the one
+address its key goes to (`url`), `headers(key)`, request fields only that
+address takes (`body`), key placeholder, start model, suggested models and a
+price list. To add one: add its id to `ProviderId` in `src/shared/types.ts`
+(tsc then insists on the table entry), add the entry, and everything below
+reads from it.
 
-| Where | Today |
+| Where | What reads the table |
 |---|---|
-| `src/shared/types.ts` | `LLMProviderId` has openai, gemini, ollama. `ModelConfig` is one model, with its prices |
-| `src/llm/router.ts` | `openAiProvider()` with a fixed address. A provider is `{ id, call, label }`; both must work, `label` names the columns for Collect data |
-| `src/llm/resolve.ts` | Takes the first stored OpenAI or Gemini key |
-| `entrypoints/background.ts` | `PROVIDER_ENDPOINTS`; `pingProvider()` refuses everything but OpenAI |
-| `src/shared/origins.ts` | `PROVIDER_HOSTS`: add every new host and the site where its keys are made. Only conversations check it today (work package E) |
-| `entrypoints/onboarding/App.tsx` | `KeyEntry`: OpenAI only. Gemini was offered and always failed, so it was taken out (27 December); its billing question and warning are still in the component, unused |
-| `entrypoints/options/App.tsx` | `AddKey` is OpenAI only; `Models` is a free text field with fixed prices |
-| `src/i18n/*` | `options.keys.addTitle`, `options.keys.keyAria` and `options.models.needsKey` say "OpenAI": use `{provider}` or general words |
+| `src/llm/providers/index.ts` | `keyInUse(keys, llm.keyId)`: the key the user chose, else the newest; key and provider always from the same record. `knownModel()`: prices of a model id, a dated snapshot included |
+| `src/llm/models.ts` | One model choice per provider in setting `model.<provider>` (OpenAI takes over the old `model.config`). `modelConfig()` prices it; a model the table lacks is `unpriced` (tokens shown, no dollar amount). Credits always use `DEFAULT_MODEL` (setting `model.hosted`, which `fetchRemoteConfig()` writes) |
+| `src/llm/router.ts` | `ownKeyProvider(spec, key)` sends to `spec.url` only. Chat-completions format; `usage.cost` is kept when a provider reports it. `pingProvider()` is the key check |
+| `src/llm/resolve.ts` | byok: `keyInUse()` → that record's provider and model |
+| `entrypoints/background.ts` | `addKey` (asks for `spec.origin`, makes the new key the one in use), `testKey`, `deleteKey` (a provider's last key gives its host permission back) |
+| `entrypoints/onboarding/App.tsx`, `options/App.tsx` | Provider select from `PROVIDER_IDS`; Keys rows by provider name with "in use" / "Use this key"; Models shows the provider, suggestions and prices or "not known" |
+| `src/shared/origins.ts` | `PROVIDER_HOSTS`: still a hand-kept list; add every new host and the site where its keys are made (work package E) |
 
 The manifest needs no change: `https://*/*` is already optional, and each
 provider's host is asked for when its key is added.
 
-**Traps**
-- **A key must never go to another provider.** `resolveLlm()` accepts a Gemini
-  key and then calls OpenAI with it. Harmless only because no Gemini key can be
-  saved yet. Store which provider is in use, and take key and address together.
-- **`model.config` is shared with credits runs.** It is one setting for both
-  modes and it prices the credits shown for a run. Keep one model per
-  provider, and let credits runs always use `DEFAULT_MODEL`. Nothing calls
-  `fetchRemoteConfig()` today; it would overwrite the user's own choice.
-- **Prices don't follow the model.** Changing the model id keeps the old
-  prices, so an own-key user's spending is already wrong for any other model.
-  Use the provider's reported cost, then its price list, then a table; if none
-  has it, show tokens without a dollar amount.
-- **402 means our credits.** `completion()` turns it into "out of credits" and
-  the panel offers our pack. From OpenRouter it means the user's own balance is
-  empty: map it in the provider, as `own()` does for a refused key, with a text
-  of its own.
-- **429 ends the run.** Nothing waits and tries again. New and low-limit
-  accounts hit it often: retry a few times, respecting `retry-after`.
+**What a failed call means** (`router.ts`). Only the status and the
+provider's short error code are kept, never its message, which can repeat the
+key. On an own key: 401/403 → paused, key refused; 402 or `insufficient_quota`
+→ paused, no funds; 404, `model_not_found`, or a refused `model`,
+`reasoning_effort` or `response_format` → paused, choose another model. 429
+and 500/502/503/504/529 are tried again up to 3 times (`retry-after`
+respected, never more than 30 s a wait; an empty balance is not retried), then
+the run stops with a translated sentence. None of these offers our credits:
+402 means credits only on our own server's address (`hostedProvider`). The
+panel has one text per key problem (`KEY_NOTICES` in `sidepanel/App.tsx`).
+
+**Traps still open**
 - **`response_format` and `reasoning_effort`** are always sent (effort unless
-  'off'). Some models refuse one of them. `parseAction()` already finds the
-  JSON inside other text, so leaving `response_format` out is safe.
-- **Prompt storing:** `prompt_cache_options` belongs to OpenAI's address only.
+  'off', or the table marks the model `noEffort`). A model that refuses one
+  pauses the run on "choose another model". `parseAction()` already finds the
+  JSON inside other text, so leaving `response_format` out per provider is
+  safe if one needs it.
+- **Prompt storing:** `prompt_cache_options` and `store: false` are in
+  OpenAI's `body` only. Don't copy them to other providers.
 - **Pictures are required.** The agent sends one when it is lost, so a model
-  that takes only text can't be offered.
+  that takes only text can't be offered (Models says so).
 - **Chrome's permission question needs the click.** In `addKey` it must stay
   the first `await` (see the comment there).
 - **Anthropic's format:** the system prompt is a top-level `system`, pictures
   are `{ type: 'image', source: { type: 'base64', media_type, data } }`, and
   `max_tokens` should be set. Its `input_tokens` should be read as leaving out
   cached tokens (check it), while our `prompt_tokens` includes them: add the
-  cache fields.
+  cache fields. It needs its own request and reply code next to `completion()`.
 
 **Keep as it is:** own-key traffic goes straight from the browser to the
 provider and never through our server; keys are encrypted and never shown
 again; the free run and the licence (`claimRunStart('byok')`) don't depend on
 the provider; page text is redacted first (rule 6).
 
-**Tests to add:** the request and reply of each provider with a stubbed
-`fetch` (`router.ts` has none today), key and address staying together, the
-402, 401 and 429 cases, and the cost of a call.
+**Tests:** `tests/providers.test.ts` runs every entry of the table through a
+stubbed `fetch` (the key only in the header of a call to its own address),
+plus key choice, prices, the failure cases and retries. A new provider is
+covered by the per-provider cases automatically; add its own request and reply
+shape and its error codes.
 
 ## Commands
 
@@ -338,8 +345,8 @@ npm run build            # production build → .output/chrome-mv3 (no mock; set
 npm run release:check    # what that build contains: no dev code, keys, extra permissions
 npm run zip              # build + zip + release check --release (store-only items too)
 npm run compile          # tsc --noEmit (must stay clean)
-npm test                 # 407 unit tests: tests/ + backend/src/*.test.ts (vitest; skips 30 Firestore ones)
-node scripts/prod-check.mjs provider-name,copy   # after npm run build: the production build in
+npm test                 # 430 unit tests: tests/ + backend/src/*.test.ts (vitest; skips 30 Firestore ones)
+node scripts/prod-check.mjs provider-name,copy,keys   # after npm run build: the production build in
                                   # Chrome (fresh profile, through its pages and database; no model call)
 node scripts/run-e2e.mjs all      # 14 scenarios on real Chrome, incl. the paid `real` (see below)
 node scripts/run-e2e.mjs default,replay,general   # any comma-separated subset
@@ -436,6 +443,9 @@ check fails.
   calls `webExt.cmd.run` as WXT does). CDP's `/json/new?<url>` cuts a `#route`
   off as its own fragment: open the tab, then `Page.navigate`. Exceptions with
   no URL come from code the checker evaluated, not from the extension.
+- **Windows PowerShell 5.1 corrupts UTF-8 files** it rewrites with
+  `Get-Content`/`Set-Content` ("·" becomes "Â·", and it adds a BOM). Edit
+  source files with an editor or Node, never with those.
 - **Vitest needs an upper-case drive letter on Windows:** started from `d:\…`
   every file fails with "reading 'config'" and "no tests"; use `D:\…`.
 - **Cold starts are slow here:** Chrome 8–41s, backend `npx tsx` up to ~18s.
@@ -450,7 +460,13 @@ check fails.
   other own-key providers (work package D) go next to it under these names:
   `OPENROUTER_API_KEY`, `OPENCODE_API_KEY`, `GEMINI_API_KEY`,
   `ANTHROPIC_API_KEY`. Same rules, and the release check must look for each of
-  them by value.
+  them by value. To check a key without seeing it, print only facts about it
+  (length, prefix shape) and the status of a free call such as
+  `GET /v1/models`.
+- Settings that hold own-key choices (Dexie `settings`): `llm.mode`,
+  `llm.keyId` (the key in use; unset = the newest), `model.<provider>`
+  (`{ model, reasoningEffort }`), `model.hosted` (credits pricing). The old
+  `model.config` is read once, as OpenAI's choice, when `model.openai` is unset.
 - Backend secrets (production): Google Secret Manager, exposed to Cloud Run
   as env — `OPENAI_API_KEY` (a separate production key with a monthly limit,
   never the `.env` one), `JWT_SECRET`, `PADDLE_API_KEY`,

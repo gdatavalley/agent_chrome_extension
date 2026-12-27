@@ -72,6 +72,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'cost.credits_one': '{n} crédito',
   'cost.credits_other': '{n} créditos',
   'cost.byok': '{tokens} tokens · {usd}',
+  'cost.tokens': '{tokens} tokens',
   'cost.mock': '{tokens} tokens · mock',
   'count.steps_one': '{n} passo',
   'count.steps_other': '{n} passos',
@@ -250,10 +251,15 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.deleteSignIn': 'A sua sessão expirou. Inicie sessão de novo e elimine depois a conta.',
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
-  'error.providerUnsupported': 'As chaves de {provider} não podem ser usadas aqui. Escolha outro fornecedor.',
-  'error.keyRejected': 'O fornecedor rejeitou essa chave. {detail}',
-  'error.providerStatus': 'O fornecedor respondeu {status}. {detail}',
-  'error.modelRefused': 'O fornecedor não aceitou o modelo "{model}". Defina um a que a sua conta tenha acesso em Definições → Modelos. {detail}',
+  'error.keyRejected': 'O seu fornecedor recusou esta chave. Verifique se a copiou por inteiro e se continua ativa.',
+  'error.providerStatus': 'O seu fornecedor respondeu com o erro {status}. Tente novamente dentro de alguns minutos.',
+  'error.modelRefused': 'A chave está guardada, mas o seu fornecedor não executa o modelo "{model}" com ela. Escolha um modelo que a sua conta possa usar em Definições › Modelos e teste a chave novamente.',
+  'error.keyBalance': 'A sua conta do fornecedor não tem saldo. Adicione saldo junto do seu fornecedor e tente novamente.',
+  'error.call.busy': 'O modelo está a receber demasiados pedidos neste momento. Tente novamente dentro de alguns minutos.',
+  'error.call.failed': 'O pedido ao modelo falhou (erro {status}). Tente novamente dentro de alguns minutos.',
+  'error.call.network': 'Não foi possível contactar o modelo. Verifique a sua ligação e tente novamente.',
+  'error.call.unreadable': 'Não foi possível ler a resposta do modelo. Tente novamente.',
+  'error.call.unreadableOwn': 'Não foi possível ler a resposta do modelo. Tente novamente ou escolha outro modelo em Definições › Modelos.',
   'error.accessRefused': 'O acesso a {site} não foi concedido.',
   'error.accessMissing': 'O acesso a {site} não está concedido. Elimine esta chave e adicione-a novamente.',
 };

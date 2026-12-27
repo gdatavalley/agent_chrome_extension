@@ -80,7 +80,10 @@ async function runLoop(runId: string, resume: boolean): Promise<void> {
       run = claimed;
     }
     const deps = {
-      ...llm,
+      provider: llm.provider,
+      model: llm.model,
+      mode: llm.mode,
+      providerId: llm.providerId,
       onStateChange: (r: Run) => {
         if (r.state.startsWith('paused:') || r.error?.startsWith('no-access:')) {
           void devReport(r.id);

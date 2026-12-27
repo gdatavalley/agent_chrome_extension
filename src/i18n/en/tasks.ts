@@ -249,7 +249,8 @@ export const tasks = {
   // Model and billing: "gpt-5-mini, effort low, your own key".
   'tasks.run.effort': 'effort {effort}',
   'tasks.run.byok': 'your own key',
-  'tasks.run.hosted': 'hosted credits',
+  'tasks.run.byokProvider': 'your own {provider} key',
+  'tasks.run.hosted': 'credits',
   'tasks.run.mock': 'mock provider',
   // Guardrails then: "Read only on, max 50 steps, new tabs off, other sites blocked".
   'tasks.run.gReadOnly': 'Read only {state}',

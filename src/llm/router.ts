@@ -1,12 +1,14 @@
 // Provider interface + router (spec §7.6).
-// Swapping models/providers must be a config change, not a code change.
-// Model IDs and prices come from remote config with DEFAULT_MODEL as the
-// fallback — never a constant in code paths.
+// Swapping models/providers must be a config change, not a code change: the
+// own-key providers' addresses, headers and prices are in providers/index.ts.
 import type { ModelConfig } from '../shared/types';
 import { DEFAULT_MODEL } from '../shared/types';
+import { msg } from '../i18n/core';
+import { UserError } from '../shared/messages';
 import type { AgentAction, LabelAction, LabelResult, ModelResult } from './schemas';
 import { AgentActionSchema, LabelSchema } from './schemas';
-import { PausedError } from './paused';
+import { keyPaused, PausedError, type KeyProblem } from './paused';
+import type { ProviderSpec } from './providers';
 import { buildLabelMessages, buildMessages, type LabelInput, type PromptInput } from './prompts';
 
 export interface CallArgs {
@@ -31,7 +33,7 @@ export interface Provider {
 function jsonObject(raw: unknown): unknown {
   const text = typeof raw === 'string' ? raw : JSON.stringify(raw);
   const match = text.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error(`model returned no JSON object: ${text.slice(0, 120)}`);
+  if (!match) throw new Error('model returned no JSON object');
   return JSON.parse(match[0]);
 }
 
@@ -44,76 +46,204 @@ export function parseLabel(raw: unknown): LabelAction {
   return LabelSchema.parse(jsonObject(raw));
 }
 
-// --- OpenAI-compatible chat-completions call (BYOK direct / hosted proxy) ---
+// A call the provider (or our server) answered with an error. Only the status
+// and the provider's short error code are kept: its message can repeat what
+// was sent, part of the key included, so it is never read.
+export class CallFailed extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | undefined,
+    readonly retryAfterMs: number | undefined,
+  ) {
+    super(`model call failed: ${status}${code ? ` ${code}` : ''}`);
+  }
+}
+
+// An answer the agent can't use. Shown with a text that fits the billing mode.
+class Unreadable extends Error {}
+
+const CODE = /^[a-z_]{1,48}$/;
+const word = (v: unknown) => (typeof v === 'string' && CODE.test(v) ? v : undefined);
+// Request fields that depend on the model: refusing one means "choose another
+// model" (or turn the effort off), not a broken key.
+const MODEL_FIELDS = new Set(['model', 'reasoning_effort', 'response_format']);
+
+async function callFailed(res: Response): Promise<CallFailed> {
+  let code: string | undefined;
+  try {
+    const err = (JSON.parse(await res.text()) as { error?: { code?: unknown; type?: unknown; param?: unknown } }).error;
+    // OpenAI names the field it refused in `param` ("reasoning_effort").
+    const param = word(err?.param);
+    code = param && MODEL_FIELDS.has(param) ? `unsupported:${param}` : word(err?.code) ?? word(err?.type);
+  } catch { /* not JSON: the status says enough */ }
+  return new CallFailed(res.status, code, retryAfter(res.headers));
+}
+
+function retryAfter(headers: Headers): number | undefined {
+  const ms = Number(headers.get('retry-after-ms'));
+  if (Number.isFinite(ms) && ms > 0) return ms;
+  const value = headers.get('retry-after');
+  if (!value) return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
+}
+
+// Where one call goes and with which headers. `body` holds fields only that
+// address takes (providers/index.ts); the request's own fields win over it.
+interface Target {
+  url: string;
+  headers: Record<string, string>;
+  body?: Record<string, unknown>;
+}
+
+// --- chat completions: the format of OpenAI, our server and most others ---
 async function completion(
-  url: string,
-  headers: Record<string, string>,
+  target: Target,
   model: ModelConfig,
   messages: Array<Record<string, unknown>>,
   signal: AbortSignal | undefined,
 ): Promise<{ content: unknown; usage: ModelResult['usage'] }> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify({
-      model: model.model,
-      messages,
-      // §7.4: pin low at tiers 2–3. 'off' omits the parameter for models that
-      // reject it outright rather than ignoring it.
-      ...(model.reasoningEffort !== 'off'
-        ? { reasoning_effort: model.reasoningEffort }
-        : {}),
-      response_format: { type: 'json_object' },
-    }),
-    signal,
+  let res: Response;
+  try {
+    res = await fetch(target.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...target.headers },
+      body: JSON.stringify({
+        ...target.body,
+        model: model.model,
+        messages,
+        // §7.4: pin low at tiers 2–3. 'off' omits the parameter for models that
+        // reject it outright rather than ignoring it.
+        ...(model.reasoningEffort !== 'off' ? { reasoning_effort: model.reasoningEffort } : {}),
+        response_format: { type: 'json_object' },
+      }),
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw new UserError(msg('error.call.network'));
+  }
+  if (!res.ok) throw await callFailed(res);
+  const data = await res.json().catch(() => {
+    throw new Unreadable();
   });
-  if (res.status === 402) throw new PausedError('credits', 'out of credits');
-  if (res.status === 401) throw new PausedError('auth', 'not accepted');
-  if (!res.ok) throw new Error(`model call failed: ${res.status} ${(await res.text()).slice(0, 200)}`);
-  const data = await res.json();
+  const cost = data.usage?.cost;
   return {
     content: data.choices?.[0]?.message?.content ?? '',
     usage: {
       prompt_tokens: data.usage?.prompt_tokens ?? 0,
       completion_tokens: data.usage?.completion_tokens ?? 0,
       prompt_tokens_details: data.usage?.prompt_tokens_details,
+      ...(typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? { cost } : {}),
     },
   };
 }
 
-export async function chatCompletions(
-  url: string,
-  headers: Record<string, string>,
-  args: CallArgs,
-): Promise<ModelResult> {
-  const { content, usage } = await completion(url, headers, args.model, buildMessages(args.prompt), args.signal);
-  return { action: parseAction(content), usage };
+function parsed<T>(parse: () => T): T {
+  try {
+    return parse();
+  } catch {
+    throw new Unreadable();
+  }
 }
 
-export async function labelCompletions(
-  url: string,
-  headers: Record<string, string>,
-  args: LabelCallArgs,
-): Promise<LabelResult> {
-  const { content, usage } = await completion(url, headers, args.model, buildLabelMessages(args.label), args.signal);
-  return { label: parseLabel(content), usage };
+async function chatCompletions(target: Target, args: CallArgs): Promise<ModelResult> {
+  const { content, usage } = await completion(target, args.model, buildMessages(args.prompt), args.signal);
+  return { action: parsed(() => parseAction(content)), usage };
+}
+
+async function labelCompletions(target: Target, args: LabelCallArgs): Promise<LabelResult> {
+  const { content, usage } = await completion(target, args.model, buildLabelMessages(args.label), args.signal);
+  return { label: parsed(() => parseLabel(content)), usage };
 }
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 const refused = (err: unknown) => err instanceof PausedError && err.kind === 'auth';
 
-export function openAiProvider(apiKey: string): Provider {
-  const url = 'https://api.openai.com/v1/chat/completions';
-  // Here a refusal is about the user's key, not their sign-in with us.
-  const own = async <T>(call: Promise<T>): Promise<T> => call.catch((err: unknown) => {
-    throw refused(err) ? new PausedError('key', 'the provider refused the key') : err;
-  });
+// What a failed own-key call says about the user's key or model, if anything.
+export function ownKeyProblem(err: CallFailed): KeyProblem | null {
+  const { status, code } = err;
+  if (status === 402 || code === 'insufficient_quota') return 'balance';
+  if (status === 404 || code === 'model_not_found' || code?.startsWith('unsupported:')) return 'model';
+  if (status === 401 || status === 403) return 'refused';
+  return null;
+}
+
+function ownKeyFailure(err: unknown): never {
+  if (err instanceof Unreadable) throw new UserError(msg('error.call.unreadableOwn'));
+  if (!(err instanceof CallFailed)) throw err;
+  const problem = ownKeyProblem(err);
+  if (problem) throw keyPaused(problem);
+  if (err.status === 429) throw new UserError(msg('error.call.busy'));
+  throw new UserError(msg('error.call.failed', { status: err.status }));
+}
+
+// On credits our server answered: 402 and 401 are about our credits and the
+// sign-in, never the user's own provider.
+function creditsFailure(err: unknown): never {
+  if (err instanceof Unreadable) throw new UserError(msg('error.call.unreadable'));
+  if (!(err instanceof CallFailed)) throw err;
+  if (err.status === 402) throw new PausedError('credits', 'out of credits');
+  if (err.status === 401) throw new PausedError('auth', 'not accepted');
+  if (err.status === 429) throw new UserError(msg('error.call.busy'));
+  throw new UserError(msg('error.call.failed', { status: err.status }));
+}
+
+// Too many requests, or the provider briefly down: wait and try again. New
+// and low-limit accounts hit 429 often. An empty balance is a 429 too, and
+// waiting won't fix it.
+const RETRY_STATUS = new Set([429, 500, 502, 503, 504, 529]);
+const RETRIES = 3;
+const LONGEST_WAIT_MS = 30_000;
+
+export type Wait = (ms: number) => Promise<void>;
+const sleep: Wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function withRetries<T>(call: () => Promise<T>, wait: Wait): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await call();
+    } catch (err) {
+      const retry = err instanceof CallFailed && RETRY_STATUS.has(err.status)
+        && err.code !== 'insufficient_quota' && attempt < RETRIES;
+      if (!retry) throw err;
+      const delay = err.retryAfterMs ?? 2_000 * 2 ** attempt;
+      if (delay > 2 * LONGEST_WAIT_MS) throw err;
+      await wait(Math.min(delay, LONGEST_WAIT_MS));
+    }
+  }
+}
+
+// The user's own key, straight from the browser to the provider. The key goes
+// to spec.url and nowhere else.
+export function ownKeyProvider(spec: ProviderSpec, apiKey: string, options: { wait?: Wait } = {}): Provider {
+  const target: Target = { url: spec.url, headers: spec.headers(apiKey), body: spec.body };
+  const wait = options.wait ?? sleep;
+  const own = <T>(call: () => Promise<T>): Promise<T> => withRetries(call, wait).catch(ownKeyFailure);
   return {
-    id: 'openai',
-    call: (args) => own(chatCompletions(url, bearer(apiKey), args)),
-    label: (args) => own(labelCompletions(url, bearer(apiKey), args)),
+    id: spec.id,
+    call: (args) => own(() => chatCompletions(target, args)),
+    label: (args) => own(() => labelCompletions(target, args)),
   };
+}
+
+// The smallest real call, to check a key before it is saved (§10.5). Throws
+// CallFailed when the provider says no.
+export async function pingProvider(spec: ProviderSpec, apiKey: string, model: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(spec.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...spec.headers(apiKey) },
+      body: JSON.stringify({ ...spec.body, model, messages: [{ role: 'user', content: 'ping' }] }),
+    });
+  } catch {
+    throw new UserError(msg('error.call.network'));
+  }
+  if (!res.ok) throw await callFailed(res);
 }
 
 // accessToken is asked before every call: a token lasts 15 minutes and a run
@@ -123,19 +253,21 @@ export function hostedProvider(
   accessToken: (rejected?: string) => Promise<string>,
 ): Provider {
   const url = `${workerUrl}/v1/chat/completions`;
-  const signed = async <T>(call: (headers: Record<string, string>) => Promise<T>): Promise<T> => {
+  const attempt = <T>(call: (target: Target) => Promise<T>, token: string): Promise<T> =>
+    call({ url, headers: bearer(token) }).catch(creditsFailure);
+  const signed = async <T>(call: (target: Target) => Promise<T>): Promise<T> => {
     const token = await accessToken();
     try {
-      return await call(bearer(token));
+      return await attempt(call, token);
     } catch (err) {
       if (!refused(err)) throw err;
-      return call(bearer(await accessToken(token)));
+      return attempt(call, await accessToken(token));
     }
   };
   return {
     id: 'hosted',
-    call: (args) => signed((headers) => chatCompletions(url, headers, args)),
-    label: (args) => signed((headers) => labelCompletions(url, headers, args)),
+    call: (args) => signed((target) => chatCompletions(target, args)),
+    label: (args) => signed((target) => labelCompletions(target, args)),
   };
 }
 

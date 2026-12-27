@@ -37,8 +37,14 @@ export const panel: { readonly [K in keyof typeof en]: string } = {
   'panel.signIn.body': 'Per usare i crediti serve il tuo account. Accedi, poi riprendi questa esecuzione.',
   'panel.signIn.ownKey': 'La prima esecuzione con la tua chiave è gratis, per le altre serve una licenza. Accedi così possiamo verificarlo. Noi non vediamo mai la tua chiave.',
   'panel.signIn.done': 'Accesso effettuato',
-  'panel.key.title': 'Controlla la chiave API',
-  'panel.key.body': 'La chiave manca, o il provider l’ha rifiutata. Correggila in <link>Impostazioni › Chiavi</link>, poi riprendi.',
+  'panel.key.missing.title': 'Aggiungi la tua chiave API',
+  'panel.key.missing.body': 'Non c’è nessuna chiave salvata. Aggiungine una in <link>Impostazioni › Chiavi</link>, poi riprendi.',
+  'panel.key.refused.title': 'Il provider ha rifiutato la tua chiave',
+  'panel.key.refused.body': 'Controllala, o aggiungine una nuova, in <link>Impostazioni › Chiavi</link>, poi riprendi.',
+  'panel.key.balance.title': 'Il tuo account del provider ha esaurito i fondi',
+  'panel.key.balance.body': 'Aggiungi fondi o alza il limite di spesa presso il provider, poi riprendi.',
+  'panel.key.model.title': 'Il provider non esegue questo modello',
+  'panel.key.model.body': 'Scegli un altro modello, o disattiva il ragionamento, in <link>Impostazioni › Modelli</link>, poi riprendi.',
 
   // General conversation: header lines.
   'panel.general.title': 'Generale',

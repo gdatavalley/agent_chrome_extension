@@ -26,7 +26,7 @@ import type { Provider } from '../llm/router';
 import { PausedError, pausedAs } from '../llm/paused';
 import type { AgentAction, ModelResult } from '../llm/schemas';
 import type { LabelInput } from '../llm/prompts';
-import type { ModelConfig } from '../shared/types';
+import type { ModelConfig, ProviderId } from '../shared/types';
 import { clearOutline, detectLists, extractRows, outlineItem, revealLast } from '../collect/extract';
 import { DEFAULT_COLLECT_LIMITS, RowCollector, type CollectedRow } from '../collect/dedupe';
 import { checkHealth } from '../collect/health';
@@ -50,6 +50,7 @@ export interface LoopDeps {
   provider: Provider;
   model: ModelConfig;
   mode?: BillingTier; // recorded on the run so its cost reads in the right unit
+  providerId?: ProviderId; // own key: whose key, shown in the run's details
   // Harness/observability hook — fires on every state transition. Production
   // callers leave it undefined; the offscreen host wires dev reporting.
   onStateChange?: (run: Run) => void;
@@ -177,6 +178,7 @@ export class AgentLoop {
       run.model = this.deps.model.model;
       run.effort = this.deps.model.reasoningEffort;
       run.billing = this.deps.mode;
+      if (this.deps.mode === 'byok' && this.deps.providerId) run.provider = this.deps.providerId;
       run.guardrails = {
         allowNewTabs: task.allowNewTabs,
         allowOffOrigin: task.allowOffOrigin,
@@ -1172,8 +1174,17 @@ export class AgentLoop {
     // Kept to the thousandth, as billed, so the stored sum has no float noise.
     this.run.creditsUsed = Math.round((this.run.creditsUsed + creditsFor(usage, this.deps.model)) * 1000) / 1000;
     this.run.tokens = (this.run.tokens ?? 0) + usage.prompt_tokens + usage.completion_tokens;
-    this.run.costUsd = (this.run.costUsd ?? 0) + usdFor(usage, this.deps.model);
-    await this.meterUsage(usage);
+    const usd = this.callUsd(usage);
+    if (usd === null) this.run.unpriced = true;
+    else this.run.costUsd = (this.run.costUsd ?? 0) + usd;
+    await this.meterUsage(usage, usd);
+  }
+
+  // What a call cost in dollars: on the user's own key, what the provider
+  // reported, else the price list. Null when neither knows the model.
+  private callUsd(usage: ModelResult['usage']): number | null {
+    if (this.deps.mode === 'byok' && usage.cost !== undefined) return usage.cost;
+    return this.deps.model.unpriced ? null : usdFor(usage, this.deps.model);
   }
 
   private async rememberPageShape(perception: Perception): Promise<void> {
@@ -1191,7 +1202,7 @@ export class AgentLoop {
     });
   }
 
-  private async meterUsage(usage: ModelResult['usage']): Promise<void> {
+  private async meterUsage(usage: ModelResult['usage'], usd: number | null): Promise<void> {
     // BYOK meter (UI §5: tokens + dollars, no bar). Hosted credits are
     // debited server-side; the run row already carries creditsUsed.
     if (this.deps.provider.id === 'hosted') return;
@@ -1202,10 +1213,13 @@ export class AgentLoop {
     if (meter.monthBucket !== monthBucket()) {
       meter.byokTokens = 0;
       meter.byokCostUsd = 0;
+      meter.byokUnpricedTokens = 0;
       meter.monthBucket = monthBucket();
     }
-    meter.byokTokens += usage.prompt_tokens + usage.completion_tokens;
-    meter.byokCostUsd += usdFor(usage, this.deps.model);
+    const tokens = usage.prompt_tokens + usage.completion_tokens;
+    meter.byokTokens += tokens;
+    if (usd === null) meter.byokUnpricedTokens = (meter.byokUnpricedTokens ?? 0) + tokens;
+    else meter.byokCostUsd += usd;
     await db.meter.put(meter);
   }
 

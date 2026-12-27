@@ -4,7 +4,7 @@
 // its database instead, as a user's browser would. Build first:
 //
 //   WXT_WORKER_URL=https://<server> npm run build
-//   node scripts/prod-check.mjs provider-name
+//   node scripts/prod-check.mjs provider-name,copy,keys   (no argument: all)
 //
 // Chrome is started the way the WXT dev runner starts it (web-ext), on a fresh
 // profile that is thrown away afterwards. Nothing here calls a model, so these
@@ -255,9 +255,11 @@ const DEV_WORDS = /wired up|not wired|Web Crypto|\bLLM\b|one-token|re-observ|esc
 async function copy(browser) {
   const settings = await openPage(browser, 'options.html#keys');
   await setLanguage(settings, 'en');
+  // The own-key page: on credits it has no add form at all.
+  await dbPut(settings, { settings: [{ key: 'llm.mode', value: 'byok' }] });
   await settings.send('Page.reload');
   const keys = await until('Settings › Keys', () => settings.eval(() => {
-    const select = document.querySelector('select');
+    const select = document.querySelector('select[aria-label="Billing mode"]');
     const text = document.querySelector('main')?.innerText ?? document.body.innerText;
     return select && text.includes('Before it’s saved')
       ? { text, modes: [...select.options].map((o) => o.textContent) }
@@ -296,10 +298,159 @@ async function copy(browser) {
 
   const thrown = [...settings.exceptions, ...guard.exceptions, ...onboarding.exceptions];
   check('these pages threw nothing', thrown.length === 0, thrown.join(' | '));
+  await dbDelete(settings, 'settings', ['llm.mode']);
   for (const page of [settings, guard, onboarding]) page.close();
 }
 
-const CHECKS = { 'provider-name': providerName, copy };
+async function dbDelete(page, table, keys) {
+  await dbReady(page);
+  return page.eval(async (table, keys) => {
+    const db = await new Promise((ok, fail) => {
+      const req = indexedDB.open('browser-agent');
+      req.onsuccess = () => ok(req.result);
+      req.onerror = () => fail(req.error);
+    });
+    await new Promise((ok, fail) => {
+      const tx = db.transaction(table, 'readwrite');
+      for (const key of keys) tx.objectStore(table).delete(key);
+      tx.oncomplete = ok;
+      tx.onerror = () => fail(tx.error);
+    });
+    db.close();
+    return true;
+  }, table, keys);
+}
+
+async function dbGet(page, table, key) {
+  return page.eval(async (table, key) => {
+    const db = await new Promise((ok, fail) => {
+      const req = indexedDB.open('browser-agent');
+      req.onsuccess = () => ok(req.result);
+      req.onerror = () => fail(req.error);
+    });
+    const value = await new Promise((ok, fail) => {
+      const req = db.transaction(table).objectStore(table).get(key);
+      req.onsuccess = () => ok(req.result ?? null);
+      req.onerror = () => fail(req.error);
+    });
+    db.close();
+    return value;
+  }, table, key);
+}
+
+// Opens a page, reads it until `read` returns something, then closes it.
+async function readPage(browser, path, read, what, thrown, ...args) {
+  const tab = await openPage(browser, path);
+  try {
+    return await until(what, () => tab.eval(read, ...args), 20_000);
+  } finally {
+    thrown.push(...tab.exceptions);
+    await fetch(`${browser.cdp}/json/close/${tab.targetId}`).catch(() => {});
+    tab.close();
+  }
+}
+
+// Work package D, step 1: on credits, Settings › Keys names no provider and
+// offers no key test; on an own key, the user sees whose keys they are and
+// chooses which one is used; Models prices the chosen model or says it can't;
+// and the side panel says what each key problem needs, without offering credits.
+// The keys are made up and never tested, so nothing is called.
+async function keys(browser) {
+  const thrown = [];
+  const page = await openPage(browser, 'tasks.html');
+  await setLanguage(page, 'en');
+  const now = Date.now();
+  const key = (id, label, createdAt) => ({ id, provider: 'openai', label, ciphertext: [1, 2, 3], iv: [1], createdAt, lastVerifiedAt: createdAt });
+  await dbPut(page, { keys: [key('prod-key-a', 'sk-··········aaaa', now - 2000), key('prod-key-b', 'sk-··········bbbb', now - 1000)] });
+
+  // Credits, the default of a fresh install.
+  const credits = await readPage(browser, 'options.html#keys', () => {
+    const text = document.body.innerText;
+    return text.includes('saved keys') ? { text, buttons: [...document.querySelectorAll('button')].map((b) => b.textContent) } : undefined;
+  }, 'Settings › Keys on credits', thrown);
+  check('on credits, Keys names no provider and shows no key', !/openai|gpt-|sk-/i.test(credits.text), credits.text.match(/openai|gpt-|sk-/i)?.[0] ?? 'nothing named');
+  check('on credits, Keys has no Test button', !credits.buttons.some((b) => /test/i.test(b)), credits.buttons.join(' / '));
+  check('on credits, Keys says the saved keys are not used', credits.text.includes('2 saved keys aren’t used while you’re on credits.'));
+
+  // Own key, with the older key chosen.
+  await dbPut(page, { settings: [{ key: 'llm.mode', value: 'byok' }, { key: 'llm.keyId', value: 'prod-key-a' }] });
+  const settings = await openPage(browser, 'options.html#keys');
+  const own = await until('Settings › Keys on an own key', () => settings.eval(() => {
+    const rows = [...document.querySelectorAll('.setting-row')].filter((r) => r.textContent.includes('sk-'));
+    const input = document.querySelector('input[type=password]');
+    const provider = input?.parentElement.querySelector('select');
+    return rows.length === 2 && provider ? {
+      rows: rows.map((r) => r.innerText.replace(/\s+/g, ' ')),
+      providers: [...provider.options].map((o) => o.textContent),
+      autocomplete: input.getAttribute('autocomplete'),
+      placeholder: input.placeholder,
+    } : undefined;
+  }), 20_000);
+  check('own key: each saved key says whose it is', own.rows.every((r) => r.startsWith('OpenAI')), own.rows.join(' | '));
+  check('own key: the chosen key is in use, the other can be chosen',
+    /aaaa.*in use/.test(own.rows.join('|')) && /bbbb.*Use this key/.test(own.rows.join('|')), own.rows.join(' | '));
+  check('own key: the add form offers the providers of the table, with a key field the browser won’t fill',
+    own.providers.join() === 'OpenAI' && own.autocomplete === 'off' && own.placeholder === 'sk-…', `${own.providers.join(' / ')}, autocomplete=${own.autocomplete}`);
+  await settings.eval(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Use this key')?.click());
+  const chosen = await until('the choice to be saved', async () => (await dbGet(settings, 'settings', 'llm.keyId'))?.value === 'prod-key-b' || undefined, 10_000).catch(() => false);
+  const moved = await until('the page to follow', () => settings.eval(() => /bbbb.*in use/.test(document.body.innerText.replace(/\s+/g, ' ')) || undefined), 10_000).catch(() => false);
+  check('own key: "Use this key" switches the key in use', chosen === true && moved === true);
+  thrown.push(...settings.exceptions);
+  settings.close();
+
+  // Models: prices follow the model, and an unknown one has none.
+  const models = async (model) => {
+    await dbPut(page, { settings: [{ key: 'model.openai', value: { model, reasoningEffort: 'low' } }] });
+    return readPage(browser, 'options.html#models', (model) => {
+      const input = document.querySelector('input[list]');
+      return input?.value === model ? {
+        text: document.body.innerText,
+        suggestions: [...document.querySelectorAll('datalist option')].map((o) => o.value),
+      } : undefined;
+    }, `Models with ${model}`, thrown, model).catch(() => null);
+  };
+  const mini = await models('gpt-5.4-mini');
+  check('Models shows the provider and the prices of the chosen model',
+    !!mini && /Provider\s+OpenAI/.test(mini.text) && /\$0\.75/.test(mini.text) && /\$4\.50/.test(mini.text), mini ? mini.text.match(/Input[^\n]*\n?[^\n]*/)?.[0] : 'not shown');
+  check('Models suggests models it can price', !!mini && mini.suggestions.length > 3 && mini.suggestions.includes('gpt-5.6-luna'), mini?.suggestions.join(' '));
+  const unknown = await models('made-up-model');
+  check('Models says when it doesn’t know a model’s prices', !!unknown && /Prices\s+not known/.test(unknown.text) && !/\$0\.00/.test(unknown.text));
+
+  // The side panel: one text per key problem, none of them about credits.
+  const expected = {
+    missing: ['Add your API key', 'options.html#keys'],
+    refused: ['Your provider refused your key', 'options.html#keys'],
+    balance: ['Your provider account is out of funds', null],
+    model: ['Your provider won’t run this model', 'options.html#models'],
+  };
+  const base = {
+    kind: 'automation', taskId: 'prod-key-task', taskTitle: 'Key problem', state: 'paused:auth', origins: ['https://example.com'],
+    readOnly: true, maxSteps: 50, stepCount: 1, creditsUsed: 0, tier: 2, scheduled: false, startedAt: now, billing: 'byok',
+  };
+  await dbPut(page, { runs: Object.keys(expected).map((p) => ({ ...base, id: `prod-key-${p}`, error: `key: ${p}` })) });
+  for (const [problem, [title, link]] of Object.entries(expected)) {
+    const panel = await openPage(browser, 'sidepanel.html');
+    await panel.eval((id) => chrome.storage.session.set({ 'panel.currentRunId': id }), `prod-key-${problem}`);
+    const seen = await until(`the panel for ${problem}`, () => panel.eval((title) => {
+      const text = document.body.innerText;
+      return text.includes(title) ? { text, links: [...document.querySelectorAll('a')].map((a) => a.getAttribute('href') ?? '') } : undefined;
+    }, title), 20_000).catch(() => null);
+    const linked = link === null || !!seen?.links.some((h) => h.endsWith(link));
+    check(`panel, key ${problem}: says what to do, offers no credits`,
+      !!seen && linked && !/credit/i.test(seen.text) && !/openai/i.test(seen.text), seen ? seen.text.split('\n').slice(0, 3).join(' / ') : 'not shown');
+    thrown.push(...panel.exceptions);
+    await fetch(`${browser.cdp}/json/close/${panel.targetId}`).catch(() => {});
+    panel.close();
+  }
+
+  check('these pages threw nothing', thrown.length === 0 && page.exceptions.length === 0, [...thrown, ...page.exceptions].join(' | '));
+  await dbDelete(page, 'settings', ['llm.mode', 'llm.keyId', 'model.openai']);
+  await dbDelete(page, 'keys', ['prod-key-a', 'prod-key-b']);
+  await setLanguage(page, null);
+  page.close();
+}
+
+const CHECKS = { 'provider-name': providerName, copy, keys };
 
 // -------------------------------------------------------------------- main ---
 

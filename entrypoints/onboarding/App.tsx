@@ -1,11 +1,11 @@
 // Onboarding (UI spec §6): six steps, full tab, progress as plain `2 of 6`.
 // Hosted path = device-code flow (spec §8.1b, UI §6.2c); BYOK = key entry
-// with a real one-token test round trip and the mandatory Gemini free-tier
-// warning (§6.2b, suppressed for EEA/CH/UK per spec §7.7).
+// with a real one-token test round trip (§6.2b).
 import { useEffect, useState } from 'react';
 import { send } from '../../src/shared/messages';
-import { isEeaChUk } from '../../src/shared/crypto';
 import { priceLabel } from '../../src/shared/offers';
+import { PROVIDER_IDS, PROVIDERS } from '../../src/llm/providers';
+import type { ProviderId } from '../../src/shared/types';
 import { setLlmMode } from '../../src/llm/resolve';
 import { OwnKeySignIn, SignIn } from '../../src/ui/Purchase';
 import { useBilling, useOffers } from '../../src/ui/shared';
@@ -130,24 +130,22 @@ function HostedSignIn({ onDone }: { onDone: () => void }) {
 }
 
 // BYOK: Test does a real one-token round trip; never accept an unverified key.
-// Gemini selection adds the mandatory billing-enabled confirmation (§6.2b).
+// The providers come from the table in src/llm/providers.
 function KeyEntry({ onDone }: { onDone: () => void }) {
-  const [provider, setProvider] = useState<'openai' | 'gemini'>('openai');
+  const [provider, setProvider] = useState<ProviderId>(PROVIDER_IDS[0]!);
   const [key, setKey] = useState('');
-  const [billingConfirmed, setBillingConfirmed] = useState(false);
-  const [warned, setWarned] = useState(false);
   const [testing, setTesting] = useState(false);
   const [verified, setVerified] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const eea = isEeaChUk();
+  const spec = PROVIDERS[provider];
 
-  const needsGeminiConfirm = provider === 'gemini' && !eea;
-
+  // send() is the first await: the key's host permission is asked for inside
+  // keys:add and needs this click.
   const test = async () => {
     setTesting(true);
     setError(null);
     try {
-      await send({ type: 'keys:add', provider, key, billingEnabledConfirmed: billingConfirmed });
+      await send({ type: 'keys:add', provider, key });
       setVerified(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -156,47 +154,28 @@ function KeyEntry({ onDone }: { onDone: () => void }) {
     }
   };
 
-  const cont = () => {
-    if (needsGeminiConfirm && !billingConfirmed && !warned) {
-      setWarned(true); // re-surface the warning; the button never disables (§11)
-      return;
-    }
-    onDone();
-  };
-
   return (
     <>
       <h2 className="h2" style={{ margin: '18px 0 20px' }}>{t('onboarding.key.title')}</h2>
       <div className="setting-row" style={{ borderTop: 'none' }}>
         <span>{t('onboarding.key.provider')}</span>
-        <select className="input" style={{ width: 180 }} value={provider} onChange={(e) => setProvider(e.target.value as 'openai' | 'gemini')} aria-label={t('onboarding.key.provider')}>
-          {/* Only providers whose keys work are offered. Google returns with
-              its own address and the billing question (PROGRESS.md, work package D). */}
-          <option value="openai">OpenAI</option>
+        <select
+          className="input" style={{ width: 180 }} value={provider} aria-label={t('onboarding.key.provider')}
+          onChange={(e) => { setProvider(e.target.value as ProviderId); setVerified(false); setError(null); }}
+        >
+          {PROVIDER_IDS.map((id) => <option key={id} value={id}>{PROVIDERS[id].name}</option>)}
         </select>
       </div>
       <div style={{ display: 'flex', gap: 8, margin: '12px 0 16px' }}>
-        <input className="input" type="password" aria-label={t('onboarding.key.keyAria')} value={key} onChange={(e) => { setKey(e.target.value); setVerified(false); }} placeholder="sk-…" />
-        <button className="btn btn--outline" style={{ flex: 'none' }} disabled={testing || key.length < 8} onClick={() => void test()}>
+        <input
+          className="input" type="password" autoComplete="off" spellCheck={false}
+          aria-label={t('onboarding.key.keyAria')} placeholder={spec.keyPlaceholder}
+          value={key} onChange={(e) => { setKey(e.target.value); setVerified(false); }}
+        />
+        <button className="btn btn--outline" style={{ flex: 'none' }} disabled={testing || key.trim().length < 8} onClick={() => void test()}>
           {testing ? t('onboarding.key.testing') : verified ? t('onboarding.key.works') : t('onboarding.key.test')}
         </button>
       </div>
-      {needsGeminiConfirm && (
-        <>
-          <label style={{ display: 'flex', gap: 9, alignItems: 'flex-start', marginBottom: 14, cursor: 'pointer' }}>
-            <input type="checkbox" checked={billingConfirmed} onChange={(e) => setBillingConfirmed(e.target.checked)} style={{ marginTop: 3 }} />
-            <span>{t('onboarding.key.billingConfirm')}</span>
-          </label>
-          {(warned || !billingConfirmed) && (
-            <div className="alert" style={{ marginBottom: 20 }}>
-              <div className="lead" style={{ fontSize: 13, marginBottom: 6 }}>{t('onboarding.key.geminiTitle')}</div>
-              <p className="prose" style={{ color: 'var(--ink-60)', margin: 0 }}>
-                {t('onboarding.key.geminiBody')}
-              </p>
-            </div>
-          )}
-        </>
-      )}
       {error && <div className="alert" style={{ marginBottom: 16 }}>{error}</div>}
       <div style={{ background: 'var(--wash)', borderRadius: 'var(--r-ctrl)', padding: '12px 13px', marginBottom: 20 }}>
         <div className="lead" style={{ fontSize: 13, marginBottom: 6 }}>{t('onboarding.key.storedTitle')}</div>
@@ -204,7 +183,7 @@ function KeyEntry({ onDone }: { onDone: () => void }) {
           {t('onboarding.key.storedBody')}
         </p>
       </div>
-      <button className="btn btn--solid" style={{ padding: '0 22px' }} onClick={cont}>{t('onboarding.continue')}</button>
+      <button className="btn btn--solid" style={{ padding: '0 22px' }} onClick={onDone}>{t('onboarding.continue')}</button>
       <button className="btn btn--ghost" style={{ marginLeft: 8 }} onClick={onDone}>{t('onboarding.skip')}</button>
     </>
   );

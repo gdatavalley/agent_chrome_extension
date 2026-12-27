@@ -3,7 +3,7 @@
 Status as of 27 December 2026: the Google Cloud backend is live with Paddle's
 sandbox, and the extension has its buying screens, on branch
 `google-cloud-backend` (not merged into main).
-Verification: `npm run compile` · `npm test` (407 unit tests, extension and
+Verification: `npm run compile` · `npm test` (430 unit tests, extension and
 backend together; 30 of them need the Firestore emulator and are skipped
 here) · `node scripts/run-e2e.mjs all` (14 scenarios, incl. the
 paid `real`) · `npm run release:check` (production build contents) ·
@@ -15,9 +15,9 @@ which needs Java).
 
 ### The plan approved on 27 December
 
-Order: **C** (done) → **D step 1** (room for several providers, OpenAI still
-the only one) → **E** (key security; it must be done before a second provider
-goes live) → **D steps 2–5** (OpenRouter, OpenCode Zen, Google, Anthropic) →
+Order: **C** (done) → **D step 1** (done: room for several providers, OpenAI
+still the only one) → **E** (key security; it must be done before a second
+provider goes live) → **D steps 2–5** (OpenRouter, OpenCode Zen, Google, Anthropic) →
 customer-ready leftovers (Sign out, the switches below, anything similar
 found on the way) → launch preparation.
 
@@ -36,7 +36,8 @@ How the work runs, as agreed with the user:
   (decided 27 December).
 - **Credits mode shows no provider anywhere,** Settings › Keys and Sites
   included: a saved own key shows only as "not used while you're on credits"
-  (asked by the user, 27 December; done in D step 1).
+  (asked by the user, 27 December; done in D step 1, checked on the
+  production build).
 - Test keys for the new providers go in `.env` under the names in PROJECT.md
   › Keys & secrets; the user adds them.
 
@@ -414,7 +415,7 @@ same rule, "our providers". `docs/store/data-disclosure.md` is our own
 worksheet and keeps the name; if a store reviewer asks who receives the data,
 give it.
 
-### Work package D — more own-key providers (to do)
+### Work package D — more own-key providers (step 1 done, steps 2–5 to do)
 
 Asked for by the user on 27 December: own-key users can choose at least
 **Anthropic, Google, OpenRouter and OpenCode** next to OpenAI. **API keys
@@ -440,9 +441,35 @@ don't copy another tool's login. What the providers' own pages said that day:
   users paste a key, as with every other provider.
 
 **Order of work.** Each step ends with green tests and is usable on its own.
-1. **Make room for more than one provider**, with OpenAI still the only one:
-   the table, the settings and the traps from PROJECT.md. No visible change
-   apart from right prices for other models.
+1. **Make room for more than one provider** (done 27 December), with OpenAI
+   still the only one. What changed:
+   - One provider table (`src/llm/providers/index.ts`) that the key routes,
+     the call, onboarding, Keys and Models all read. A key goes only to its
+     own provider's address, and the key in use is a setting the user can
+     change ("Use this key"); a new key becomes the one in use.
+   - One model per provider; credits runs always price at the default model.
+   - Prices follow the model: the provider's reported cost, else the price
+     list (OpenAI's, read 27 December, 24 models), else "not known": the run
+     and Spending show tokens without a dollar amount.
+   - Own-key calls to OpenAI send `store: false` and
+     `prompt_cache_options: explicit`, as the server already did.
+   - A failed call says what to do, in the user's language: a refused key,
+     an empty balance and a model the provider won't run each pause the run
+     with their own text in the side panel, and none offers our credits.
+     429 and short outages are tried again (up to 3 times, `retry-after`
+     respected). The raw "model call failed: 429 {…}" text is gone, and no
+     provider message is kept (they can repeat the key).
+   - Credits mode: Settings › Keys shows no provider, no saved key and no
+     Test button, only "N saved keys aren't used while you're on credits" and
+     the mode switch; Sites doesn't list provider addresses. The mode is
+     called "credits", no longer "hosted credits".
+   - Deleting a provider's last key gives its host permission back.
+   - The run details say whose key a run used ("your own OpenAI key").
+   - Checked: unit tests, `node scripts/prod-check.mjs keys` on the
+     production build (credits and own-key Keys pages, two keys and the
+     switch between them, Models prices, the four key texts in the panel).
+     The `real` run couldn't be done: the `.env` OpenAI key is refused
+     (see "E2E suite").
 2. **OpenRouter:** same call format as today, reaches most models (362 of its
    496 accept pictures) and lists their prices.
 3. **OpenCode Zen:** the same format again, for its chat models.
@@ -461,15 +488,19 @@ don't copy another tool's login. What the providers' own pages said that day:
 **Google and privacy.** On an unpaid key Google trains on what it gets and
 people may read it. Its [terms](https://aistudio.google.com/docs/terms) also
 say apps offered to users in the EEA, Switzerland or the UK may use **only
-paid services**. Onboarding skips the "billing is on" question exactly there
-(`isEeaChUk`, spec §7.7), so ask it everywhere, and ask in Settings › Keys
-too, where it is missing.
+paid services**. The old onboarding skipped the "billing is on" question
+exactly there (`isEeaChUk`, spec §7.7). That unused Gemini code was taken out
+in D step 1; its texts are still in the dictionaries
+(`onboarding.key.billingConfirm`, `geminiTitle`, `geminiBody`). With Google,
+ask the question everywhere, in onboarding and in Settings › Keys, and store
+it on the key (`KeyRecord.billingEnabledConfirmed`).
 
-**Before starting, ask the user for**
-- a test key per provider, with a small spending limit; keys go in `.env` or
-  are typed in by the user, never into the code, the chat or a test file;
-- which model each provider starts with. Suggest one after comparing cost and
-  success on the `real` scenario; every run spends a little on their key.
+**From the user**
+- Test keys: all four are in `.env` (27 December). The OpenAI one is refused
+  by OpenAI and needs replacing.
+- Which model each provider starts with: suggest one after comparing cost
+  and success on the `real` scenario; every run spends a little on their
+  key, within the $1 budget.
 
 **Done when**
 - each provider can be chosen in onboarding and in Settings › Keys, in all six
@@ -514,18 +545,21 @@ only once work package D is built.
    can't be cleaned this way: that is the open question under "Privacy check".
 3. **The provider's error text is stored in the run** (`completion()` in
    `router.ts` keeps 200 characters) and shown when a key is tested. Some
-   providers repeat part of the key there. Remove the key and anything shaped
-   like one before it is stored or shown. The same raw text ("model call
-   failed: 429 {…}") is what the side panel shows when a call fails: replace
-   it with a translated sentence that says what happened and what to do, and
-   keep the status only.
+   providers repeat part of the key there. **Mostly done in D step 1:** no
+   provider message is read any more, on a run or on a key test; only the
+   status and the short error code are kept, and the user sees a translated
+   sentence. Still to do here: the error of anything else that fails during
+   a run (`String(err)` in `offscreen/main.ts` and `fail()` in `loop.ts`) is
+   stored as it is; pass it through the key redaction of gap 2 before it is
+   stored.
 4. **Our own pages.** If the user moves the run's tab to our Settings, the loop
    doesn't stop: `parkIfOffList` lets every non-web address through. The key
    isn't readable there, but the agent could press its buttons. End or park
    the run on any `chrome-extension://` page.
 5. **The key field:** turn off autofill (`autocomplete="off"`), so Chrome
-   doesn't offer to save the key as a password, and empty the field in
-   onboarding once the key works, as Settings already does.
+   doesn't offer to save the key as a password (done in D step 1, onboarding
+   and Settings), and empty the field in onboarding once the key works, as
+   Settings already does (to do).
 6. **Sign-in tokens** are stored unencrypted. They give access to the user's
    credits, so treat them the same way (work package B, "Tokens").
 7. **`scripts/release-check.mjs`** looks for OpenAI-style keys in the package.
@@ -670,6 +704,13 @@ Run again on 27 December after work package C and its copy review:
 `default`, `replay`, `gate`, `readonly`, `offsite`, `scheduled` and `general`
 passed. `node scripts/prod-check.mjs provider-name,copy`: 24 of 24.
 
+Run again on 27 December after D step 1: the same seven passed, and
+`node scripts/prod-check.mjs provider-name,copy,keys` 39 of 39. **`real` can't
+run at the moment:** OpenAI answers `401 invalid_api_key` to the
+`OPENAI_API_KEY` in `.env` (checked with the free `GET /v1/models`, nothing
+spent). The run paused on "Your provider refused your key", as it should. It
+needs a new key from the user.
+
 The suite drives the extension through `__devCommand`, not the UI, so a green
 suite says little about UI wiring. `node scripts/prod-check.mjs` covers part of
 that gap: it loads the production build into Chrome and checks its pages
@@ -680,11 +721,16 @@ onboarding paths, deleting the account while an agent works, all six
 languages). Nobody has done it by
 hand yet.
 
-## Unit tests — 407
+## Unit tests — 430
 
 `npm test` runs both sets, without the 30 Firestore tests.
 
-- **Extension (281):**
+- **Extension (304):**
+  - own-key providers (`tests/providers.test.ts`): every provider's key only
+    in the header of a call to its own address, the key in use, one model per
+    provider, credits always on the default model, prices that follow the
+    model or say they're unknown, a reported cost, what 401, 402, 403, 404,
+    400 and 429 mean, retries, and no provider message kept;
   - the account: token refresh, run starts, refusals, prices, balances,
     deletion;
   - billing, fingerprints, redaction, site matching, concurrency;
@@ -763,7 +809,8 @@ and costs about €0.01; stopping it would mean keeping personal data.
 **Known gaps against the spec:**
 - Entitlement tokens stored unencrypted in Dexie settings (work package B)
 - `allowNewTabs` and `allowIframes` stored, not enforced, yet shown as
-  switches in Settings › Guardrails (hide or enforce: asked, work package C)
+  switches in Settings › Guardrails (decided 27 December: hide them, in the
+  customer-ready leftovers)
 - An automation's click that leads off its sites isn't stopped (needs a
   decision on sign-in redirects)
 - Sentry + PostHog (§8.2); the Options telemetry toggle is stored but unread

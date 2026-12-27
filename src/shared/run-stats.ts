@@ -3,6 +3,7 @@
 // Pure — the Tasks tab, Settings › Runs and the tests all share one wording.
 import { isTerminal, type Gate, type Run, type Step } from './types';
 import { KEY_PROBLEM } from '../llm/paused';
+import { isProviderId, PROVIDERS } from '../llm/providers';
 import { formatNumber, locale, t, tn, type Key } from '../i18n/core';
 
 // The loop writes this when the step cap stops a run (loop.ts).
@@ -99,7 +100,10 @@ export function costLabel(run: Run): string {
   const tokens = run.tokens ?? 0;
   switch (run.billing) {
     case 'hosted': return creditsLabel(run.creditsUsed);
-    case 'byok': return t('cost.byok', { tokens: formatTokens(tokens), usd: formatUsd(run.costUsd ?? 0) });
+    // A model without a known price shows its tokens only, never a guess.
+    case 'byok': return run.unpriced
+      ? t('cost.tokens', { tokens: formatTokens(tokens) })
+      : t('cost.byok', { tokens: formatTokens(tokens), usd: formatUsd(run.costUsd ?? 0) });
     case 'mock': return t('cost.mock', { tokens: formatTokens(tokens) });
     default:
       // Runs recorded before billing was stored on the run.
@@ -114,8 +118,8 @@ function effortText(effort: string): string {
 }
 
 // "Model and billing" in a run's details: the model id (shown in mono), then
-// the rest, e.g. "gpt-5-mini" + ", effort low, your own key". A credits run
-// shows neither model nor effort, because readable text never names the
+// the rest, e.g. "gpt-5-mini" + ", effort low, your own OpenAI key". A credits
+// run shows neither model nor effort, because readable text never names the
 // company behind our credits (PROJECT.md rule 13). Decided here, when shown,
 // so runs recorded before the rule are covered too. Only own-key and mock
 // runs name their model; a run recorded before billing was stored counts as
@@ -125,7 +129,12 @@ export function modelDetails(run: Run): { model?: string; text: string } {
   if (billing === 'hosted') return { text: t('tasks.run.hosted') };
   if (!run.model || !billing) return { text: t('tasks.run.notRecorded') };
   const effort = run.effort && run.effort !== 'off' ? `, ${t('tasks.run.effort', { effort: effortText(run.effort) })}` : '';
-  return { model: run.model, text: `${effort}, ${t(billing === 'byok' ? 'tasks.run.byok' : 'tasks.run.mock')}` };
+  if (billing !== 'byok') return { model: run.model, text: `${effort}, ${t('tasks.run.mock')}` };
+  // Own key: whose key, for runs that recorded it.
+  const own = run.provider && isProviderId(run.provider)
+    ? t('tasks.run.byokProvider', { provider: PROVIDERS[run.provider].name })
+    : t('tasks.run.byok');
+  return { model: run.model, text: `${effort}, ${own}` };
 }
 
 export function stepsLabel(run: Run): string {

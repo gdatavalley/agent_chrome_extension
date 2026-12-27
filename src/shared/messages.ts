@@ -2,7 +2,7 @@
 // UI and the offscreen loop talk to the service worker; the SW is a thin
 // router and holds no state (§2.1). Live UI state flows through Dexie
 // liveQuery, not through messages — messages are commands and CDP transport.
-import type { GateKind, LLMProviderId, PickedColumn, RunState, Task } from './types';
+import type { GateKind, PickedColumn, ProviderId, RunState, Task } from './types';
 import { inEnglish, tm, type Msg } from '../i18n/core';
 
 export type Request =
@@ -30,7 +30,7 @@ export type Request =
   | { type: 'memory:forget'; taskId: string }
   | { type: 'permissions:request'; origin: string }
   | { type: 'permissions:revoke'; origin: string }
-  | { type: 'keys:add'; provider: LLMProviderId; key: string; billingEnabledConfirmed?: boolean }
+  | { type: 'keys:add'; provider: ProviderId; key: string; billingEnabledConfirmed?: boolean }
   | { type: 'keys:test'; keyId: string }
   | { type: 'keys:delete'; keyId: string }
   // The account on our server and everything here, or only everything here.

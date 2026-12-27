@@ -35,8 +35,14 @@ export const panel = {
   'panel.signIn.body': 'Runs on credits need your account. Sign in, then resume this run.',
   'panel.signIn.ownKey': 'The first run on your own key is free, later ones take a licence. Sign in so we can check which this is. We never see your key.',
   'panel.signIn.done': 'You’re signed in',
-  'panel.key.title': 'Check your API key',
-  'panel.key.body': 'Your key is missing, or your provider refused it. Fix it in <link>Settings › Keys</link>, then resume.',
+  'panel.key.missing.title': 'Add your API key',
+  'panel.key.missing.body': 'No key is saved. Add one in <link>Settings › Keys</link>, then resume.',
+  'panel.key.refused.title': 'Your provider refused your key',
+  'panel.key.refused.body': 'Check it, or add a new one, in <link>Settings › Keys</link>, then resume.',
+  'panel.key.balance.title': 'Your provider account is out of funds',
+  'panel.key.balance.body': 'Add funds or raise your spending limit with your provider, then resume.',
+  'panel.key.model.title': 'Your provider won’t run this model',
+  'panel.key.model.body': 'Choose another model, or turn reasoning effort off, in <link>Settings › Models</link>, then resume.',
 
   // General conversation: header lines.
   'panel.general.title': 'General',

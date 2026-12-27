@@ -37,8 +37,14 @@ export const panel: { readonly [K in keyof typeof en]: string } = {
   'panel.signIn.body': 'Les crédits sont liés à votre compte. Connectez-vous, puis reprenez cette exécution.',
   'panel.signIn.ownKey': 'La première exécution avec votre propre clé est gratuite, les suivantes demandent une licence. Connectez-vous pour que nous puissions vérifier. Nous ne voyons jamais votre clé.',
   'panel.signIn.done': 'Vous êtes connecté',
-  'panel.key.title': 'Vérifiez votre clé API',
-  'panel.key.body': 'Votre clé est absente, ou votre fournisseur l’a refusée. Corrigez-la dans <link>Paramètres › Clés</link>, puis reprenez.',
+  'panel.key.missing.title': 'Ajoutez votre clé API',
+  'panel.key.missing.body': 'Aucune clé n’est enregistrée. Ajoutez-en une dans <link>Paramètres › Clés</link>, puis reprenez.',
+  'panel.key.refused.title': 'Votre fournisseur a refusé votre clé',
+  'panel.key.refused.body': 'Vérifiez-la, ou ajoutez-en une nouvelle, dans <link>Paramètres › Clés</link>, puis reprenez.',
+  'panel.key.balance.title': 'Votre compte fournisseur n’a plus de fonds',
+  'panel.key.balance.body': 'Ajoutez des fonds ou augmentez votre limite de dépenses chez votre fournisseur, puis reprenez.',
+  'panel.key.model.title': 'Votre fournisseur n’exécute pas ce modèle',
+  'panel.key.model.body': 'Choisissez un autre modèle, ou désactivez l’effort de raisonnement, dans <link>Paramètres › Modèles</link>, puis reprenez.',
 
   // General conversation: header lines.
   'panel.general.title': 'Général',

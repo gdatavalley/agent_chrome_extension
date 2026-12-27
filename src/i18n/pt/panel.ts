@@ -37,8 +37,14 @@ export const panel: { readonly [K in keyof typeof en]: string } = {
   'panel.signIn.body': 'Para usar créditos é precisa a sua conta. Inicie sessão e depois retome esta execução.',
   'panel.signIn.ownKey': 'A primeira execução com a sua própria chave é gratuita; as seguintes precisam de uma licença. Inicie sessão para podermos verificar. Nunca vemos a sua chave.',
   'panel.signIn.done': 'Sessão iniciada',
-  'panel.key.title': 'Verifique a sua chave de API',
-  'panel.key.body': 'A sua chave está em falta, ou o fornecedor recusou-a. Corrija-a em <link>Definições › Chaves</link> e depois retome.',
+  'panel.key.missing.title': 'Adicione a sua chave de API',
+  'panel.key.missing.body': 'Não há nenhuma chave guardada. Adicione uma em <link>Definições › Chaves</link> e depois retome.',
+  'panel.key.refused.title': 'O seu fornecedor recusou a sua chave',
+  'panel.key.refused.body': 'Verifique-a, ou adicione uma nova, em <link>Definições › Chaves</link> e depois retome.',
+  'panel.key.balance.title': 'A sua conta do fornecedor não tem saldo',
+  'panel.key.balance.body': 'Adicione saldo ou aumente o limite de gastos junto do seu fornecedor e depois retome.',
+  'panel.key.model.title': 'O seu fornecedor não executa este modelo',
+  'panel.key.model.body': 'Escolha outro modelo, ou desligue o esforço de raciocínio, em <link>Definições › Modelos</link> e depois retome.',
 
   // General conversation: header lines.
   'panel.general.title': 'Geral',

@@ -12,7 +12,8 @@ vi.mock('../src/memory/db', () => ({
 
 import { claimRunStart, ensureAccessToken, isSignedIn, pollSignIn, refreshEntitlementSnapshot, UnreachableError } from '../src/llm/entitlement';
 import { pausedAs, PausedError } from '../src/llm/paused';
-import { hostedProvider, openAiProvider, type CallArgs } from '../src/llm/router';
+import { hostedProvider, ownKeyProvider, type CallArgs } from '../src/llm/router';
+import { PROVIDERS } from '../src/llm/providers';
 import { buysInDollars, parseOffers, priceLabel, DEFAULT_OFFERS } from '../src/shared/offers';
 import { creditHeadline, creditSubline, meterFraction } from '../src/ui/shared';
 import { DEFAULT_MODEL, type MeterStats } from '../src/shared/types';
@@ -184,7 +185,7 @@ describe('model calls', () => {
 
   it('on their own key, a refusal is about the key', async () => {
     server(() => json({}, 401));
-    expect(await kind(openAiProvider('sk-x').call(args))).toBe('key');
+    expect(await kind(ownKeyProvider(PROVIDERS.openai, 'sk-x').call(args))).toBe('key');
   });
 });
 
