@@ -17,7 +17,7 @@ export const onboarding = {
   // Step 2: hosted credits or your own key.
   'onboarding.provider.title': 'How should the agent get its intelligence?',
   'onboarding.provider.hosted': 'We handle it',
-  'onboarding.provider.hostedBody': 'Nothing to set up, and 500 free credits to start — about six typical tasks. Page content passes through our servers to OpenAI, which doesn’t train on API data.',
+  'onboarding.provider.hostedBody': 'Nothing to set up. Your workflows and collected data stay on your computer. To do a task, the agent sends the page it is working on through our servers to our providers. We don’t keep it, and our providers don’t train on it.',
   // <b>…</b> is the clickable part.
   'onboarding.provider.byok': 'Already have an API key? <b>Use your own key instead</b> — free, and nothing passes through us.',
   'onboarding.continue': 'Continue',

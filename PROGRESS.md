@@ -1,23 +1,72 @@
 # Progress
 
-Status as of 26 December 2026: commit `f31259b` (main) plus uncommitted work
-hardening credit billing and removing the mock from production builds.
-Verification: `npm run compile` · `npm test` (255 unit tests, extension and
-backend together) · `node scripts/run-e2e.mjs all` (13 scenarios, incl. the
+Status as of 27 December 2026: the Google Cloud backend is live with Paddle's
+sandbox, on branch `google-cloud-backend` (not merged into main).
+Verification: `npm run compile` · `npm test` (332 unit tests, extension and
+backend together; 26 of them need the Firestore emulator and are skipped
+here) · `node scripts/run-e2e.mjs all` (13 scenarios, incl. the
 paid `real`) · `npm run release:check` (production build contents) ·
-`cd backend && npx vitest run` (the backend's 34 on their own).
-
-**Agent working on Google Cloud:** read "Work package A" below, then
-`backend/src/` (about 750 lines). You don't need `Instructions/`, the
-extension (`entrypoints/`, `src/`) or the rest of this file.
+`cd backend && npx vitest run` (all 109 of the backend's; starts the emulator,
+which needs Java).
 
 ## Next up
 
-### Work package A — Google Cloud backend
+### Work package A — Google Cloud backend (built, live in test mode)
+
+**What's live**
+
+| | |
+|---|---|
+| Server (`WXT_WORKER_URL`) | https://backend-883243986945.europe-west1.run.app |
+| Sign-in and payment pages | https://linear-time-518920-c0.web.app (`/verify`, `/pay`) |
+| Google Cloud project | `linear-time-518920-c0`, everything in `europe-west1` |
+| Paddle | **sandbox**: no real money moves |
+| Credits price (sandbox) | `pri_01mat9a69kf5xs9sj0dmwgknmp` |
+| Licence price (sandbox) | `pri_01mat9a74ntawyf4k477aw1f78` |
+
+**Checked on the live service, 26–27 December**
+- `/health` answers `ok`; `/test/*` routes answer 404.
+- Sign-in from the extension works by email link and with Google.
+- A credits-mode run was charged 8.326 credits for 6 calls, which matches
+  OpenAI's token counts at our prices.
+- A sandbox purchase added 3,000 credits once, about 4 seconds after the
+  payment. A licence purchase set `licence`. Replaying both webhooks changed
+  nothing.
+- Full refunds of both took back the 3,000 credits and the licence, within a
+  second or two of Paddle approving them. Replaying those changed nothing.
+- **Not checked live:** a partial refund and a chargeback (unit tests only),
+  and a model call since prompt storing was turned off (checked with one real
+  call through the local server).
+
+**Changed from the brief**
+- **Google sign-in** is offered next to the email link.
+- **Checkout address:** Paddle refuses `checkout.url` for a domain it hasn't
+  approved, sandbox included, so the server uses the account's default
+  payment link (`/pay`).
+- **No stored prompts:** `proxy.ts` sends `prompt_cache_options:
+  { mode: 'explicit' }`. OpenAI had been billing most input at 1.25× to save
+  it for reuse, which `meter.ts` doesn't count: up to $0.58 a pack, with
+  nothing reused. The agent sends its full context with every call, so it
+  loses nothing.
+- **Alerts** exist in Google Cloud but send no email yet.
+- **Firestore delete protection** is on.
+
+**Before launch**
+- An own domain for both pages and the sign-in emails, which land in spam
+  today.
+- Paddle's live account: approval of that domain, live products, webhook,
+  keys and client token, then `PADDLE_ENVIRONMENT=live` on Cloud Run and
+  in `backend/hosting/config.js`.
+- The seller name customers see at checkout is "Singularity".
+- An email address for the alerts.
+- Chargebacks that are reversed are only logged; give the purchase back by
+  hand.
+
+The brief it was built from follows. The endpoints are the contract for work
+package B.
 
 **Goal.** Deploy `backend/` so the hosted tier works for real customers:
 accounts and balances that persist, a verified sign-in, and payments.
-Today it only runs locally on an in-memory store.
 
 **Decided — don't revisit**
 - **Hosting:** Cloud Run in `europe-west1`; Firestore (Native mode, Standard
@@ -194,19 +243,12 @@ rules in `meter.ts` and `proxy.ts`.
   - Options › Spending says "3,000 for $5" today; replace it in all six
     languages.
   - Replace `PLAN_CREDITS` (`starter`/`pro`/`power`) with
-    `trial` | `credits` and show the licence on Account.
+    `trial` | `credits` and show the licence on Account. Until then the
+    balance after a purchase reads "3,002 of 10 credits".
   - Own-key spending stays in US dollars, as OpenAI bills.
-- **Onboarding, "We handle it"** (`onboarding.provider.hostedBody`, all six
-  languages): it still promises 500 free credits and "about six typical
-  tasks". Replace it with the text the user chose: "Nothing to set up. Your
-  workflows and collected data stay on your computer. To do a task, the
-  agent sends the page it is working on through our servers to our
-  providers. We don't keep it, and our providers don't train on it." The
-  privacy policy still names each provider, and a new one must also not
-  train on API data.
-- **Credits with one decimal:** the run history shows "8.326 credits", which
-  reads as eight thousand to anyone who writes decimals with a comma. Show
-  "8.3".
+- **Providers:** the "We handle it" text now says "our providers" and that
+  they don't train on the page. The privacy policy still has to name each
+  one, and a new provider must also not train on API data.
 - **Onboarding, own key** (`onboarding.provider.byok`): it says "free", but
   after one free run it needs the licence.
 - **Onboarding, sign-in:** the "open again" button in `HostedSignIn` opens
@@ -215,6 +257,10 @@ rules in `meter.ts` and `proxy.ts`.
   Run) and Paddle as processors.
 - **Tokens:** move the refresh token to encrypted storage and the access
   token to memory only (known gap below).
+- **Own-key calls to OpenAI** (`src/llm/router.ts`): add the setting that
+  turns off stored prompts, as the server now does. These users pay OpenAI
+  up to about 19% more than they need to, and our spending figures don't
+  show it.
 - **Packaging:** build with `WXT_WORKER_URL`; `npm run zip` must then pass
   the release check.
 
@@ -236,7 +282,9 @@ Wikipedia didn't load in the headless browser and is left out.
 - **Caching:** `cached_tokens` arrives as `prompt_tokens_details.cached_tokens`,
   and reasoning tokens are billed as output. No call was cached, because
   the prefix that repeats between steps (system and task) is about 300
-  tokens, under OpenAI's 1,024-token minimum.
+  tokens, under OpenAI's 1,024-token minimum. OpenAI still billed most input
+  at 1.25× to store it, so the server turns storing off (27 December). Worth
+  another look if that prefix ever passes 1,024 tokens.
 - **Cost of the checks:** the whole measurement and the `real` run cost
   $0.0054.
 
@@ -256,10 +304,10 @@ Wikipedia didn't load in the headless browser and is left out.
 - **Licence:** €11.30–12.15 profit per sale.
 - **Trials:** about €0.009 per sign-up that uses all its credits.
 - **Unused credits** are extra profit.
-- **To confirm when signing up:**
-  - Paddle's fee on sales under $10. One unverified source says 10%,
-    which would cost about €0.35 per pack.
-  - Firestore runs to about €0.01 per pack.
+- **Paddle's fee:** the sandbox took €0.82 on the €6.99 pack and €1.27 on
+  the licence (5% plus about €0.48), which leaves €4.91 and €11.84 after
+  Italian VAT. Confirm it on the live account.
+- **Firestore** runs to about €0.01 per pack.
 
 ## By milestone (spec §13)
 
@@ -274,7 +322,7 @@ and verified; the items marked **Open** are §13 scope still missing.
 | **3 — Tier 2 + Tier 5** | 🟡 Done + E2E | Agent loop in the offscreen document, zod-validated action protocol, cache-ordered prompts, side-panel ledger with all run states, kill switch, badge sync. **Open:** Show me resumes the run; the pick-an-element overlay (UI §9.4) is not built. |
 | **4 — Tasks tab & guardrails** | 🟡 Done + E2E | Automation library/compose/edit/schedule, multi-origin automations, runtime permission grants + Blocked flow, read-only action-layer blocking, code-enforced confirm gates, site allowlist enforced in code on every navigation, redaction, audit log, all 8 Options sections. **Open:** per-site network hardening (§5.1 secondary layer; only the `strictReadOnly` field exists). `allowNewTabs` and `allowIframes` are stored but not enforced. An automation's click that lands off its sites isn't stopped. |
 | **5 — BYOK** | 🟡 Done + E2E | AES-GCM key storage, one-token verification, direct-to-OpenAI calls, token/$ meter, Gemini free-tier warning. Live `real` run passed 26 Dec. **Open:** Ollama provider (§10.6); Gemini verification path. |
-| **6 — Backend & credits** | 🟡 Done + E2E (local) | hono backend: device-code auth, JWT + rotating refresh, hardened model proxy with exact billing, quotas with a blocking daily ceiling, metadata-only ledger, remote config. Full hosted flow passes locally, the extension's count and the server's charge match to the thousandth of a credit. **Open:** work package A. |
+| **6 — Backend & credits** | 🟡 Done + E2E (local) | hono backend: device-code auth, JWT + rotating refresh, hardened model proxy with exact billing, quotas with a blocking daily ceiling, metadata-only ledger, remote config. Full hosted flow passes locally, the extension's count and the server's charge match to the thousandth of a credit. On Google Cloud since 26 Dec, with Firestore, verified sign-in and Paddle's sandbox. **Open:** the "Before launch" list in work package A. |
 | **7 — Scheduling & concurrency** | ✅ Done | `chrome.alarms` schedules, missed-run detection with reason, forced read-only for scheduled runs, 3-run cap + refusal on any origin overlap, 3-minute gate detach timer, Every day / Weekdays / custom days. |
 | **8 — Tier 3, then Tier 1** | ✅ Done + E2E | Screenshot escalation after first miss; fingerprint replay cache — the second run of an automation completes with **0 model calls**. Remembered paths are keyed by automation id. |
 | **9 — Store submission** | 🟡 Prep done; blocked on accounts/decisions | `docs/store/` (permission justifications, privacy policy draft, data-disclosure worksheet, checklist). `npm run zip` now ends with `scripts/release-check.mjs --release`, which refuses a package with dev code, a key, unexpected permissions, the placeholder name/version/icon or no server address. Today it fails on exactly those last four. |
@@ -309,7 +357,8 @@ The credit audit asked for on 26 December, and its fixes.
   - Production no longer asks for the optional `http://localhost/*`
     permission.
 - **Release check:** `npm run release:check` and `npm run zip`.
-- **Credits on screen** show one decimal under 100.
+- **Credits on screen** are always whole; less than half a credit reads "<1".
+  Charges stay exact.
 
 ## E2E suite (real Chrome, `node scripts/run-e2e.mjs all`)
 
@@ -340,11 +389,11 @@ The suite drives the extension through `__devCommand`, not the UI. A green
 suite says little about UI wiring, and nobody has clicked through the
 recent screens by hand yet.
 
-## Unit tests — 255 passing
+## Unit tests — 332
 
-`npm test` runs both sets.
+`npm test` runs both sets, without the 26 Firestore tests.
 
-- **Extension (221):**
+- **Extension (223):**
   - billing, fingerprints, redaction, site matching, concurrency;
   - run labels, the ledger, General prompts, remembered paths;
   - Collect data (page script on happy-dom fixtures, recipes, health,
@@ -352,7 +401,10 @@ recent screens by hand yet.
   - the conversation limit, schedules, every language's dictionary rules;
   - preferences and the startup script, translatable errors;
   - the element menu cap.
-- **Backend (34):**
+- **Backend (109):**
+  - the store contract, on memory and on the Firestore emulator;
+  - sign-in with a verified Firebase token, account and run-start routes;
+  - Paddle: checkout, signature, purchases, replays, refunds, chargebacks;
   - tokens;
   - millicredit balances: trial, exact charge, overdraw, concurrent
     charges, idempotent top-up;
@@ -365,7 +417,8 @@ recent screens by hand yet.
 ## Still missing
 
 **Accounts and setup:**
-- Google Cloud and Firebase project, Paddle account: work package A
+- Own domain, Paddle's live account, alert email: "Before launch" in work
+  package A
 - Privacy policy hosted at a public URL; DPA link for business buyers (§11)
 
 **Needs product decisions (§14):**

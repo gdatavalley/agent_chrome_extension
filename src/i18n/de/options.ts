@@ -70,6 +70,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.keys.modeHosted': 'gehostete Credits',
 
   // Models: model id, reasoning effort and prices.
+  'options.models.needsKey': 'Fügen Sie zuerst unter <link>Schlüssel</link> Ihren OpenAI-Schlüssel hinzu. Danach können Sie hier das Modell wählen und seine Preise sehen.',
   'options.models.intro': 'Ein Modell bedient jede Eskalationsstufe. Legen Sie eine ID fest, die Ihr Anbieterkonto nutzen kann — wird ein Schlüssel beim Test abgelehnt, liegt das meist an einer Modell-ID, die das Konto nicht nutzen darf.',
   'options.models.model': 'Modell',
   'options.models.modelAria': 'Modell-ID',

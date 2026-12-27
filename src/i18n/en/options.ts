@@ -68,6 +68,7 @@ export const options = {
   'options.keys.modeHosted': 'hosted credits',
 
   // Models: model id, reasoning effort and prices.
+  'options.models.needsKey': 'Add your OpenAI key in <link>Keys</link> first. Then you can choose the model and see its prices here.',
   'options.models.intro': 'One model serves every escalation tier. Set an id your provider account can reach — a key that tests as rejected is usually a model id the account can’t use.',
   'options.models.model': 'Model',
   'options.models.modelAria': 'Model id',

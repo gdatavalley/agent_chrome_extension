@@ -70,6 +70,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.keys.modeHosted': 'crediti del servizio',
 
   // Models: model id, reasoning effort and prices.
+  'options.models.needsKey': 'Prima aggiungi la tua chiave OpenAI in <link>Chiavi</link>. Poi qui potrai scegliere il modello e vederne i prezzi.',
   'options.models.intro': 'Un solo modello serve tutti i livelli di escalation. Imposta un id accessibile al tuo account del provider — se una chiave risulta rifiutata, di solito è perché l’account non può usare quell’id di modello.',
   'options.models.model': 'Modello',
   'options.models.modelAria': 'Id del modello',

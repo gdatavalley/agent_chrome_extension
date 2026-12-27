@@ -102,6 +102,10 @@ export function upstreamBody(
     max_completion_tokens: limits.maxCompletionTokens,
     stream: false,
     store: false,
+    // Without this, OpenAI saves most of every prompt for reuse and bills it at
+    // 1.25x the input price, which our meter doesn't count. Almost nothing is
+    // reused: the page changes every step, and the rest is under the minimum.
+    prompt_cache_options: { mode: 'explicit' },
   };
 }
 

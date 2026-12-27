@@ -135,11 +135,13 @@ describe('hosted backend, end to end', () => {
     });
     const sent = upstreamCalls[0]!;
     expect(Object.keys(sent).sort()).toEqual([
-      'max_completion_tokens', 'messages', 'model', 'reasoning_effort', 'response_format', 'store', 'stream',
+      'max_completion_tokens', 'messages', 'model', 'prompt_cache_options', 'reasoning_effort', 'response_format',
+      'store', 'stream',
     ]);
     expect(sent.stream).toBe(false);
     expect(sent.max_completion_tokens).toBe(8_000);
     expect(sent.store).toBe(false);
+    expect(sent.prompt_cache_options).toEqual({ mode: 'explicit' }); // no paid cache writes
     expect(sent.response_format).toEqual({ type: 'json_object' });
   });
 

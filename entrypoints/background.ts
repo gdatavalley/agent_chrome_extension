@@ -327,6 +327,9 @@ const PROVIDER_ENDPOINTS: Partial<Record<LLMProviderId, { origin: string; url: s
   gemini: { origin: 'https://generativelanguage.googleapis.com/*', url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent' },
 };
 
+// The provider knows the key but won't run the model with it.
+class ModelRefusedError extends UserError {}
+
 // Extracts the provider's own message from an error body so a wrong model id
 // doesn't masquerade as a bad key.
 function providerMessage(body: string): string {
@@ -351,12 +354,15 @@ async function pingProvider(provider: LLMProviderId, key: string, url: string): 
   });
   if (res.ok) return;
 
-  const detail = providerMessage(await res.text().catch(() => ''));
+  const body = await res.text().catch(() => '');
+  const detail = providerMessage(body);
+  // OpenAI answers 403 with this code when the key's project lacks the model.
+  const noAccess = res.status === 403 && body.includes('model_not_found');
+  if (noAccess || res.status === 404 || res.status === 400) {
+    throw new ModelRefusedError(msg('error.modelRefused', { model, detail }));
+  }
   if (res.status === 401 || res.status === 403) {
     throw new UserError(msg('error.keyRejected', { detail }));
-  }
-  if (res.status === 404 || res.status === 400) {
-    throw new UserError(msg('error.modelRefused', { model, detail }));
   }
   throw new UserError(msg('error.providerStatus', { status: res.status, detail }));
 }
@@ -390,20 +396,28 @@ async function addKey(
   key: string,
   billingEnabledConfirmed?: boolean,
 ): Promise<{ keyId: string; label: string }> {
-  await verifyKeyRoundTrip(provider, key);
+  // A key that works, on an account without the chosen model, is kept as
+  // unverified: Settings › Models only opens once there is a key.
+  const refused = await verifyKeyRoundTrip(provider, key).then(() => null, (err: unknown) => {
+    if (err instanceof ModelRefusedError) return err;
+    throw err;
+  });
   const { ciphertext, iv } = await encryptText(key);
+  const label = `${key.slice(0, 3)}··········${key.slice(-4)}`;
+  // Adding the same key again, after choosing another model, updates its row.
+  const known = (await db.keys.toArray()).find((k) => k.provider === provider && k.label === label);
   const rec: KeyRecord = {
-    id: crypto.randomUUID(),
+    id: known?.id ?? crypto.randomUUID(),
     provider,
-    label: `${key.slice(0, 3)}··········${key.slice(-4)}`,
+    label,
     ciphertext,
     iv,
     billingEnabledConfirmed,
     createdAt: Date.now(),
-    lastVerifiedAt: Date.now(),
+    ...(refused ? {} : { lastVerifiedAt: Date.now() }),
   };
   await db.keys.put(rec);
-  // A verified key that nothing uses is the worst failure mode in the product.
+  // A working key that nothing uses is the worst failure mode in the product.
   // Adopt BYOK on the first key unless the user is signed in for credits, so
   // this never overrides a hosted sign-in.
   const current = effectiveMode(await getSetting<string | null>('llm.mode', null));
@@ -411,6 +425,7 @@ async function addKey(
   if (current === 'mock' || (current === 'hosted' && !signedIn)) {
     await setSetting('llm.mode', 'byok');
   }
+  if (refused) throw refused;
   return { keyId: rec.id, label: rec.label };
 }
 

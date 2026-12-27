@@ -116,9 +116,10 @@ export class MemoryStore implements Store {
   }
 
   async createDeviceCode(userCode: string, ttlMs: number): Promise<DeviceCodeRow> {
+    const now = Date.now();
     const row: DeviceCodeRow = {
       deviceCode: crypto.randomUUID(), userCode, userId: null,
-      status: 'pending', expiresAt: Date.now() + ttlMs, createdAt: Date.now(),
+      status: 'pending', expiresAt: now + ttlMs, createdAt: now,
     };
     this.deviceCodes.set(row.deviceCode, row);
     return row;

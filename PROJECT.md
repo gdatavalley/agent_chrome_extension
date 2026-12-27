@@ -4,8 +4,8 @@ An MV3 Chrome extension that runs an AI agent inside the user's own browser,
 driving pages they're already logged into. Supervised autonomy: every action
 is a numbered, timestamped ledger row; irreversible actions pause for
 approval; every step is checkpointed so nothing is lost when Chrome kills
-something. Two billing modes: hosted credits (proxied through our backend,
-moving to Google Cloud Run) and bring-your-own-key (browser → provider
+something. Two billing modes: hosted credits (proxied through our backend
+on Google Cloud Run) and bring-your-own-key (browser → provider
 directly, we see nothing; a one-time licence). A third mode, `mock`, runs a
 scripted provider in **dev builds only** for development and E2E.
 
@@ -77,10 +77,13 @@ src/
                         DataTable.tsx (table + exports), InfoButton.tsx
 backend/                SEPARATE PACKAGE — hono app (hosted tier, spec §8)
   src/                  app.ts (routes), auth.ts (JWT + refresh), store.ts (Store interface +
-                        MemoryStore, millicredits), meter.ts (exact billing), proxy.ts (request
-                        whitelist, caps, missing-usage estimate), ratelimit.ts, dev.ts (local
-                        Node server). index.ts is the old Worker entry
-  schema.sql, wrangler.toml   Supabase/Cloudflare leftovers, replaced by Google Cloud (to delete)
+                        MemoryStore, millicredits), firestore-store.ts (production store),
+                        paddle.ts (checkout, webhook), meter.ts (exact billing), proxy.ts (request
+                        whitelist, caps, missing-usage estimate), ratelimit.ts, iplimit.ts,
+                        server.ts (Cloud Run entry), dev.ts (local Node server)
+  hosting/              Firebase Hosting: /verify (sign-in) and /pay (Paddle checkout)
+  test/                 starts the Firestore emulator for the store tests (needs Java)
+  Dockerfile, firebase.json, firestore.rules, firestore.indexes.json
 tests/                  extension unit tests (vitest); fixtures/collect.ts (page fixtures, happy-dom)
 public/                 _locales/ (manifest name, description, toolbar title per language),
                         prefs-boot.js (applies theme/font/lang before first paint)
@@ -104,11 +107,11 @@ when you make another one.
 | §6.2 file tree (`src/background/index.ts`, `src/offscreen/loop.ts`, `src/content/`, `llm/meter.ts`, `memory/store.ts`) | WXT layout above (§6.3). The loop is `src/agent/loop.ts`, hosted by `entrypoints/offscreen/main.ts`; entitlement is in `src/llm/`, the meter in `src/shared/`, Dexie in `memory/db.ts`. OpenAI and hosted providers live in `router.ts`; `providers/` holds only the mock. |
 | §2.3 verification via content scripts | `Runtime.evaluate` probes through the same SW CDP proxy (`verify.ts`). There are no content scripts. |
 | Two billing tiers (§8.1) | Three: `llm.mode` is `mock` \| `byok` \| `hosted`. `mock` exists only in dev builds (`import.meta.env.DEV`); production builds don't contain the mock, and a stored `mock` reads as the default (`effectiveMode()`, `src/shared/build.ts`). Default: `mock` in dev, `hosted` in production. The first verified key switches to `byok` unless the user is signed in for credits. |
-| Cloudflare Workers + Supabase (§8) | **Google Cloud**: Cloud Run (`europe-west1`), Firestore, Firebase Authentication email-link sign-in, Firebase Hosting for the sign-in page, Secret Manager. The backend stays one hono app behind the `Store` interface. Being built (PROGRESS.md, work package A). |
+| Cloudflare Workers + Supabase (§8) | **Google Cloud**: Cloud Run (`europe-west1`), Firestore, Firebase Authentication (email link or Google), Firebase Hosting for the sign-in and payment pages, Secret Manager. The backend stays one hono app behind the `Store` interface. Live in test mode (PROGRESS.md, work package A). |
 | Monthly plans, 500 trial credits, Paddle or LemonSqueezy (§9) | **One-time purchases through Paddle:** 3,000 credits for €6.99 / $6.99 (US), and a lifetime licence for own-key use at €15.99 / $15.99. A new account gets 10 credits and one free own-key run. Every credits-mode run costs at least 1 credit, charged at start, so runs with no model call (replays, Collect data) aren't free forever. Own-key spending stays in US dollars, as OpenAI bills. |
 | Credits rounded up per call; conditional debit refuses an unaffordable call (§9.2, §8.3) | **Exact billing in millicredits** (1 credit = 1,000 mc = $0.001), on the server and in the extension's meter. A call is refused while the balance is ≤ 0. Once made it is charged in full, so the balance can go below zero by at most one call, and the next top-up pays it. The long-context price step (past 272K input tokens) is charged too. |
-| The proxy pins the model on the client's request (§8.3) | The proxy **rebuilds** the request from the fields the agent needs (`backend/src/proxy.ts`): our model and effort, `stream:false`, 8K output cap, `store:false`. It refuses prompts over 250K characters (which keeps every call under the 272K-token price step), more than 2 images, and remote image URLs. A reply without `usage` is charged a deliberately high estimate. |
-| §7.1 model pinned | `DEFAULT_MODEL` (`gpt-5.6-luna`) is a config default (§7.6). BYOK users can edit the model id and reasoning effort (`off` omits the parameter, for models that reject it). Hosted pins both server-side from `/config`. |
+| The proxy pins the model on the client's request (§8.3) | The proxy **rebuilds** the request from the fields the agent needs (`backend/src/proxy.ts`): our model and effort, `stream:false`, 8K output cap, `store:false`, and `prompt_cache_options` set so that OpenAI doesn't bill for storing prompts (the meter doesn't count that; every call carries its full context). It refuses prompts over 250K characters (which keeps every call under the 272K-token price step), more than 2 images, and remote image URLs. A reply without `usage` is charged a deliberately high estimate. |
+| §7.1 model pinned | `DEFAULT_MODEL` (`gpt-5.6-luna`) is a config default (§7.6). BYOK users can edit the model id and reasoning effort (`off` omits the parameter, for models that reject it), in Settings › Models. That tab is hidden on credits and stays empty until there is a key; a key whose account lacks the chosen model is therefore saved as unverified, so the user can pick another. Hosted pins both server-side from `/config`. |
 | Max steps 25 (UI spec Guardrails + Compose) | Default 50, editable in Guardrails; Compose inherits the saved profile. |
 | One site per task; same-origin refusal (§3.4) | `Run.origins: string[]` — Compose takes "Start on" plus "Also allowed" origins; concurrency refuses on **any** origin overlap. |
 | UI spec navigation | Additions: ⚙ beside the General heading → Options, and "← General and automations" in Options, so Settings is reachable with no active run. The action icon focuses an open Tasks tab rather than opening another. |
@@ -135,22 +138,22 @@ when you make another one.
 | Use `chrome.i18n` for strings (general spec) | **Own dictionaries** (`src/i18n/`) in en, it, fr, es, de and pt-PT, because `chrome.i18n` follows Chrome's language and can't switch inside the extension. `chrome.i18n` is used only for the manifest (`public/_locales`). The language follows Chrome until the user picks one. Text written by the agent's code is stored as a `Msg` (key + params) next to its English, so it shows in the reader's language; the model's history stays English. The model's instructions stay English and add one line asking for answers in the user's language, so prompt caching is shared. CSV exports use `;` outside English, as Excel expects there. Runs recorded before this change stay in English. |
 | Manifest permissions (§6.3) | `scripting` removed: nothing used it. The collect page script runs through `Runtime.evaluate` in an isolated world (`Page.createIsolatedWorld`) over the existing CDP proxy, so page scripts can't tamper with it. |
 
-## Not built yet: the customer side
+## The customer side: live in test mode
 
-The extension runs end to end; the backend only runs locally, on
-`MemoryStore`. Nothing persists customers today. The full brief, with the
-data model, endpoints and acceptance checks, is **PROGRESS.md › Work
-package A** (Google Cloud), followed by **work package B** (the extension's
-paywall and licence UI).
+The backend runs on Google Cloud with Firestore and Paddle's **sandbox**, so
+accounts persist but no real money moves. Addresses, price IDs, checks and
+the launch list are in **PROGRESS.md › Work package A**. The extension's
+paywall and licence UI don't exist yet (**work package B**), so nobody can
+buy from the extension.
 
-- **Store.** Only `MemoryStore` implements the `Store` interface; a
-  `FirestoreStore` is next. The backend's billing is done and tested; build
-  storage and sign-in around it, don't change it.
-- **Sign-in.** Nothing serves `/verify` yet. `/auth/device/confirm` refuses
-  in production until it verifies a Firebase ID token; E2E uses the dev-only
-  `/test/confirm`.
-- **Payments.** No Paddle webhook or checkout yet; `Store.topUp()` (idempotent
-  per payment reference) is the webhook's target.
+- **Store.** `FirestoreStore` in production, `MemoryStore` in dev and tests.
+  `store.test.ts` is the contract and runs against both.
+- **Sign-in.** `/verify` signs the user in with Firebase, by email link or
+  Google, and posts the ID token to `/auth/device/confirm`. The email always
+  comes from the verified token. E2E uses the dev-only `/test/confirm`.
+- **Payments.** `/v1/checkout` returns a `/pay` link; `/webhooks/paddle`
+  applies purchases, refunds and chargebacks, each once. What was bought is
+  read from the price ID, never from `custom_data`.
 - **Limits.** `ratelimit.ts` keeps quotas in memory, so the service runs as a
   single instance until they move to Firestore.
 - **Ops (§8.2).** No Sentry, no PostHog. The Options telemetry toggle
@@ -234,7 +237,7 @@ npm run build            # production build → .output/chrome-mv3 (no mock; set
 npm run release:check    # what that build contains: no dev code, keys, extra permissions
 npm run zip              # build + zip + release check --release (store-only items too)
 npm run compile          # tsc --noEmit (must stay clean)
-npm test                 # all 255 unit tests: tests/ + backend/src/*.test.ts (vitest)
+npm test                 # 332 unit tests: tests/ + backend/src/*.test.ts (vitest; skips 26 Firestore ones)
 node scripts/run-e2e.mjs all      # 13 scenarios on real Chrome, incl. the paid `real` (see below)
 node scripts/run-e2e.mjs default,replay,general   # any comma-separated subset
 node scripts/run-e2e.mjs real     # live OpenAI run (needs .env key; spends on it, ~$0.001)
@@ -244,7 +247,7 @@ node scripts/run-e2e.mjs shots --lang=de --theme=light   # screenshots → e2e-s
                                   # (any scenario takes --lang/--theme; default en, navy)
 npm run i18n:sheet                # translation review spreadsheets → docs/i18n/review/
 node scripts/sw-console.mjs 30    # stream the SW console of a running dev browser
-cd backend && npm install && npx vitest run   # backend unit tests on their own
+cd backend && npm install && npx vitest run   # all backend tests, incl. Firestore (emulator, needs Java)
 cd backend && npm run dev                     # backend on :8787 (Node, MemoryStore;
                                               # TRIAL_CREDITS=500 for more than the 10-credit trial)
 ```
@@ -320,6 +323,8 @@ check fails.
   `WXT_WORKER_URL` (the server address) is the one meant for production.
 - **The harness gives the test account 500 credits** (`TRIAL_CREDITS` on the
   backend it spawns): the real 10-credit trial can't finish scripted runs.
+- **Vitest needs an upper-case drive letter on Windows:** started from `d:\…`
+  every file fails with "reading 'config'" and "no tests"; use `D:\…`.
 - **Cold starts are slow here:** Chrome 8–41s, backend `npx tsx` up to ~18s.
 - Background processes spawned via this repo's scripts die if their parent
   dies — the orchestrator owns its children deliberately.
@@ -347,10 +352,9 @@ languages (see the table above). The translations are machine-written and
 wait for native-speaker review before release (`docs/i18n/glossary.md`). Their UI has been checked by compile and unit tests and the engine by
 E2E; the UI itself still needs a pass by hand. Backend: billing was audited
 and hardened on 26 December (exact millicredits, request whitelist, caps,
-no lost costs, idempotent top-ups) and the hosted flow works end to end
-against the in-memory store; storage, sign-in and payments on Google Cloud
-are next (PROGRESS.md, work package A), then the extension's paywall and
-licence UI (work package B). Production builds contain no mock or dev code,
+no lost costs, idempotent top-ups), and it has been live on Google Cloud
+since then, with payments in Paddle's sandbox (PROGRESS.md, work package A).
+The extension's paywall and licence UI are next (work package B). Production builds contain no mock or dev code,
 checked by `npm run release:check`. Submission is blocked on those, the
 vertical (§14 Q1), name and icon (Q2), and the prompt-injection review
 (Q8), which now has to cover General (a conversation reads pages on every

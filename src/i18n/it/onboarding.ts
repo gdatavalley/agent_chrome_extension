@@ -19,7 +19,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   // Step 2: hosted credits or your own key.
   'onboarding.provider.title': 'Da dove prende l’intelligenza l’agente?',
   'onboarding.provider.hosted': 'Ci pensiamo noi',
-  'onboarding.provider.hostedBody': 'Niente da configurare, e 500 crediti gratuiti per iniziare — circa sei attività tipiche. Il contenuto delle pagine passa dai nostri server a OpenAI, che non usa i dati delle API per l’addestramento.',
+  'onboarding.provider.hostedBody': 'Niente da configurare. Le tue automazioni e i dati raccolti restano sul tuo computer. Per svolgere un’attività, l’agente invia la pagina su cui sta lavorando ai nostri fornitori, passando dai nostri server. Noi non la conserviamo e i nostri fornitori non la usano per l’addestramento.',
   // <b>…</b> is the clickable part.
   'onboarding.provider.byok': 'Hai già una chiave API? <b>Usa invece la tua chiave</b> — è gratis, e nulla passa da noi.',
   'onboarding.continue': 'Continua',

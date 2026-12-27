@@ -4,6 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { DEFAULT_LLM_MODE, effectiveMode } from '../shared/build';
 import { db, getSetting } from '../memory/db';
 import { planAllowance, type BillingTier, type MeterStats, type Run, type Step, type Task } from '../shared/types';
+import { formatCredits } from '../shared/run-stats';
 import { formatNumber, locale, t } from '../i18n/core';
 
 export { useLiveQuery };
@@ -90,13 +91,6 @@ export function tasksLeftEstimate(creditsRemaining: number, meter: MeterStats | 
   return meter && meter.completedRuns >= 3
     ? t('credits.estimateAbout', { n: formatNumber(n) })
     : t('credits.estimateRoughly', { n: formatNumber(n) });
-}
-
-// Credits are billed to the thousandth. One decimal under 100 keeps a small
-// balance (the 10-credit trial) visibly moving; whole numbers above that.
-export function formatCredits(n: number): string {
-  const f = Math.abs(n) < 100 ? 10 : 1;
-  return formatNumber(Math.round(n * f) / f);
 }
 
 // Billing context, read once and shared by every meter surface so the panel,

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  costLabel, outcomeLabel, stepsLabel, stepStats, summarizeRuns, formatTokens, formatUsd,
+  costLabel, outcomeLabel, stepsLabel, stepStats, summarizeRuns, formatCredits, formatTokens, formatUsd,
 } from '../src/shared/run-stats';
 import type { Gate, Run, Step } from '../src/shared/types';
 
@@ -36,6 +36,20 @@ describe('costLabel (the unit the user pays in)', () => {
     expect(costLabel(run({ billing: 'hosted', creditsUsed: 1234 }))).toBe('1,234 credits');
     expect(costLabel(run({ billing: 'byok', tokens: 18_240, costUsd: 0.00412 }))).toBe('18k tokens · $0.0041');
     expect(costLabel(run({ billing: 'mock', tokens: 900 }))).toBe('900 tokens · mock');
+  });
+
+  it('shows credits whole, however exact the charge was', () => {
+    const cost = (creditsUsed: number) => costLabel(run({ billing: 'hosted', creditsUsed }));
+    expect(cost(8.326)).toBe('8 credits');
+    expect(cost(1.292)).toBe('1 credit');
+    expect(cost(0.558)).toBe('1 credit');
+    expect(cost(0.46)).toBe('<1 credit'); // charged, so not "0"
+    expect(cost(0)).toBe('0 credits');
+    expect(costLabel(run({ billing: undefined, creditsUsed: 30.4 }))).toBe('30 credits');
+  });
+
+  it('shows a balance whole too, below zero included', () => {
+    expect([3001.674, 1.674, 0.2, 0, -0.3, -3.2].map(formatCredits)).toEqual(['3,002', '2', '<1', '0', '0', '-3']);
   });
 
   it('falls back to credits for runs recorded before billing was stored', () => {

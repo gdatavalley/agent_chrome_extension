@@ -45,6 +45,12 @@ export function App() {
     const found = SECTIONS.find((s) => s.id === hashSection);
     return found?.id ?? 'your-data';
   });
+  // On credits we choose the model and the user never pays its price, so the
+  // tab is only there for a user's own key.
+  const { mode } = useBilling();
+  const sections = SECTIONS.filter((s) => s.id !== 'models' || mode !== 'hosted');
+  const active = sections.some((s) => s.id === section) ? section : 'your-data';
+  const open = (id: Section) => { setSection(id); history.replaceState(null, '', `#${id}`); };
 
   return (
     <div style={{ maxWidth: 960, margin: '0 auto', padding: '32px 24px' }}>
@@ -56,24 +62,24 @@ export function App() {
       >{t('options.back')}</a>
       <div className="options">
         <div className="nav">
-          {SECTIONS.map((s) => (
+          {sections.map((s) => (
             <div
               key={s.id}
-              className={`nav__item${s.id === section ? ' nav__item--active' : ''}`}
-              onClick={() => { setSection(s.id); history.replaceState(null, '', `#${s.id}`); }}
+              className={`nav__item${s.id === active ? ' nav__item--active' : ''}`}
+              onClick={() => open(s.id)}
             >{t(s.label)}</div>
           ))}
         </div>
         <div className="options__content">
-          {section === 'runs' && <Runs initialRunId={deepLinkRunId} />}
-          {section === 'guardrails' && <Guardrails />}
-          {section === 'sites' && <Sites />}
-          {section === 'keys' && <Keys />}
-          {section === 'models' && <Models />}
-          {section === 'appearance' && <Appearance />}
-          {section === 'your-data' && <YourData />}
-          {section === 'spending' && <Spending />}
-          {section === 'account' && <Account />}
+          {active === 'runs' && <Runs initialRunId={deepLinkRunId} />}
+          {active === 'guardrails' && <Guardrails />}
+          {active === 'sites' && <Sites />}
+          {active === 'keys' && <Keys />}
+          {active === 'models' && <Models onOpenKeys={() => open('keys')} />}
+          {active === 'appearance' && <Appearance />}
+          {active === 'your-data' && <YourData />}
+          {active === 'spending' && <Spending />}
+          {active === 'account' && <Account />}
         </div>
       </div>
     </div>
@@ -385,10 +391,26 @@ function ModeSwitcher() {
   );
 }
 
-function Models() {
+function Models({ onOpenKeys }: { onOpenKeys: () => void }) {
+  const { mode } = useBilling();
+  const keyCount = useLiveQuery(() => db.keys.count(), []);
   const [m, setM] = useState<ModelConfig | null>(null);
   useEffect(() => { void getSetting('model.config', DEFAULT_MODEL).then(setM); }, []);
-  if (!m) return null;
+  if (!m || keyCount === undefined) return null;
+  if (mode === 'byok' && keyCount === 0) {
+    return (
+      <>
+        <h3 className="h3" style={{ marginBottom: 10 }}>{t('options.nav.models')}</h3>
+        <p className="prose" style={{ color: 'var(--ink-60)', margin: 0, maxWidth: '58ch' }}>
+          {rich('options.models.needsKey', {
+            link: (chunk) => (
+              <a href="#keys" style={{ color: 'var(--ink)' }} onClick={(e) => { e.preventDefault(); onOpenKeys(); }}>{chunk}</a>
+            ),
+          })}
+        </p>
+      </>
+    );
+  }
   const update = async (patch: Partial<ModelConfig>) => {
     const next = { ...m, ...patch };
     setM(next);

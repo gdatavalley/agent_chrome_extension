@@ -16,7 +16,7 @@ import { send } from '../../src/shared/messages';
 import { displayOrigin } from '../../src/shared/origins';
 import { latestPath } from '../../src/memory/paths';
 import {
-  costLabel, formatTokens, formatUsd, isLive, outcomeLabel, stepsLabel, stepStats, summarizeRuns, wasReplayed,
+  costLabel, formatCredits, formatTokens, formatUsd, isLive, outcomeLabel, stepsLabel, stepStats, summarizeRuns, wasReplayed,
 } from '../../src/shared/run-stats';
 import type { AuditEvent, Run, Step, Task } from '../../src/shared/types';
 import { formatNumber, t, tn } from '../../src/i18n/core';
@@ -236,7 +236,7 @@ function Figures({ runs, summary }: { runs: Run[]; summary: ReturnType<typeof su
       cost = t('count.tokens', { n: formatTokens(summary.medianTokens ?? 0) });
       costTerm = t('tasks.detail.typicalCostMock');
     } else {
-      cost = formatNumber(Math.round(summary.medianCredits ?? 0));
+      cost = formatCredits(summary.medianCredits ?? 0);
       costTerm = t('tasks.detail.typicalCostCredits');
     }
   }

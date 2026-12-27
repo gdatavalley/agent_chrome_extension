@@ -2,7 +2,7 @@
 // the user pays in, and the summary figures across an automation's runs.
 // Pure — the Tasks tab, Settings › Runs and the tests all share one wording.
 import { isTerminal, type Gate, type Run, type Step } from './types';
-import { locale, t, tn } from '../i18n/core';
+import { formatNumber, locale, t, tn } from '../i18n/core';
 
 // The loop writes this when the step cap stops a run (loop.ts).
 export const STEP_LIMIT_PREFIX = 'Stopped after ';
@@ -63,17 +63,28 @@ function money(usd: number, digits: number): string {
   });
 }
 
+// Credits are billed to the thousandth and always shown whole, everywhere. An
+// amount that would round to nothing reads "<1", so it never looks free.
+export function formatCredits(n: number): string {
+  if (n > 0 && n < 0.5) return `<${formatNumber(1)}`;
+  return formatNumber(Math.round(n) || 0); // || 0: no "-0"
+}
+
+function creditsLabel(n: number): string {
+  return tn('cost.credits', n > 0 ? Math.max(1, Math.round(n)) : 0, { n: formatCredits(n) });
+}
+
 // Cost in the unit the user pays in for that run: credits on hosted, tokens and
 // dollars on their own key. Mock runs cost nothing real, so they say so.
 export function costLabel(run: Run): string {
   const tokens = run.tokens ?? 0;
   switch (run.billing) {
-    case 'hosted': return tn('cost.credits', run.creditsUsed);
+    case 'hosted': return creditsLabel(run.creditsUsed);
     case 'byok': return t('cost.byok', { tokens: formatTokens(tokens), usd: formatUsd(run.costUsd ?? 0) });
     case 'mock': return t('cost.mock', { tokens: formatTokens(tokens) });
     default:
       // Runs recorded before billing was stored on the run.
-      return run.creditsUsed > 0 ? tn('cost.credits', run.creditsUsed) : '—';
+      return run.creditsUsed > 0 ? creditsLabel(run.creditsUsed) : '—';
   }
 }
 
