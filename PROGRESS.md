@@ -3,7 +3,7 @@
 Status as of 27 December 2026: the Google Cloud backend is live with Paddle's
 sandbox, and the extension has its buying screens, on branch
 `google-cloud-backend` (not merged into main).
-Verification: `npm run compile` · `npm test` (443 unit tests, extension and
+Verification: `npm run compile` · `npm test` (465 unit tests, extension and
 backend together; 30 of them need the Firestore emulator and are skipped
 here) · `node scripts/run-e2e.mjs all` (14 scenarios, incl. the
 paid `real`) · `npm run release:check` (production build contents) ·
@@ -16,7 +16,7 @@ which needs Java).
 ### The plan approved on 27 December
 
 Order: **C** (done) → **D step 1** (done: room for several providers, OpenAI
-still the only one) → **E** (done: key security) → **D steps 2–5** (OpenRouter, OpenCode Zen, Google, Anthropic) →
+still the only one) → **E** (done: key security) → **D steps 2–5** (OpenRouter and OpenCode Zen done; Google, Anthropic) →
 customer-ready leftovers (Sign out, the switches below, anything similar
 found on the way) → launch preparation.
 
@@ -417,7 +417,7 @@ same rule, "our providers". `docs/store/data-disclosure.md` is our own
 worksheet and keeps the name; if a store reviewer asks who receives the data,
 give it.
 
-### Work package D — more own-key providers (steps 1–2 done, 3–5 to do)
+### Work package D — more own-key providers (steps 1–3 done, 4–5 to do)
 
 Asked for by the user on 27 December: own-key users can choose at least
 **Anthropic, Google, OpenRouter and OpenCode** next to OpenAI. **API keys
@@ -511,7 +511,57 @@ don't copy another tool's login. What the providers' own pages said that day:
 
      The start model is `openai/gpt-5.6-luna`, the same as credits; the
      user decides whether `openai/gpt-6-luna` (half the cost) replaces it.
-3. **OpenCode Zen:** the same format again, for its chat models.
+3. **OpenCode Zen** (done 27 December). Same call format again. What it
+   needed:
+   - Shown as "OpenCode Zen": its keys also work for the Go plan, which is
+     for coding agents, and only the pay-as-you-go service (Zen) is called.
+   - Every chat model on its list answers on its OpenAI-style address, Claude
+     and Gemini included (checked one by one; the brief's "leave Claude out
+     at first" came from a misspelt model id). Free models are left out.
+     Answers carry the real cost, so runs show it for any model, as on
+     OpenRouter. Settings › Models reads its public list: 77 models that take
+     pictures, with prices.
+   - What its errors mean: it answers 401 for an empty balance and for its
+     spending limits as well as for a bad key, and names which in the error
+     (`CreditsError`, `MonthlyLimitError`, `UserLimitError` → no funds;
+     `ModelError` → choose another model; `authentication_error` → key
+     refused). The names come from its server's open-source code (release
+     1.4.0), as a test key can't be emptied to see them live. An unknown model
+     id is a bare 400, read through the model list as on OpenRouter.
+   - Its keys (`oc_…`) are removed from pages, prompts and what is stored,
+     and the release check looks for them; `opencode.ai` was already a key
+     site.
+   - **A bug found on the way, for every provider and credits:** the check
+     "did the action change anything?" compared only the address, the title
+     and the length of the page's text. Typing into a field, ticking a box,
+     choosing an option and scrolling change none of those, so each was
+     logged as a failure ("nothing changed on the page"), cost an extra wait,
+     counted towards "stuck" and switched the agent to sending pictures. The
+     fingerprint now includes the fields' contents (as one number, no value
+     leaves the page) and the scroll position (`PAGE_PROBE` in
+     `agent/verify.ts`, `tests/page-probe.test.ts`). The first OpenCode run
+     had got stuck on exactly this.
+   - **Checked in Chrome on the production build** (`node
+     scripts/prod-check.mjs real:opencode[:<model>]`), as for OpenRouter.
+     OpenCode has no "spent so far" figure, so the check reads the cost each
+     of its answers states as it arrives in the browser: **the runs' cost
+     equalled OpenCode's own figures to the millionth of a dollar** every
+     time. Five models, both tasks each:
+
+     | Model | Picture task | Filters task | Both tasks |
+     |---|---|---|---|
+     | gpt-5.6-luna | done, code misread (C73NB for CJ3NB) | done | $0.0023 |
+     | gpt-6-luna | done | done | $0.0012 |
+     | claude-haiku-5-5 | done | done | $0.0014 |
+     | glm-5.3-flash | done | done | $0.0013 |
+     | gemini-3.5-flash-lite | done | done | $0.0039 |
+
+     The misread is the model's: the same picture sent through OpenCode and
+     OpenRouter arrives at the same size (same token count) and was read
+     right three times on each. The same model passed on OpenRouter after the
+     fix too.
+   - The start model is `gpt-5.6-luna`, as for the others; the user decides
+     whether `gpt-6-luna` (half the cost, read every code) replaces it.
 4. **Google:** its OpenAI-compatible address, plus the privacy check below.
 5. **Anthropic:** the only one that needs its own request and reply format.
 
@@ -520,7 +570,7 @@ don't copy another tool's login. What the providers' own pages said that day:
 | | Address | Notes |
 |---|---|---|
 | **OpenRouter** | `https://openrouter.ai/api/v1/chat/completions` | Always send `provider: { data_collection: 'deny' }`: the default allows providers that keep or train on data. `usage.cost` is the real price in dollars: use it. Models and prices: `GET /api/v1/models`; offer only those with `image` in `architecture.input_modalities`. |
-| **OpenCode Zen** | `https://opencode.ai/inference/openai/v1/chat/completions` | Claude models use `/inference/anthropic/v1/messages` instead: leave them out at first. Leave out the free models: some train on what they get, and they are for OpenCode only. Models: `GET /inference/v1/models`. |
+| **OpenCode Zen** | `https://opencode.ai/inference/openai/v1/chat/completions` | Done (step 3): every chat model answers here, Claude included. Leave out the free models: some train on what they get, and they are for OpenCode only. Models: `GET /inference/v1/models`. |
 | **Google** | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` | Not confirmed: `response_format: json_object` and the usage fields. Thinking can't be turned off. Prices of the 3.6 and 3.8 Flash models double on 1 January 2027. |
 | **Anthropic** | `https://api.anthropic.com/v1/messages` | Headers `x-api-key`, `anthropic-version`, `anthropic-dangerous-direct-browser-access: true`. Don't use their OpenAI-compatible address: it refuses `json_object`, ignores the effort setting and "is not considered a long-term or production-ready solution". |
 
@@ -535,12 +585,19 @@ ask the question everywhere, in onboarding and in Settings › Keys, and store
 it on the key (`KeyRecord.billingEnabledConfirmed`).
 
 **From the user**
-- Test keys: all four are in `.env` (27 December). OpenRouter ($5 limit),
-  OpenCode and Google work. Two need replacing: OpenAI refuses the OpenAI one
+- Test keys: all four are in `.env` (27 December). OpenRouter ($5 limit)
+  and OpenCode work; Google's is accepted but its project has no funds (below).
+  Two need replacing: OpenAI refuses the OpenAI one
   (`401 invalid_api_key`), and the Anthropic one isn't an Anthropic API key
   (Anthropic answers 401; its keys start with `sk-ant-api03-`).
-- Spent on the test keys so far (the $1 budget): $0.0161 on OpenRouter
-  (its own figure), about $0.0003 on OpenCode.
+- Spent on the test keys so far (the $1 budget): about $0.019 on OpenRouter
+  (its own figure for the runs), about $0.016 on OpenCode (the sum of its
+  answers' stated costs, probes included), nothing on Google. About $0.035 in
+  all.
+- **Google's test key can't make calls yet:** every call answers `402
+  RESOURCE_EXHAUSTED`, "your prepayment credits are depleted". Its project
+  needs funds in AI Studio (Billing) before step 4 can be checked. Its model
+  list answers.
 - Which model each provider starts with: suggest one after comparing cost
   and success on the `real` scenario; every run spends a little on their
   key, within the $1 budget.
@@ -795,11 +852,11 @@ onboarding paths, deleting the account while an agent works, all six
 languages). Nobody has done it by
 hand yet.
 
-## Unit tests — 443
+## Unit tests — 465
 
 `npm test` runs both sets, without the 30 Firestore tests.
 
-- **Extension (316):**
+- **Extension (338):**
   - API keys (work package E): every key format and look-alikes removed from
     what is sent and stored, the pages where keys are made and browser pages
     refused, the key in use never in a request body, a key in the model's
@@ -808,7 +865,11 @@ hand yet.
     in the header of a call to its own address, the key in use, one model per
     provider, credits always on the default model, prices that follow the
     model or say they're unknown, a reported cost, what 401, 402, 403, 404,
-    400 and 429 mean, retries, and no provider message kept;
+    400 and 429 mean, retries, and no provider message kept; each provider's
+    own request fields, error names and model list (OpenRouter, OpenCode Zen);
+  - the page fingerprint that tells whether an action changed anything:
+    typing, ticking, choosing and scrolling count, focus doesn't, and no field
+    value is in it;
   - the account: token refresh, run starts, refusals, prices, balances,
     deletion;
   - billing, fingerprints, redaction, site matching, concurrency;

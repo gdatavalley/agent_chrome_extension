@@ -8,6 +8,7 @@ export const FAKE_KEYS = {
   anthropic: `sk-ant-api03-${body(60)}-${body(20)}AA`,
   openrouter: `sk-or-v1-${body(64, '0123456789abcdef')}`,
   google: `AIza${body(35)}`,
+  opencode: `oc_${body(2, 'xy')}_${body(12, 'abc123')}_${body(32)}`,
 };
 
 // A key in no known format: only redaction by value catches it.

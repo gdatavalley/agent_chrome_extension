@@ -76,10 +76,11 @@ for (const [label, re] of DEV_MARKERS) {
 
 // API keys in every provider's format, and every key in .env by value. The
 // "sk-" form covers OpenAI, Anthropic (sk-ant-), OpenRouter (sk-or-v1-) and
-// others that copy it.
+// others that copy it; OpenCode's start with "oc_".
 const KEY_FORMATS = [
   ['an "sk-" API key', /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}/],
   ['a Google API key', /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}/],
+  ['an OpenCode API key', /(?<![A-Za-z0-9])oc_[A-Za-z0-9]{2,8}_[A-Za-z0-9]{8,}_[A-Za-z0-9]{20,}/],
 ];
 for (const [f, s] of text) {
   for (const [what, re] of KEY_FORMATS) if (re.test(s)) fail(`something that looks like ${what} is in ${relative(OUT, f)}`);

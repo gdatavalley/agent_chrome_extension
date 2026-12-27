@@ -380,6 +380,89 @@ describe('OpenRouter', () => {
   });
 });
 
+describe('OpenCode Zen', () => {
+  const spec = PROVIDERS.opencode;
+  const own = (id: string, effort: ModelChoice['reasoningEffort'] = 'low') =>
+    args(modelConfig('opencode', { model: id, reasoningEffort: effort }));
+  const LIST = { object: 'list', data: [
+    { id: 'gpt-6-luna', type: 'chat', modalities: { input: ['text', 'image/png', 'image/jpeg'] },
+      cost: { text: { input: { price: 0.1, cache: { read: 0.01 } }, output: { price: 0.5 } } } },
+    { id: 'claude-haiku-5-5', type: 'chat', modalities: { input: ['text', 'image/png'] },
+      cost: { text: { input: { price: 0.1, cache: { read: 0.01 } }, output: { price: 0.5 } } } },
+    { id: 'glm-5.3', type: 'chat', modalities: { input: ['text'] }, cost: { text: { input: { price: 0.56 }, output: { price: 1.76 } } } },
+    { id: 'someone-free', type: 'chat', modalities: { input: ['text', 'image/png'] }, cost: { text: { input: { price: 0 }, output: { price: 0 } } } },
+    { id: 'big-pickle', type: 'chat', modalities: { input: ['text'] }, cost: { text: { input: { price: 0 }, output: { price: 0 } } } },
+    { id: 'someone-embedding', type: 'embedding', modalities: { input: ['text'] }, cost: { text: { input: { price: 0.02 }, output: { price: 0 } } } },
+  ] };
+  let listReads: Array<string | null> = [];
+  function opencode(chat: (n: number) => Response, list: () => Response = () => json(LIST)): void {
+    sent = [];
+    listReads = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      if (url === spec.catalog!.url) {
+        listReads.push(new Headers(init.headers).get('authorization'));
+        return list();
+      }
+      sent.push({ url, headers: new Headers(init.headers), body: JSON.parse(String(init.body)) });
+      return chat(sent.length);
+    });
+  }
+  const call = (chat: (n: number) => Response, model = 'gpt-6-luna', list?: () => Response) => {
+    opencode(chat, list);
+    return outcome(ownKeyProvider(spec, FAKE_KEYS.opencode, noWait).call(own(model)));
+  };
+  // OpenCode's errors: { type: 'error', error: { type, message } }.
+  const error = (status: number, type: string) =>
+    () => json({ type: 'error', error: { type, message: `refused ${FAKE_KEYS.opencode}` } }, status);
+  beforeEach(() => forgetCatalogs());
+
+  it('calls its OpenAI-style address with the key in the header, the effort as OpenAI sends it, and a cap on the answer', async () => {
+    opencode(() => answer());
+    await ownKeyProvider(spec, FAKE_KEYS.opencode, noWait).call(own('claude-haiku-5-5'));
+    const { url, headers, body } = sent[0]!;
+    expect(url).toBe('https://opencode.ai/inference/openai/v1/chat/completions');
+    expect(headers.get('authorization')).toBe(`Bearer ${FAKE_KEYS.opencode}`);
+    expect(JSON.stringify(body)).not.toContain(FAKE_KEYS.opencode);
+    expect(body.model).toBe('claude-haiku-5-5');
+    expect(body.reasoning_effort).toBe('low');
+    expect(body.max_tokens).toBe(8192);
+    expect(body.response_format).toEqual({ type: 'json_object' });
+    expect(body).not.toHaveProperty('store');
+    expect(body).not.toHaveProperty('provider');
+  });
+
+  it('keeps the cost OpenCode reports', async () => {
+    opencode(() => answer({ prompt_tokens: 43, completion_tokens: 9, cost: 0.0000088 }));
+    const r = await ownKeyProvider(spec, FAKE_KEYS.opencode, noWait).call(own('claude-haiku-5-5'));
+    expect(r.usage.cost).toBe(0.0000088);
+  });
+
+  it('an empty balance or a spending limit reads as no funds, though OpenCode answers 401; a bad key as a refused key', async () => {
+    expect(await call(error(401, 'CreditsError'))).toBe('key:balance');
+    expect(await call(error(401, 'MonthlyLimitError'))).toBe('key:balance');
+    expect(await call(error(401, 'UserLimitError'))).toBe('key:balance');
+    expect(await call(error(401, 'ModelError'))).toBe('key:model');
+    expect(await call(error(401, 'authentication_error'))).toBe('key:refused');
+    expect(await call(error(401, 'AuthError'))).toBe('key:refused');
+  });
+
+  it('an unknown model id (a bare 400) means "choose another model"; its free-use limit is a busy provider', async () => {
+    expect(await call(error(400, 'server_error'), 'nobody-not-a-model')).toBe('key:model');
+    expect(listReads).toEqual([null]); // the list is read without the key
+    expect(await call(error(400, 'server_error'), 'gpt-6-luna')).toBe('error.call.failed');
+    expect(await call(error(429, 'FreeUsageLimitError'))).toBe('error.call.busy');
+  });
+
+  it('reads its model list: prices per million tokens, which take pictures, and no free or non-chat models', () => {
+    const list = spec.catalog!.read(LIST);
+    expect(list.get('gpt-6-luna')).toEqual({ pictures: true, price: { inputPer1M: 0.1, cachedInputPer1M: 0.01, outputPer1M: 0.5 } });
+    expect(list.get('claude-haiku-5-5')?.pictures).toBe(true);
+    expect(list.get('glm-5.3')).toEqual({ pictures: false, price: { inputPer1M: 0.56, cachedInputPer1M: 0.56, outputPer1M: 1.76 } });
+    expect([...list.keys()]).toEqual(['gpt-6-luna', 'claude-haiku-5-5', 'glm-5.3']);
+    expect(spec.catalog!.read({ nothing: true }).size).toBe(0);
+  });
+});
+
 // Every provider in the table is complete.
 describe('the provider table', () => {
   it.each(PROVIDER_IDS)('%s has an https address, a permission for it, a start model and prices for it', (id: ProviderId) => {

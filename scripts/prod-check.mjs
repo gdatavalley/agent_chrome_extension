@@ -20,7 +20,7 @@ import webExt from 'web-ext';
 const OUT = resolve('.output/chrome-mv3');
 // The own-key providers the build offers, in the table's order
 // (src/llm/providers/index.ts). Add each one as it goes live.
-const PROVIDER_NAMES = ['OpenAI', 'OpenRouter'];
+const PROVIDER_NAMES = ['OpenAI', 'OpenRouter', 'OpenCode Zen'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ------------------------------------------------------------------ Chrome ---
@@ -470,14 +470,19 @@ class Watch {
     this.requests = [];
     this.printed = [];
     this.route = async () => null;
+    // Addresses whose answers are kept too, on the request they answer
+    // (`seen.answer`): set by `open`, before anything is attached.
+    this.answersFrom = [];
+    this.byRequestId = new Map();
     ws.onmessage = (ev) => this.onMessage(JSON.parse(ev.data));
   }
 
-  static async open(cdp) {
+  static async open(cdp, { answersFrom = [] } = {}) {
     const { webSocketDebuggerUrl } = await fetch(`${cdp}/json/version`).then((r) => r.json());
     const ws = new WebSocket(webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     const watch = new Watch(ws);
+    watch.answersFrom = answersFrom;
     // Discovery tells when a target's address is known: the offscreen document
     // is attached before it has one.
     await watch.send('Target.setDiscoverTargets', { discover: true });
@@ -527,7 +532,10 @@ class Watch {
     this.seen.add(`${targetInfo.type} ${targetInfo.url.split('?')[0].replace(/^chrome-extension:\/\/[a-z]+/, '')}`);
     const s = (method, p) => this.send(method, p, sessionId).catch(() => null);
     await Promise.all([
-      again ? null : s('Fetch.enable', { patterns: [{ urlPattern: '*' }] }),
+      again ? null : s('Fetch.enable', { patterns: [
+        { urlPattern: '*' },
+        ...this.answersFrom.map((urlPattern) => ({ urlPattern, requestStage: 'Response' })),
+      ] }),
       s('Runtime.enable'),
       s('Log.enable'),
       s('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }),
@@ -535,12 +543,14 @@ class Watch {
     if (waitingForDebugger) await s('Runtime.runIfWaitingForDebugger');
   }
 
-  async paused({ requestId, request }, sessionId) {
+  async paused({ requestId, request, responseStatusCode }, sessionId) {
+    if (responseStatusCode !== undefined) return this.answered(requestId, responseStatusCode, sessionId);
     const target = this.targets.get(sessionId);
     const body = request.postDataEntries?.map((e) => Buffer.from(e.bytes ?? '', 'base64').toString('utf8')).join('')
       ?? request.postData ?? '';
     const seen = { from: `${target?.type} ${target?.url}`, url: request.url, method: request.method, headers: request.headers, body };
     this.requests.push(seen);
+    this.byRequestId.set(requestId, seen);
     let reply = null;
     try {
       reply = await this.route(seen);
@@ -562,6 +572,16 @@ class Watch {
       responseHeaders: Object.entries(headers).map(([name, value]) => ({ name, value })),
       body: Buffer.from(text).toString('base64'),
     }, sessionId).catch(() => {});
+  }
+
+  // An answer from an address in `answersFrom`, kept on its request.
+  async answered(requestId, status, sessionId) {
+    const seen = this.byRequestId.get(requestId);
+    const got = await this.send('Fetch.getResponseBody', { requestId }, sessionId).catch(() => null);
+    if (seen && got) seen.answer = { status, body: got.base64Encoded ? Buffer.from(got.body, 'base64').toString('utf8') : got.body };
+    return this.send('Fetch.continueResponse', { requestId }, sessionId)
+      .catch(() => this.send('Fetch.continueRequest', { requestId }, sessionId))
+      .catch(() => {});
   }
 
   // The session of the page target whose address starts with `prefix`.
@@ -862,18 +882,27 @@ async function secrets() {
 // `real:<provider>[:<model>]` spends a little on the provider test key in
 // .env: never part of a plain run. The key is read here and typed into
 // Settings › Keys as a user would paste it; it is never printed.
+// `textOnly` names a model on the provider's list that takes no pictures.
+// `spent` is what the provider itself counts as spent on the key; without
+// it, each answer's own `usage.cost` is the provider's figure.
 const REAL = {
   openai: { env: 'OPENAI_API_KEY', origin: 'https://api.openai.com/*', call: 'https://api.openai.com/v1/chat/completions' },
   openrouter: {
     env: 'OPENROUTER_API_KEY', origin: 'https://openrouter.ai/*', call: 'https://openrouter.ai/api/v1/chat/completions',
     catalog: 'https://openrouter.ai/api/v1/models',
-    // What OpenRouter itself counts as spent on the key, in dollars.
+    textOnly: (list) => list.data.find((m) => !m.id.endsWith(':free') && !m.architecture?.input_modalities?.includes('image'))?.id,
     spent: async (key) => (await (await fetch('https://openrouter.ai/api/v1/key', { headers: { authorization: `Bearer ${key}` } })).json()).data.usage,
+  },
+  opencode: {
+    env: 'OPENCODE_API_KEY', origin: 'https://opencode.ai/*', call: 'https://opencode.ai/inference/openai/v1/chat/completions',
+    catalog: 'https://opencode.ai/inference/v1/models',
+    textOnly: (list) => list.data.find((m) => m.type === 'chat' && m.cost?.text?.input?.price > 0
+      && !m.modalities?.input?.some((x) => x.startsWith('image')))?.id,
   },
 };
 
 // The model a real check uses when none is named: the provider's start model.
-const REAL_START = { openai: 'gpt-5.6-luna', openrouter: 'openai/gpt-5.6-luna' };
+const REAL_START = { openai: 'gpt-5.6-luna', openrouter: 'openai/gpt-5.6-luna', opencode: 'gpt-5.6-luna' };
 
 function envKey(name) {
   if (!existsSync('.env')) return '';
@@ -927,7 +956,7 @@ async function real(providerId, model) {
   const code = [...Array(5)].map(() => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
   const site = await pictureSite(code);
   const browser = await launch(dir);
-  const watch = await Watch.open(browser.cdp);
+  const watch = await Watch.open(browser.cdp, { answersFrom: p.spent ? [] : [p.call] });
   const before = p.spent ? await p.spent(KEY) : null;
 
   // Our server is played here, as in `secrets`: the run's start is allowed
@@ -997,8 +1026,7 @@ async function real(providerId, model) {
         const n = await models.eval(() => document.querySelectorAll('#model-suggestions option').length);
         return n > 50 ? n : undefined;
       }, 20_000).catch(() => 0);
-      const all = (await (await fetch(p.catalog)).json()).data;
-      const textOnly = all.find((m) => !m.id.endsWith(':free') && !m.architecture?.input_modalities?.includes('image'))?.id;
+      const textOnly = p.textOnly(await (await fetch(p.catalog)).json());
       const unknown = await type('nobody/not-a-model');
       const blind = textOnly ? await type(textOnly) : { alerts: ['(no text-only model to try)'] };
       check('Models offers the provider’s own list, and says when a model isn’t offered or takes no pictures',
@@ -1059,6 +1087,11 @@ async function real(providerId, model) {
     const sentCode = site.hits.find((h) => h.startsWith('/done'));
     check('the picture task finished', picture.run.state === 'complete', `${picture.run.state}${picture.run.error ? `: ${picture.run.error}` : ''}`);
     check('the model read the code from the picture', sentCode === `/done?code=${code}`, `${sentCode ?? 'nothing sent'}, the picture said ${code}`);
+    // The call that carried the picture, when the code was misread.
+    if (process.env.PROD_CHECK_DUMP && sentCode !== `/done?code=${code}` && withPicture >= 0 && !picture.calls[withPicture].body.includes(KEY)) {
+      writeFileSync(`${process.env.PROD_CHECK_DUMP}.picture.json`, JSON.stringify({ code, body: picture.calls[withPicture].body }));
+      console.log(`[prod]   the call with the picture saved to ${process.env.PROD_CHECK_DUMP}.picture.json`);
+    }
     check('a picture of the page went to the model, and the run went on after it',
       withPicture >= 0 && withPicture < picture.calls.length - 1, `call ${withPicture + 1} of ${picture.calls.length}`);
     check('the run says whose key, which model and what it cost',
@@ -1106,6 +1139,16 @@ async function real(providerId, model) {
       // The key check's one-word call is billed too, and isn't part of a run.
       check('the cost shown matches the provider’s own figure', Math.abs(delta - costUsd) <= Math.max(0.00005, costUsd * 0.02),
         `runs $${costUsd.toFixed(6)}, provider $${delta.toFixed(6)} (key check included)`);
+    } else if (p.catalog) {
+      // The provider's figure for each call, as its answers said it, summed.
+      const stated = calls.map((r) => {
+        try { return JSON.parse(r.answer?.body ?? '').usage?.cost; } catch { return undefined; }
+      });
+      const known = stated.filter((c) => typeof c === 'number');
+      const total = known.reduce((sum, c) => sum + c, 0);
+      check('the cost shown matches the provider’s own figure for each call',
+        known.length === calls.length && Math.abs(total - costUsd) <= Math.max(0.000001, costUsd * 0.001),
+        `runs $${costUsd.toFixed(6)}, provider $${total.toFixed(6)} over ${known.length} of ${calls.length} calls`);
     }
     check('the extension threw nothing', page.exceptions.length === 0, page.exceptions.join(' | '));
     page.close();

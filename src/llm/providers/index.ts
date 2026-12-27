@@ -129,6 +129,51 @@ function readOpenRouterModels(json: unknown): Map<string, CatalogModel> {
   return out;
 }
 
+// OpenCode Zen's prices for the models it suggests, read on 27 December 2026
+// from https://opencode.ai/inference/v1/models. Like OpenRouter, its answers
+// carry the real cost of each call.
+const OPENCODE_PRICES: Record<string, KnownModel> = {
+  'gpt-5.6-luna': price(0.2, 0.02, 1.2),
+  'gpt-6-luna': price(0.1, 0.01, 0.5),
+  'claude-haiku-5-5': price(0.1, 0.01, 0.5),
+  'gemini-3.5-flash-lite': price(0.3, 0.03, 2.5),
+  'glm-5.3-flash': price(0.15, 0.03, 0.5),
+  'qwen3.8-flash': price(0.15, 0.016, 0.47),
+  'deepseek-v4.1-flash': price(0.12, 0.0024, 0.48),
+  'minimax-m3.1-flash': price(0.15, 0.015, 0.6),
+  'gemini-3.8-flash': price(0.75, 0.075, 3.75),
+  'gpt-6.2-sol': price(2, 0.1, 10),
+  'claude-sonnet-5-6': price(2, 0.1, 10),
+};
+
+// OpenCode's model list: prices are dollars per million tokens, as numbers.
+// Every chat model answers on its OpenAI-style address, whichever format the
+// list says it prefers.
+function readOpenCodeModels(json: unknown): Map<string, CatalogModel> {
+  const out = new Map<string, CatalogModel>();
+  const data = (json as { data?: unknown })?.data;
+  if (!Array.isArray(data)) return out;
+  const dollars = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+  for (const m of data as Array<Record<string, any>>) {
+    const id = typeof m?.id === 'string' ? m.id : '';
+    if (!id || (m.type !== undefined && m.type !== 'chat')) continue;
+    const input = dollars(m.cost?.text?.input?.price);
+    const output = dollars(m.cost?.text?.output?.price);
+    // Free models are there to try OpenCode's own app, and some train on
+    // what they get.
+    if (id.endsWith('-free') || (input === 0 && output === 0)) continue;
+    const modalities = m.modalities?.input;
+    const pictures = Array.isArray(modalities) && modalities.some((x) => typeof x === 'string' && x.startsWith('image'));
+    out.set(id, {
+      pictures,
+      ...(input !== undefined && output !== undefined
+        ? { price: { inputPer1M: input, cachedInputPer1M: dollars(m.cost?.text?.input?.cache?.read) ?? input, outputPer1M: output } }
+        : {}),
+    });
+  }
+  return out;
+}
+
 export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
   openai: {
     id: 'openai',
@@ -173,6 +218,24 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     startModel: 'openai/gpt-5.6-luna',
     suggested: Object.keys(OPENROUTER_PRICES),
     prices: OPENROUTER_PRICES,
+  },
+  opencode: {
+    id: 'opencode',
+    // Zen is OpenCode's pay-as-you-go service, which these keys are paid
+    // from. Its Go plan is for coding agents, so it isn't offered.
+    name: 'OpenCode Zen',
+    origin: 'https://opencode.ai/*',
+    url: 'https://opencode.ai/inference/openai/v1/chat/completions',
+    headers: (key) => ({ authorization: `Bearer ${key}` }),
+    // As on our server: enough for an action, and a cap on a runaway answer.
+    body: { max_tokens: 8192 },
+    reportsCost: true,
+    catalog: { url: 'https://opencode.ai/inference/v1/models', read: readOpenCodeModels },
+    keyPlaceholder: 'oc_…',
+    keyPage: 'https://opencode.ai/console',
+    startModel: 'gpt-5.6-luna',
+    suggested: Object.keys(OPENCODE_PRICES),
+    prices: OPENCODE_PRICES,
   },
 };
 

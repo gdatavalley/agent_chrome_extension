@@ -101,7 +101,9 @@ export class UnusableAnswer extends UserError {
   }
 }
 
-const CODE = /^[a-z_]{1,48}$/;
+// An error's code or type: a short name ("insufficient_quota", OpenCode's
+// "CreditsError"), never anything that could hold a key or page text.
+const CODE = /^[A-Za-z_]{1,48}$/;
 const word = (v: unknown) => (typeof v === 'string' && CODE.test(v) ? v : undefined);
 // Request fields that depend on the model: refusing one means "choose another
 // model" (or turn the effort off), not a broken key.
@@ -220,12 +222,20 @@ const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 const refused = (err: unknown) => err instanceof PausedError && err.kind === 'auth';
 
+// OpenCode answers 401 for an empty balance and for its spending limits
+// too, and names which it is: no payment method or balance, the workspace's
+// monthly limit, the member's own limit. Read in its server's source (release
+// 1.4.0), as a test key can't be emptied.
+const NO_FUNDS = new Set(['insufficient_quota', 'budget', 'CreditsError', 'MonthlyLimitError', 'UserLimitError']);
+// OpenCode: a model the workspace turned off.
+const MODEL_REFUSED = new Set(['model_not_found', 'ModelError']);
+
 // What a failed own-key call says about the user's key or model, if anything.
 export function ownKeyProblem(err: CallFailed): KeyProblem | null {
   const { status, code } = err;
   // A key's own spending limit counts as no funds: the fix is the same.
-  if (status === 402 || code === 'insufficient_quota' || code === 'budget') return 'balance';
-  if (status === 404 || code === 'model_not_found' || code?.startsWith('unsupported:')) return 'model';
+  if (status === 402 || (code && NO_FUNDS.has(code))) return 'balance';
+  if (status === 404 || (code && MODEL_REFUSED.has(code)) || code?.startsWith('unsupported:')) return 'model';
   if (code === 'moderation') return null;
   if (status === 401 || status === 403) return 'refused';
   return null;

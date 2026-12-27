@@ -113,7 +113,7 @@ when you make another one.
 | Spec | Code |
 |---|---|
 | §6.2 file tree (`src/background/index.ts`, `src/offscreen/loop.ts`, `src/content/`, `llm/meter.ts`, `memory/store.ts`) | WXT layout above (§6.3). The loop is `src/agent/loop.ts`, hosted by `entrypoints/offscreen/main.ts`; entitlement is in `src/llm/`, the meter in `src/shared/`, Dexie in `memory/db.ts`. The own-key providers are one table, `llm/providers/index.ts`; the calls, for own keys and credits, are made in `router.ts`; `providers/mock.ts` is the dev mock. |
-| §2.3 verification via content scripts | `Runtime.evaluate` probes through the same SW CDP proxy (`verify.ts`). There are no content scripts. |
+| §2.3 verification via content scripts | `Runtime.evaluate` probes through the same SW CDP proxy (`verify.ts`). There are no content scripts. Whether an action changed anything is one fingerprint before and after (`PAGE_PROBE`): address, title, text length, the form fields' contents as one number, and the scroll position. Focus is left out: a button that does nothing still takes it. |
 | Two billing tiers (§8.1) | Three: `llm.mode` is `mock` \| `byok` \| `hosted`. `mock` exists only in dev builds (`import.meta.env.DEV`); production builds don't contain the mock, and a stored `mock` reads as the default (`effectiveMode()`, `src/shared/build.ts`). Default: `mock` in dev, `hosted` in production. The first verified key switches to `byok` unless the user is signed in and has credits left. |
 | Cloudflare Workers + Supabase (§8) | **Google Cloud**: Cloud Run (`europe-west1`), Firestore, Firebase Authentication (email link or Google), Firebase Hosting for the sign-in and payment pages, Secret Manager. The backend stays one hono app behind the `Store` interface. Live in test mode (PROGRESS.md, work package A). |
 | Monthly plans, 500 trial credits, Paddle or LemonSqueezy (§9) | **One-time purchases through Paddle:** 3,000 credits for €6.99 / $6.99 (US), and a lifetime licence for own-key use at €15.99 / $15.99. A new account gets 10 credits and one free own-key run. Every credits-mode run takes 1 credit when it starts, on top of its steps, so runs with no model call (replays, Collect data) aren't free forever. The loop host claims the start from `/v1/runs/start` once per run (`Run.claimed`). Own-key spending stays in US dollars, as OpenAI bills. |
@@ -287,7 +287,7 @@ the launch list are in **PROGRESS.md › Work package A**.
 
 ## Adding an own-key provider
 
-OpenAI and OpenRouter are in the table today, and every provider is reached
+OpenAI, OpenRouter and OpenCode Zen are in the table today, and every provider is reached
 with an API key the user pastes; signing in with a subscription is out of
 scope. The plan
 and the addresses are in **PROGRESS.md › Work package D**, the key's
@@ -337,7 +337,13 @@ OpenRouter's error codes are numbers, so the names of the fields in its
 key's spending limit → no funds; `flagged_input`/`reasons` → its moderation →
 "your provider's content rules blocked this request" (`error.call.blocked`);
 any other 403 → key refused. It answers an unknown model id with a bare 400:
-if the catalog lacks the model, that is "choose another model".
+if the catalog lacks the model, that is "choose another model". OpenCode
+answers 401 for an empty balance and its spending limits too, and names the
+error in `error.type`: `CreditsError`, `MonthlyLimitError`,
+`UserLimitError` → no funds; `ModelError` (a model the workspace turned off)
+→ choose another model; `authentication_error` → key refused. These names
+come from its server's source (release 1.4.0); a test key can't be emptied to
+see them live. An unknown model id is a bare 400, as on OpenRouter.
 
 **Reading the answer.** `jsonObject()` takes the first whole JSON object, as
 some models write the same object twice or add text around it (found with
@@ -358,6 +364,13 @@ answer).
   (`:free`) are left out of the list: they don't route with data collection
   denied. Don't send `HTTP-Referer`: the first request with a new one makes a
   public app page on OpenRouter.
+- **OpenCode Zen** gets `max_tokens: 8192` and the effort as OpenAI sends it.
+  Every chat model on its list answers on the OpenAI-style address, Claude
+  and Gemini included, whatever format the list says it prefers (checked on
+  27 December). Free models (price 0, `-free`) are left out: they are there
+  to try OpenCode's own app, and some train on what they get. The keys are
+  the same for its Go plan, which is for coding agents: only the
+  pay-as-you-go service (Zen) is called, so the name says Zen.
 - **Pictures are required.** The agent sends one when it is lost, so a model
   that takes only text can't be offered (Models says so).
 - **Chrome's permission question needs the click.** In `addKey` it must stay
@@ -384,8 +397,10 @@ shape and its error codes. In a real browser: `node scripts/prod-check.mjs
 real:<provider>[:<model>]` (paid, on the `.env` test key) adds the key
 through Settings › Keys, checks Models, runs a task only a picture can solve
 and the E2E `real` task, checks where the key went, and compares the runs'
-cost with the provider's own figure where it has one (OpenRouter: `GET
-/api/v1/key`). Add the provider to `REAL` and `REAL_START` in the script.
+cost with the provider's own figure: OpenRouter's `GET /api/v1/key`, or
+else the `usage.cost` each answer states, read as it arrives in the
+browser (OpenCode). Add the provider to `REAL` and `REAL_START` in the
+script.
 
 ## Commands
 
