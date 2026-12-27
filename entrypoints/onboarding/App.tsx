@@ -9,6 +9,7 @@ import type { ProviderId } from '../../src/shared/types';
 import { setLlmMode } from '../../src/llm/resolve';
 import { OwnKeySignIn, SignIn } from '../../src/ui/Purchase';
 import { KeyTip } from '../../src/ui/KeyTip';
+import { BillingCheck } from '../../src/ui/BillingCheck';
 import { useBilling, useOffers } from '../../src/ui/shared';
 import { detectLanguage, LANGS, LANGUAGE_NAMES, t, type Lang } from '../../src/i18n/core';
 import { rich } from '../../src/i18n/rich';
@@ -138,7 +139,10 @@ function KeyEntry({ onDone }: { onDone: () => void }) {
   const [testing, setTesting] = useState(false);
   const [verified, setVerified] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Google: the user says billing is on for the key's project (BillingCheck).
+  const [billingOn, setBillingOn] = useState(false);
   const spec = PROVIDERS[provider];
+  const needsBilling = spec.billingConfirm === true && !billingOn;
 
   // send() is the first await: the key's host permission is asked for inside
   // keys:add and needs this click.
@@ -146,7 +150,7 @@ function KeyEntry({ onDone }: { onDone: () => void }) {
     setTesting(true);
     setError(null);
     try {
-      await send({ type: 'keys:add', provider, key });
+      await send({ type: 'keys:add', provider, key, ...(spec.billingConfirm ? { billingEnabledConfirmed: billingOn } : {}) });
       // Saved: the field lets go of it, as Settings › Keys does.
       setKey('');
       setVerified(true);
@@ -164,7 +168,7 @@ function KeyEntry({ onDone }: { onDone: () => void }) {
         <span>{t('onboarding.key.provider')}</span>
         <select
           className="input" style={{ width: 180 }} value={provider} aria-label={t('onboarding.key.provider')}
-          onChange={(e) => { setProvider(e.target.value as ProviderId); setVerified(false); setError(null); }}
+          onChange={(e) => { setProvider(e.target.value as ProviderId); setVerified(false); setError(null); setBillingOn(false); }}
         >
           {PROVIDER_IDS.map((id) => <option key={id} value={id}>{PROVIDERS[id].name}</option>)}
         </select>
@@ -175,10 +179,11 @@ function KeyEntry({ onDone }: { onDone: () => void }) {
           aria-label={t('onboarding.key.keyAria')} placeholder={spec.keyPlaceholder}
           value={key} onChange={(e) => { setKey(e.target.value); setVerified(false); }}
         />
-        <button className="btn btn--outline" style={{ flex: 'none' }} disabled={testing || key.trim().length < 8} onClick={() => void test()}>
+        <button className="btn btn--outline" style={{ flex: 'none' }} disabled={testing || needsBilling || key.trim().length < 8} onClick={() => void test()}>
           {testing ? t('onboarding.key.testing') : verified ? t('onboarding.key.works') : t('onboarding.key.test')}
         </button>
       </div>
+      {spec.billingConfirm && <BillingCheck checked={billingOn} onChange={setBillingOn} style={{ marginBottom: 16 }} />}
       {error && <div className="alert" style={{ marginBottom: 16 }}>{error}</div>}
       <KeyTip spec={spec} style={{ marginBottom: 16 }} />
       <div style={{ background: 'var(--wash)', borderRadius: 'var(--r-ctrl)', padding: '12px 13px', marginBottom: 20 }}>

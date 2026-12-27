@@ -42,9 +42,6 @@ export const onboarding = {
   'onboarding.key.testing': 'Testing…',
   'onboarding.key.works': 'Works',
   'onboarding.key.test': 'Test',
-  'onboarding.key.billingConfirm': 'This is a billing-enabled Google Cloud project',
-  'onboarding.key.geminiTitle': 'Free Gemini keys aren’t private',
-  'onboarding.key.geminiBody': 'On Google’s free tier, page content the agent reads may be used to train Google’s models, and reviewers may read it. Use a billing-enabled project.',
   'onboarding.key.storedTitle': 'Where this is stored',
   'onboarding.key.storedBody': 'Encrypted on this computer and sent only to the provider you chose, never to us. Deleting the key in Settings, or removing the extension, erases it.',
 

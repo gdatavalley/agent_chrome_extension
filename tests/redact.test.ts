@@ -20,6 +20,7 @@ describe('redactKeys (work package E)', () => {
       'Ask-the-expert session',
       'AIza is a name',
       'sk-123',
+      'AQ. is a heading; AQ.section-2 and AQ.v1',
     ]) expect(redactKeys(text)).toBe(text);
   });
 

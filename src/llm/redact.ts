@@ -15,6 +15,7 @@ const KEY_PATTERNS: RegExp[] = [
   /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}/g, // OpenAI project, service and admin keys
   /\bsk-[A-Za-z0-9]{32,}/g, // older OpenAI keys, and others in the same form
   /\bAIza[0-9A-Za-z_-]{35}/g, // Google
+  /\bAQ\.[A-Za-z0-9_-]{40,}/g, // Google, the newer format
   /\boc_[A-Za-z0-9]{2,8}_[A-Za-z0-9]{8,}_[A-Za-z0-9]{20,}/g, // OpenCode
 ];
 

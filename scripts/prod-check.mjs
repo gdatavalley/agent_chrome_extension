@@ -16,11 +16,12 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import webExt from 'web-ext';
+import { profilesNow, removeNewProfiles } from './temp-profiles.mjs';
 
 const OUT = resolve('.output/chrome-mv3');
 // The own-key providers the build offers, in the table's order
 // (src/llm/providers/index.ts). Add each one as it goes live.
-const PROVIDER_NAMES = ['OpenAI', 'OpenRouter', 'OpenCode Zen'];
+const PROVIDER_NAMES = ['OpenAI', 'OpenRouter', 'OpenCode Zen', 'Google Gemini', 'Anthropic'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ------------------------------------------------------------------ Chrome ---
@@ -271,7 +272,7 @@ async function copy(browser) {
       ? { text, modes: [...select.options].map((o) => o.textContent) }
       : undefined;
   }), 20_000);
-  check('Settings › Keys reads as product text', !DEV_WORDS.test(keys.text) && !/gemini/i.test(keys.text), keys.text.match(DEV_WORDS)?.[0] ?? 'no developer words');
+  check('Settings › Keys reads as product text', !DEV_WORDS.test(keys.text), keys.text.match(DEV_WORDS)?.[0] ?? 'no developer words');
   check('Settings › Keys offers no mock mode', keys.modes.every((m) => !/mock/i.test(m)), keys.modes.join(' / '));
 
   const guard = await openPage(browser, 'options.html#guardrails');
@@ -308,6 +309,8 @@ async function copy(browser) {
     const { settings: rows } = await dbAll(account, ['settings']);
     const value = (key) => rows.find((r) => r.key === key)?.value;
     if (value('entitlement.signedIn') !== false) return undefined;
+    // The copies are cleared just after the sign-in itself.
+    if (value('entitlement.licence') != null || value('entitlement.creditsRemaining') != null) return undefined;
     const text = await account.eval(() => document.body.innerText);
     return /not signed in/.test(text) ? { text, licence: value('entitlement.licence'), credits: value('entitlement.creditsRemaining'), mode: value('llm.mode') } : undefined;
   }, 20_000).catch(() => null);
@@ -438,6 +441,41 @@ async function keys(browser) {
   const chosen = await until('the choice to be saved', async () => (await dbGet(settings, 'settings', 'llm.keyId'))?.value === 'prod-key-b' || undefined, 10_000).catch(() => false);
   const moved = await until('the page to follow', () => settings.eval(() => /bbbb.*in use/.test(document.body.innerText.replace(/\s+/g, ' ')) || undefined), 10_000).catch(() => false);
   check('own key: "Use this key" switches the key in use', chosen === true && moved === true);
+
+  // Google: a key is taken only once the user says billing is on. A made-up
+  // key is typed but never added, so nothing reaches Google.
+  const pick = (id) => settings.eval((id) => {
+    const select = document.querySelector('input[type=password]').parentElement.querySelector('select');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, id);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  }, id);
+  const form = () => settings.eval(() => {
+    const add = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Add');
+    const box = [...document.querySelectorAll('label')].find((l) => l.textContent.includes('Billing is turned on'))?.querySelector('input[type=checkbox]');
+    return { addDisabled: add?.disabled, box: !!box, ticked: box?.checked ?? null, text: document.body.innerText, placeholder: document.querySelector('input[type=password]').placeholder };
+  });
+  await pick('google');
+  await sleep(200);
+  await settings.eval(() => document.querySelector('input[type=password]').focus());
+  await settings.send('Input.insertText', { text: `AQ.${'x'.repeat(20)}-${'y'.repeat(29)}` });
+  await sleep(200);
+  const unticked = await form();
+  await settings.eval(() => [...document.querySelectorAll('label')].find((l) => l.textContent.includes('Billing is turned on'))?.querySelector('input').click());
+  await sleep(200);
+  const ticked = await form();
+  await pick('anthropic');
+  await sleep(200);
+  const other = await form();
+  check('Google: the key field says why billing matters, and Add waits for the box',
+    unticked.box && unticked.addDisabled === true && unticked.text.includes('Free Gemini keys aren’t private') && unticked.placeholder === 'AQ.…'
+      && ticked.ticked === true && ticked.addDisabled === false,
+    `unticked: box=${unticked.box} add disabled=${unticked.addDisabled}; ticked: add disabled=${ticked.addDisabled}`);
+  check('the billing box is Google’s only, and is cleared when the provider changes',
+    !other.box && !other.text.includes('Free Gemini keys') && other.placeholder === 'sk-ant-…', `anthropic: box=${other.box}, placeholder ${other.placeholder}`);
+  const refused = await settings.eval(() => chrome.runtime.sendMessage({ type: 'keys:add', provider: 'google', key: `AQ.${'x'.repeat(20)}-${'y'.repeat(29)}` }));
+  const keysAfter = (await dbAll(settings, ['keys'])).keys;
+  check('the background refuses a Google key without the billing answer, whoever sends it',
+    refused?.ok === false && keysAfter.every((k) => k.provider !== 'google'), JSON.stringify(refused?.errorMsg ?? refused).slice(0, 120));
   thrown.push(...settings.exceptions);
   settings.close();
 
@@ -922,8 +960,31 @@ async function secrets() {
 // `textOnly` names a model on the provider's list that takes no pictures.
 // `spent` is what the provider itself counts as spent on the key; without
 // it, each answer's own `usage.cost` is the provider's figure.
+// `billing`: the key form asks whether billing is on (Google). `keyHeader`:
+// the header the key travels in, when not `authorization`. `listed`: the
+// provider's list prices (input, cached, output per million) and how its
+// answers count tokens, for providers whose answers state no cost: the runs'
+// cost must equal the tokens each answer reports at those prices.
 const REAL = {
   openai: { env: 'OPENAI_API_KEY', origin: 'https://api.openai.com/*', call: 'https://api.openai.com/v1/chat/completions' },
+  google: {
+    env: 'GEMINI_API_KEY', origin: 'https://generativelanguage.googleapis.com/*',
+    call: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    billing: true,
+    listed: {
+      prices: { 'gemini-3.5-flash-lite': [0.3, 0.03, 2.5], 'gemini-3.1-flash-lite': [0.25, 0.025, 1.5], 'gemini-3-flash-preview': [0.5, 0.05, 3], 'gemini-3.6-flash': [1.5, 0.15, 7.5], 'gemini-3.8-flash': [1.5, 0.15, 7.5] },
+      // Thinking is billed but only total_tokens has it.
+      tokens: (u) => ({ input: u.prompt_tokens, cached: u.prompt_tokens_details?.cached_tokens ?? 0, output: Math.max(u.completion_tokens, u.total_tokens - u.prompt_tokens) }),
+    },
+  },
+  anthropic: {
+    env: 'ANTHROPIC_API_KEY', origin: 'https://api.anthropic.com/*', call: 'https://api.anthropic.com/v1/messages',
+    keyHeader: 'x-api-key',
+    listed: {
+      prices: { 'claude-haiku-5-5': [0.1, 0.01, 0.5], 'claude-sonnet-5-6': [2, 0.1, 10], 'claude-sonnet-5-5': [2, 0.1, 10], 'claude-opus-5-6': [4, 0.2, 20] },
+      tokens: (u) => ({ input: u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), cached: u.cache_read_input_tokens ?? 0, output: u.output_tokens }),
+    },
+  },
   openrouter: {
     env: 'OPENROUTER_API_KEY', origin: 'https://openrouter.ai/*', call: 'https://openrouter.ai/api/v1/chat/completions',
     catalog: 'https://openrouter.ai/api/v1/models',
@@ -939,7 +1000,11 @@ const REAL = {
 };
 
 // The model a real check uses when none is named: the provider's start model.
-const REAL_START = { openai: 'gpt-5.6-luna', openrouter: 'openai/gpt-5.6-luna', opencode: 'gpt-5.6-luna' };
+const REAL_START = { openai: 'gpt-6-luna', openrouter: 'openai/gpt-6-luna', opencode: 'gpt-6-luna', google: 'gemini-3.5-flash-lite', anthropic: 'claude-haiku-5-5' };
+
+// The request carries a picture: a data address (chat completions) or an
+// image block (Anthropic).
+const hasPicture = (body) => body.includes('data:image/') || body.includes('"type":"image"');
 
 function envKey(name) {
   if (!existsSync('.env')) return '';
@@ -994,6 +1059,7 @@ async function real(providerId, model) {
   const site = await pictureSite(code);
   const browser = await launch(dir);
   const watch = await Watch.open(browser.cdp, { answersFrom: p.spent ? [] : [p.call] });
+  const keyHeader = p.keyHeader ?? 'authorization';
   const before = p.spent ? await p.spent(KEY) : null;
 
   // Our server is played here, as in `secrets`: the run's start is allowed
@@ -1035,6 +1101,13 @@ async function real(providerId, model) {
     check(`Settings › Keys offers ${providerId}, with its kind of key`, offered.includes(providerId), `${offered.join(', ')}; "${placeholder}"`);
     await page.eval(() => document.querySelector('input[type=password]').focus());
     await page.send('Input.insertText', { text: KEY });
+    if (p.billing) {
+      await sleep(200);
+      const waits = await page.eval(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Add').disabled);
+      await page.eval(() => [...document.querySelectorAll('label')].find((l) => l.textContent.includes('Billing is turned on')).querySelector('input').click());
+      await sleep(200);
+      check('Add waits until the user says billing is on', waits === true);
+    }
     await page.send('Runtime.evaluate', { expression: "[...document.querySelectorAll('button')].find((b) => b.textContent === 'Add').click()", userGesture: true });
     const saved = await until('the key to be checked and saved', async () => {
       const { keys } = await dbAll(page, ['keys']);
@@ -1042,8 +1115,9 @@ async function real(providerId, model) {
     }, 60_000).catch(() => null);
     const alert = await page.eval(() => document.querySelector('.alert')?.textContent ?? '');
     check('the key works: checked with the provider, saved encrypted and verified',
-      !!saved && saved.provider === providerId && !!saved.lastVerifiedAt && !JSON.stringify(saved).includes(KEY),
-      saved ? `saved as ${saved.label}${saved.lastVerifiedAt ? '' : ', not verified'}` : `not saved: ${alert}`);
+      !!saved && saved.provider === providerId && !!saved.lastVerifiedAt && !JSON.stringify(saved).includes(KEY)
+        && (!p.billing || saved.billingEnabledConfirmed === true),
+      saved ? `saved as ${saved.label}${saved.lastVerifiedAt ? '' : ', not verified'}${p.billing ? `, billing confirmed: ${saved.billingEnabledConfirmed}` : ''}` : `not saved: ${alert}`);
 
     // Settings › Models: the provider's own list, warnings, prices.
     const models = await openPage(browser, 'options.html#models');
@@ -1070,6 +1144,9 @@ async function real(providerId, model) {
         listed > 50 && unknown.alerts.some((a) => a.includes('doesn’t offer')) && blind.alerts.some((a) => a.includes('doesn’t accept pictures')),
         `${listed} offered; "${unknown.alerts[0] ?? ''}"; ${textOnly}: "${blind.alerts[0] ?? ''}"`);
     }
+    // Without a list, another id first, so that typing the model is a change
+    // the page saves even when it is the start model already shown.
+    if (!p.catalog) await type('nobody-not-a-model');
     const chosen = await type(model);
     const priceRow = chosen.rows.find((r) => r.startsWith('Input / 1M')) ?? 'no price';
     check(`Models shows ${model} with its prices, and no warning`,
@@ -1120,7 +1197,7 @@ async function real(providerId, model) {
     };
 
     const picture = await runTask('prod-real');
-    const withPicture = picture.calls.findIndex((r) => r.body.includes('data:image/'));
+    const withPicture = picture.calls.findIndex((r) => hasPicture(r.body));
     const sentCode = site.hits.find((h) => h.startsWith('/done'));
     check('the picture task finished', picture.run.state === 'complete', `${picture.run.state}${picture.run.error ? `: ${picture.run.error}` : ''}`);
     check('the model read the code from the picture', sentCode === `/done?code=${code}`, `${sentCode ?? 'nothing sent'}, the picture said ${code}`);
@@ -1151,13 +1228,13 @@ async function real(providerId, model) {
     // The key went to the provider's address in the header only.
     const stored = JSON.stringify(await dbAll(page, ['runs', 'steps', 'gates', 'audit', 'tasks', 'pageMemory', 'settings', 'keys']));
     const leaks = watch.requests.filter((r) => r.url.includes(KEY) || r.body.includes(KEY)
-      || Object.entries(r.headers ?? {}).some(([name, value]) => String(value).includes(KEY) && !(name.toLowerCase() === 'authorization' && r.url === p.call)));
+      || Object.entries(r.headers ?? {}).some(([name, value]) => String(value).includes(KEY) && !(name.toLowerCase() === keyHeader && r.url === p.call)));
     const keyed = watch.requests.filter((r) => Object.values(r.headers ?? {}).some((v) => String(v).includes(KEY)));
     check('the key went only to the provider’s address, in its header',
       leaks.length === 0 && keyed.length === calls.length + 1 && !stored.includes(KEY) && !watch.printed.join('\n').includes(KEY),
       `${keyed.length} keyed requests, ${calls.length} model calls + the key check${leaks.length ? `; leak to ${leaks[0].url.slice(0, 60)}` : ''}`);
     if (keyed.length !== calls.length + 1) {
-      const kind = (r) => (r.body.includes('"ping"') ? 'key check' : r.body.includes('data:image/') ? 'call+picture' : r.body ? 'call' : 'no body');
+      const kind = (r) => (r.body.includes('"ping"') ? 'key check' : hasPicture(r.body) ? 'call+picture' : r.body ? 'call' : 'no body');
       console.log(`[prod]   keyed: ${keyed.map((r) => `${r.method} from ${r.from.split(' ')[0]} ${r.from.split('/').pop()} (${kind(r)})`).join('; ')}`);
     }
     const lists = watch.requests.filter((r) => p.catalog && r.url === p.catalog);
@@ -1186,6 +1263,20 @@ async function real(providerId, model) {
       check('the cost shown matches the provider’s own figure for each call',
         known.length === calls.length && Math.abs(total - costUsd) <= Math.max(0.000001, costUsd * 0.001),
         `runs $${costUsd.toFixed(6)}, provider $${total.toFixed(6)} over ${known.length} of ${calls.length} calls`);
+    } else if (p.listed) {
+      // No cost in the answers: the tokens each answer reports, at the list
+      // prices read from the provider's page.
+      const [inP, cachedP, outP] = p.listed.prices[model] ?? [];
+      const usages = calls.map((r) => {
+        try { return JSON.parse(r.answer?.body ?? '').usage; } catch { return undefined; }
+      }).filter(Boolean);
+      const tokens = usages.map(p.listed.tokens);
+      const total = tokens.reduce((sum, t) => sum + ((t.input - t.cached) * inP + t.cached * cachedP + t.output * outP) / 1e6, 0);
+      const runTokens = runs.reduce((sum, r) => sum + (r.run.tokens ?? 0), 0);
+      const reported = tokens.reduce((sum, t) => sum + t.input + t.output, 0);
+      check('the cost shown is the tokens the provider reported, at its list prices',
+        inP !== undefined && usages.length === calls.length && Math.abs(total - costUsd) <= Math.max(0.000001, costUsd * 0.001) && runTokens === reported,
+        `runs $${costUsd.toFixed(6)} and ${runTokens} tokens; answers ${reported} tokens = $${total.toFixed(6)} over ${usages.length} of ${calls.length} calls`);
     }
     check('the extension threw nothing', page.exceptions.length === 0, page.exceptions.join(' | '));
     page.close();
@@ -1210,6 +1301,7 @@ for (const name of names) {
 }
 
 let failed = false;
+const profilesBefore = profilesNow();
 const shared = names.filter((n) => CHECKS[n]);
 if (shared.length) {
   const browser = await launch();
@@ -1239,6 +1331,9 @@ for (const name of names.filter((n) => OWN_CHROME[n] || n.startsWith('real:'))) 
     console.error('[prod] check aborted:', err.message);
   }
 }
+// The test browsers' profiles hold keys added in `real:` checks.
+const profilesLeft = await removeNewProfiles(profilesBefore);
+if (profilesLeft) console.log(`[prod] ${profilesLeft} test profile(s) still locked in the temp folder: delete tmp-web-ext-* by hand`);
 const bad = results.filter((r) => !r.ok);
 console.log(`\n${results.length - bad.length} of ${results.length} passed`);
 process.exit(failed || bad.length > 0 ? 1 : 0);

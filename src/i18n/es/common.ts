@@ -257,6 +257,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
   'error.keyRejected': 'Tu proveedor ha rechazado esta clave. Comprueba que la has copiado entera y que sigue activa.',
+  'error.billingNotConfirmed': 'Primero confirma que la facturación está activada en el proyecto de esta clave.',
   'error.providerStatus': 'Tu proveedor ha respondido con el error {status}. Vuelve a intentarlo en unos minutos.',
   'error.modelRefused': 'La clave está guardada, pero tu proveedor no ejecuta el modelo "{model}" con ella. Elige un modelo que pueda usar tu cuenta en Ajustes › Modelos y vuelve a probar la clave.',
   'error.keyBalance': 'Tu cuenta del proveedor no tiene saldo, o esta clave ha llegado a su límite de gasto. Añade saldo o sube el límite con tu proveedor y vuelve a intentarlo.',
@@ -269,4 +270,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.accessRefused': 'No se ha concedido el acceso a {site}.',
   'error.accessMissing': 'No se ha concedido el acceso a {site}. Elimina esta clave y vuelve a añadirla.',
   'keys.tip': 'Usa una clave creada solo para esta extensión y, si puedes, pon un límite de gasto con tu proveedor. Puedes eliminar la clave en cualquier momento en <link>{site}</link>.',
+  'keys.billingTitle': 'Las claves gratuitas de Gemini no son privadas',
+  'keys.billingBody': 'En el nivel gratuito, Google puede usar las páginas que lee el agente para entrenar sus modelos, y su personal puede leerlas. Usa una clave de un proyecto con la facturación activada.',
+  'keys.billingConfirm': 'La facturación está activada en el proyecto de esta clave',
 };

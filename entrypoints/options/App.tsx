@@ -9,6 +9,7 @@ import {
 } from '../../src/ui/shared';
 import { Buy, OwnKeySignIn, SignIn } from '../../src/ui/Purchase';
 import { KeyTip } from '../../src/ui/KeyTip';
+import { BillingCheck } from '../../src/ui/BillingCheck';
 import { watchRun } from '../../src/ui/panel';
 import { send } from '../../src/shared/messages';
 import { costLabel, creditsLabel, formatUsdFixed, outcomeLabel } from '../../src/shared/run-stats';
@@ -397,13 +398,16 @@ function AddKey() {
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Google: the user says billing is on for the key's project (BillingCheck).
+  const [billingOn, setBillingOn] = useState(false);
   const spec = PROVIDERS[provider];
+  const needsBilling = spec.billingConfirm === true && !billingOn;
 
   const add = () => {
     setBusy(true);
     setError(null);
-    void send({ type: 'keys:add', provider, key })
-      .then(() => setKey(''))
+    void send({ type: 'keys:add', provider, key, ...(spec.billingConfirm ? { billingEnabledConfirmed: billingOn } : {}) })
+      .then(() => { setKey(''); setBillingOn(false); })
       .catch((err) => setError(err instanceof Error ? err.message : String(err)))
       .finally(() => setBusy(false));
   };
@@ -414,7 +418,7 @@ function AddKey() {
       <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
         <select
           className="input" style={{ width: 150, flex: 'none' }} aria-label={t('options.keys.provider')}
-          value={provider} onChange={(e) => { setProvider(e.target.value as ProviderId); setError(null); }}
+          value={provider} onChange={(e) => { setProvider(e.target.value as ProviderId); setError(null); setBillingOn(false); }}
         >
           {PROVIDER_IDS.map((id) => <option key={id} value={id}>{PROVIDERS[id].name}</option>)}
         </select>
@@ -423,10 +427,11 @@ function AddKey() {
           aria-label={t('options.keys.keyAria', { provider: spec.name })} placeholder={spec.keyPlaceholder}
           value={key} onChange={(e) => { setKey(e.target.value); setError(null); }}
         />
-        <button className="btn btn--outline" style={{ flex: 'none' }} disabled={busy || key.trim().length < 8} onClick={add}>
+        <button className="btn btn--outline" style={{ flex: 'none' }} disabled={busy || needsBilling || key.trim().length < 8} onClick={add}>
           {busy ? t('options.keys.verifying') : t('options.keys.add')}
         </button>
       </div>
+      {spec.billingConfirm && <BillingCheck checked={billingOn} onChange={setBillingOn} style={{ marginBottom: 10 }} />}
       <p className="prose" style={{ color: 'var(--ink-60)', margin: 0, fontSize: 13, maxWidth: '58ch' }}>
         {t('options.keys.addNote')}
       </p>

@@ -80,6 +80,7 @@ for (const [label, re] of DEV_MARKERS) {
 const KEY_FORMATS = [
   ['an "sk-" API key', /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}/],
   ['a Google API key', /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}/],
+  ['a Google API key', /(?<![A-Za-z0-9])AQ\.[A-Za-z0-9_-]{40,}/],
   ['an OpenCode API key', /(?<![A-Za-z0-9])oc_[A-Za-z0-9]{2,8}_[A-Za-z0-9]{8,}_[A-Za-z0-9]{20,}/],
 ];
 for (const [f, s] of text) {

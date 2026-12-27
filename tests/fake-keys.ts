@@ -8,6 +8,9 @@ export const FAKE_KEYS = {
   anthropic: `sk-ant-api03-${body(60)}-${body(20)}AA`,
   openrouter: `sk-or-v1-${body(64, '0123456789abcdef')}`,
   google: `AIza${body(35)}`,
+  googleNew: `AQ.${body(20)}-${body(29)}`,
+  // Anthropic's keys also come as sk-ant-<3 letters>-<4>-<90>.
+  anthropicOther: `sk-ant-xyz-${body(4, 'q1w2')}-${body(90)}`,
   opencode: `oc_${body(2, 'xy')}_${body(12, 'abc123')}_${body(32)}`,
 };
 

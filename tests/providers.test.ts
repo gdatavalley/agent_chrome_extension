@@ -41,6 +41,10 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
   new Response(JSON.stringify(body), { status, headers });
 const answer = (usage: Record<string, unknown> = { prompt_tokens: 10, completion_tokens: 5 }) =>
   json({ choices: [{ message: { content: '{"action":"done","outcome":"ok"}' } }], usage });
+// Anthropic's reply: content blocks, its own usage fields.
+const anthropicAnswer = (text = '{"action":"done","outcome":"ok"}', usage: Record<string, unknown> = { input_tokens: 10, output_tokens: 5 }) =>
+  json({ type: 'message', role: 'assistant', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text }], stop_reason: 'end_turn', usage });
+const answerFor = (id: ProviderId) => (PROVIDERS[id].format === 'anthropic' ? anthropicAnswer() : answer());
 const args = (model = DEFAULT_MODEL) =>
   ({ prompt: { taskTitle: 't', readOnly: true, origins: [], maxSteps: 1, history: [], menu: '' }, model }) as unknown as CallArgs;
 const noWait = { wait: async () => {} };
@@ -61,7 +65,7 @@ describe('a key goes only to its own provider', () => {
   it.each(PROVIDER_IDS)('%s: the key is in the header of a call to its address, and nowhere else', async (id) => {
     const spec = PROVIDERS[id];
     const key = `${id}-made-up-key-0123456789`;
-    provider(() => answer());
+    provider(() => answerFor(id));
     await ownKeyProvider(spec, key, noWait).call(args());
     expect(sent).toHaveLength(1);
     expect(sent[0]!.url).toBe(spec.url);
@@ -460,6 +464,142 @@ describe('OpenCode Zen', () => {
     expect(list.get('glm-5.3')).toEqual({ pictures: false, price: { inputPer1M: 0.56, cachedInputPer1M: 0.56, outputPer1M: 1.76 } });
     expect([...list.keys()]).toEqual(['gpt-6-luna', 'claude-haiku-5-5', 'glm-5.3']);
     expect(spec.catalog!.read({ nothing: true }).size).toBe(0);
+  });
+});
+
+describe('Google Gemini', () => {
+  const spec = PROVIDERS.google;
+  const own = (id: string, effort: ModelChoice['reasoningEffort'] = 'low') =>
+    args(modelConfig('google', { model: id, reasoningEffort: effort }));
+  const call = (reply: (n: number) => Response, model = 'gemini-3.5-flash-lite') => {
+    provider(reply);
+    return outcome(ownKeyProvider(spec, FAKE_KEYS.googleNew, noWait).call(own(model)));
+  };
+  // Google's errors come in a list: [{ error: { code, message, status } }].
+  const error = (status: number, state: string, message: string) =>
+    () => json([{ error: { code: status, message: `${message} ${FAKE_KEYS.googleNew}`, status: state } }], status);
+
+  it('calls its OpenAI-style address with the key in the header, the effort as OpenAI sends it, and a cap on the answer', async () => {
+    provider(() => answer());
+    await ownKeyProvider(spec, FAKE_KEYS.googleNew, noWait).call(own('gemini-3.5-flash-lite'));
+    const { url, headers, body } = sent[0]!;
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
+    expect(headers.get('authorization')).toBe(`Bearer ${FAKE_KEYS.googleNew}`);
+    expect(JSON.stringify(body)).not.toContain(FAKE_KEYS.googleNew);
+    expect(body).toMatchObject({ model: 'gemini-3.5-flash-lite', reasoning_effort: 'low', max_tokens: 8192, response_format: { type: 'json_object' } });
+    expect(body).not.toHaveProperty('store');
+    expect(body).not.toHaveProperty('provider');
+  });
+
+  it('counts the thinking Google bills but leaves out of completion_tokens', async () => {
+    // Seen live: 56 in, 10 written, 393 in all, so 327 tokens of thinking.
+    provider(() => answer({ prompt_tokens: 56, completion_tokens: 10, total_tokens: 393 }));
+    const r = await ownKeyProvider(spec, FAKE_KEYS.googleNew, noWait).call(own('gemini-3.5-flash-lite'));
+    expect(r.usage).toMatchObject({ prompt_tokens: 56, completion_tokens: 337 });
+    expect(usdFor(r.usage, modelConfig('google', { model: 'gemini-3.5-flash-lite', reasoningEffort: 'low' }))).toBeCloseTo((56 * 0.3 + 337 * 2.5) / 1e6, 12);
+    // Where total is prompt plus completion, nothing changes.
+    provider(() => answer({ prompt_tokens: 56, completion_tokens: 10, total_tokens: 66 }));
+    expect((await ownKeyProvider(spec, FAKE_KEYS.googleNew, noWait).call(own('gemini-3.5-flash-lite'))).usage.completion_tokens).toBe(10);
+  });
+
+  it('a refused key is a bare 400 that only its message explains; the message is never kept', async () => {
+    for (const message of ['Invalid Auth key.', 'Please pass a valid API key', 'Missing or invalid Authorization header.', 'API key expired. Please renew the API key.']) {
+      expect(await call(error(400, 'INVALID_ARGUMENT', message)), message).toBe('key:refused');
+    }
+    provider(error(400, 'INVALID_ARGUMENT', 'Please pass a valid API key'));
+    const err = await ownKeyProvider(spec, FAKE_KEYS.googleNew, noWait).call(own('gemini-3.5-flash-lite')).catch((e: unknown) => e);
+    expect(JSON.stringify(err)).not.toContain('AQ.');
+    expect(String((err as Error).message)).not.toContain('API key');
+  });
+
+  it('no funds, an unknown model and an effort the model refuses each say what to do; any other 400 stays a failed call', async () => {
+    expect(await call(error(402, 'RESOURCE_EXHAUSTED', 'Your prepayment credits are depleted.'))).toBe('key:balance');
+    expect(await call(error(404, 'NOT_FOUND', 'models/gemini-nope is not found'), 'gemini-nope')).toBe('key:model');
+    expect(await call(error(400, 'INVALID_ARGUMENT', 'Thinking level MINIMAL is not supported for this model.'))).toBe('key:model');
+    expect(await call(error(400, 'INVALID_ARGUMENT', 'Request contains an invalid argument.'))).toBe('error.call.failed');
+    expect(await call(error(403, 'PERMISSION_DENIED', 'Method doesn\'t allow unregistered callers.'))).toBe('key:refused');
+    expect(await call(error(429, 'RESOURCE_EXHAUSTED', 'Resource has been exhausted (e.g. check quota).'))).toBe('error.call.busy');
+    expect(sent).toHaveLength(4); // retried
+  });
+
+  it('is the only provider whose key needs billing confirmed', () => {
+    expect(PROVIDER_IDS.filter((id) => PROVIDERS[id].billingConfirm)).toEqual(['google']);
+  });
+});
+
+describe('Anthropic', () => {
+  const spec = PROVIDERS.anthropic;
+  const own = (id: string, effort: ModelChoice['reasoningEffort'] = 'low') =>
+    args(modelConfig('anthropic', { model: id, reasoningEffort: effort }));
+  const call = (reply: (n: number) => Response, model = 'claude-haiku-5-5') => {
+    provider(reply);
+    return outcome(ownKeyProvider(spec, FAKE_KEYS.anthropic, noWait).call(own(model)));
+  };
+  // Anthropic's errors: { type: 'error', error: { type, message } }.
+  const error = (status: number, type: string, message = 'refused') =>
+    () => json({ type: 'error', error: { type, message: `${message} ${FAKE_KEYS.anthropic}` } }, status);
+
+  it('sends its own format: the key in x-api-key, the system prompt on top, pictures as base64 blocks, the effort in output_config', async () => {
+    provider(() => anthropicAnswer());
+    const prompt = { taskTitle: 't', readOnly: true, origins: [], maxSteps: 1, history: [], menu: '[1] button "Done"', screenshotBase64: 'AAAA' };
+    await ownKeyProvider(spec, FAKE_KEYS.anthropic, noWait).call({ prompt, model: modelConfig('anthropic', { model: 'claude-haiku-5-5', reasoningEffort: 'low' }) } as unknown as CallArgs);
+    const { url, headers, body } = sent[0]!;
+    expect(url).toBe('https://api.anthropic.com/v1/messages');
+    expect(headers.get('x-api-key')).toBe(FAKE_KEYS.anthropic);
+    expect(headers.get('anthropic-version')).toBe('2023-06-01');
+    expect(headers.get('anthropic-dangerous-direct-browser-access')).toBe('true');
+    expect(headers.get('authorization')).toBeNull();
+    expect(JSON.stringify(body)).not.toContain(FAKE_KEYS.anthropic);
+    expect(body).toMatchObject({ model: 'claude-haiku-5-5', max_tokens: 8192, output_config: { effort: 'low' } });
+    expect(typeof body.system).toBe('string');
+    for (const field of ['response_format', 'reasoning_effort', 'store', 'provider']) expect(body).not.toHaveProperty(field);
+    const messages = body.messages as Array<{ role: string; content: unknown }>;
+    expect(messages.every((m) => m.role === 'user')).toBe(true);
+    const last = messages.at(-1)!.content as Array<Record<string, unknown>>;
+    expect(last[0]).toMatchObject({ type: 'text' });
+    expect(last[1]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'AAAA' } });
+    provider(() => anthropicAnswer());
+    await ownKeyProvider(spec, FAKE_KEYS.anthropic, noWait).call(own('claude-haiku-5-5', 'off'));
+    expect(sent[0]!.body).not.toHaveProperty('output_config');
+  });
+
+  it('reads the text blocks (a sentence before the JSON included) and counts cached input with the rest', async () => {
+    provider(() => anthropicAnswer('The code is already in the box, so press Done. {"action":"click","index":2}',
+      { input_tokens: 1800, cache_read_input_tokens: 200, cache_creation_input_tokens: 0, output_tokens: 152, output_tokens_details: { thinking_tokens: 102 } }));
+    const r = await ownKeyProvider(spec, FAKE_KEYS.anthropic, noWait).call(own('claude-haiku-5-5'));
+    expect(r.action).toEqual({ action: 'click', index: 2 });
+    expect(r.usage).toMatchObject({ prompt_tokens: 2000, completion_tokens: 152, prompt_tokens_details: { cached_tokens: 200 } });
+    expect(usdFor(r.usage, modelConfig('anthropic', { model: 'claude-haiku-5-5', reasoningEffort: 'low' }))).toBeCloseTo((1800 * 0.1 + 200 * 0.01 + 152 * 0.5) / 1e6, 12);
+  });
+
+  it('a refusal or an answer cut short is unusable, and still counted', async () => {
+    provider(() => json({ type: 'message', content: [], stop_reason: 'refusal', usage: { input_tokens: 900, output_tokens: 3 } }));
+    const err = await ownKeyProvider(spec, FAKE_KEYS.anthropic, noWait).call(own('claude-haiku-5-5')).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnusableAnswer);
+    expect((err as UnusableAnswer).usage).toMatchObject({ prompt_tokens: 900, completion_tokens: 3 });
+  });
+
+  it('says what is wrong with the key, the balance or the model', async () => {
+    expect(await call(error(401, 'authentication_error', 'invalid x-api-key'))).toBe('key:refused');
+    expect(await call(error(403, 'permission_error'))).toBe('key:refused');
+    expect(await call(error(402, 'billing_error'))).toBe('key:balance');
+    expect(await call(error(400, 'invalid_request_error', 'Your credit balance is too low to access the Anthropic API.'))).toBe('key:balance');
+    expect(await call(error(404, 'not_found_error', 'model: claude-nope'), 'claude-nope')).toBe('key:model');
+    expect(await call(error(400, 'invalid_request_error', 'This model does not support the effort parameter.'))).toBe('key:model');
+    expect(await call(error(400, 'invalid_request_error', 'messages: at least one message is required'))).toBe('error.call.failed');
+  });
+
+  it('waits and tries again when overloaded or rate-limited', async () => {
+    expect(await call(error(529, 'overloaded_error'))).toBe('error.call.failed');
+    expect(sent).toHaveLength(4);
+    expect(await call(error(429, 'rate_limit_error'))).toBe('error.call.busy');
+    expect(sent).toHaveLength(4);
+  });
+
+  it('Haiku 5.5 costs five times as much above 100K input tokens', () => {
+    const haiku = modelConfig('anthropic', { model: 'claude-haiku-5-5', reasoningEffort: 'low' });
+    expect(usdFor({ prompt_tokens: 100_000, completion_tokens: 1000 }, haiku)).toBeCloseTo(0.0105, 10);
+    expect(usdFor({ prompt_tokens: 150_000, completion_tokens: 1000 }, haiku)).toBeCloseTo(0.075 + 0.0025, 10);
   });
 });
 

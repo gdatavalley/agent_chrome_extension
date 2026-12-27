@@ -29,6 +29,7 @@
 // otherwise, so the checks on log text don't depend on the PC's language.
 // --theme defaults to navy (Chrome is emulated in dark mode).
 import { spawn } from 'node:child_process';
+import { profilesNow, removeNewProfiles } from './temp-profiles.mjs';
 import { existsSync, rmSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
@@ -810,9 +811,13 @@ async function runHosted() {
 
 await ensureServer();
 
+// The dev build holds the .env OpenAI key only for the paid `real` scenario
+// (wxt.config.ts); the test profiles made here are removed at the end.
+const profilesBefore = profilesNow();
+const wantsKey = SCENARIO === 'all' || SCENARIO.split(',').map((s) => s.trim()).includes('real');
 const wxt = spawn('npx', ['wxt'], {
   shell: true,
-  env: { ...process.env, SPIKE_CDP_PORT: String(CDP_PORT) },
+  env: { ...process.env, SPIKE_CDP_PORT: String(CDP_PORT), ...(wantsKey ? { E2E_REAL_KEY: '1' } : {}) },
 });
 wxt.stdout.on('data', (d) => process.stdout.write(String(d).replace(/^/gm, '[wxt] ')));
 wxt.stderr.on('data', (d) => process.stdout.write(String(d).replace(/^/gm, '[wxt!] ')));
@@ -859,4 +864,8 @@ try {
   stopWatching();
 }
 console.log(`\n[e2e] ${allPass ? 'ALL SCENARIOS PASS' : 'FAILURES PRESENT'}`);
-setTimeout(() => process.exit(allPass ? 0 : 1), 1500);
+// The browser was killed with the dev server: its profile stays unless removed.
+await sleep(1500);
+const profilesLeft = await removeNewProfiles(profilesBefore);
+if (profilesLeft) console.log(`[e2e] ${profilesLeft} test profile(s) still locked in the temp folder: delete tmp-web-ext-* by hand`);
+setTimeout(() => process.exit(allPass ? 0 : 1), 500);

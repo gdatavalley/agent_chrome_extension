@@ -414,6 +414,9 @@ async function addKey(
   if (!isProviderId(provider)) throw new Error('unknown provider');
   key = key.trim();
   const spec = PROVIDERS[provider];
+  // Google trains on what free keys send it: such a key is taken only once
+  // the user says billing is on. The pages ask; this holds whoever sends.
+  if (spec.billingConfirm && billingEnabledConfirmed !== true) throw new UserError(msg('error.billingNotConfirmed'));
   // A key that works, on an account without the chosen model, is kept as
   // unverified: Settings › Models only opens once there is a key.
   const refused = await verifyKeyRoundTrip(spec, key).then(() => null, (err: unknown) => {
@@ -430,7 +433,7 @@ async function addKey(
     label,
     ciphertext,
     iv,
-    billingEnabledConfirmed,
+    ...(spec.billingConfirm ? { billingEnabledConfirmed: true } : {}),
     createdAt: Date.now(),
     ...(refused ? {} : { lastVerifiedAt: Date.now() }),
   };

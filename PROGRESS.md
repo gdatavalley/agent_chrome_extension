@@ -3,7 +3,7 @@
 Status as of 27 December 2026: the Google Cloud backend is live with Paddle's
 sandbox, and the extension has its buying screens, on branch
 `google-cloud-backend` (not merged into main).
-Verification: `npm run compile` · `npm test` (466 unit tests, extension and
+Verification: `npm run compile` · `npm test` (481 unit tests, extension and
 backend together; 30 of them need the Firestore emulator and are skipped
 here) · `node scripts/run-e2e.mjs all` (14 scenarios, incl. the
 paid `real`) · `npm run release:check` (production build contents) ·
@@ -16,7 +16,9 @@ which needs Java).
 ### The plan approved on 27 December
 
 Order: **C** (done) → **D step 1** (done: room for several providers, OpenAI
-still the only one) → **E** (done: key security) → **D steps 2–5** (OpenRouter and OpenCode Zen done; Google, Anthropic) →
+still the only one) → **E** (done: key security) → **D steps 2–5** (all five
+providers done 27 December; the privacy policy's own-key part waits for the
+user's yes) →
 customer-ready leftovers (Sign out and the hidden switches done 27 December,
 while Google and Anthropic wait for their test keys; anything similar found
 on the way) → launch preparation.
@@ -425,7 +427,7 @@ same rule, "our providers". `docs/store/data-disclosure.md` is our own
 worksheet and keeps the name; if a store reviewer asks who receives the data,
 give it.
 
-### Work package D — more own-key providers (steps 1–3 done, 4–5 to do)
+### Work package D — more own-key providers (done 27 December, but for the privacy policy's own-key part)
 
 Asked for by the user on 27 December: own-key users can choose at least
 **Anthropic, Google, OpenRouter and OpenCode** next to OpenAI. **API keys
@@ -517,8 +519,7 @@ don't copy another tool's login. What the providers' own pages said that day:
      | google/gemini-3.5-flash-lite | stuck once, done once | done | $0.0031 |
      | mistralai/mistral-5-flash | done | done | $0.0011 |
 
-     The start model is `openai/gpt-5.6-luna`, the same as credits; the
-     user decides whether `openai/gpt-6-luna` (half the cost) replaces it.
+     The start model is now `openai/gpt-6-luna` (see "Start models").
 3. **OpenCode Zen** (done 27 December). Same call format again. What it
    needed:
    - Shown as "OpenCode Zen": its keys also work for the Go plan, which is
@@ -568,12 +569,83 @@ don't copy another tool's login. What the providers' own pages said that day:
      OpenRouter arrives at the same size (same token count) and was read
      right three times on each. The same model passed on OpenRouter after the
      fix too.
-   - The start model is `gpt-5.6-luna`, as for the others; the user decides
-     whether `gpt-6-luna` (half the cost, read every code) replaces it.
-4. **Google:** its OpenAI-compatible address, plus the privacy check below.
-   **Waiting** for the user (27 December): funds on the test key's project,
-   and two decisions (see "Google: what was found").
-5. **Anthropic:** the only one that needs its own request and reply format.
+   - The start model is now `gpt-6-luna` (see "Start models").
+4. **Google Gemini** (done 27 December, after the user added funds and
+   decided to offer it to everyone). Its OpenAI-style address. What it needed:
+   - **Billing confirmed before the key is taken,** for everyone: beside the
+     key field (onboarding and Settings › Keys) a box says free Gemini keys
+     aren't private and asks the user to tick "Billing is turned on for this
+     key's project"; Add waits for it, and the background refuses a Google key
+     sent without it, whoever sends it. Stored on the key
+     (`billingEnabledConfirmed`). The old unused texts were replaced by
+     `keys.billingTitle`, `keys.billingBody`, `keys.billingConfirm` and
+     `error.billingNotConfirmed`, in six languages.
+   - **Its thinking is billed but not in `completion_tokens`:** only
+     `total_tokens` has it (seen live: 10 tokens written, 327 thought). Runs
+     now count output as total minus prompt when that is larger, so the cost
+     is right; without it a run would have shown a fraction of what Google
+     bills.
+   - **A refused key is a bare `400 INVALID_ARGUMENT`,** like a refused field:
+     its message is read for "API key", "Auth key" or "Authorization header"
+     (key refused), "thinking level" or "response format" (choose another
+     model), and never kept. Errors come wrapped in a list. No funds is 402,
+     an unknown model 404.
+   - A fixed price list (its model list needs the key; its answers carry no
+     cost), with the 3.6 and 3.8 Flash prices of 1 January 2027.
+   - Keys in the newer format (`AQ.` + 50 characters) are removed from pages
+     and stored data, and the release check looks for them.
+   - **Checked in Chrome on the production build** (`real:google`): the box,
+     Add waiting for it, the key saved with billing confirmed, both tasks done
+     and the code read from the picture, the key only in the header of calls
+     to Google, and **the runs' cost equal to the tokens Google reported at
+     its list prices**, to the millionth of a dollar (Google's answers state no
+     cost; AI Studio shows spend hours later).
+
+     | Model | Picture task | Filters task | Both tasks |
+     |---|---|---|---|
+     | gemini-3.5-flash-lite (start) | done | done | $0.0031 |
+     | gemini-3.1-flash-lite | done | done | $0.0043 (more thinking, more calls) |
+
+     Gemini is the dearest of the cheap models here: a picture costs about
+     1,100 input tokens (OpenAI and Anthropic count far fewer) and thinking
+     can't be turned off.
+5. **Anthropic** (done 27 December). Its own request and reply format
+   (`anthropicCompletion` in `router.ts`), on `/v1/messages`:
+   - Headers `x-api-key`, `anthropic-version`, and
+     `anthropic-dangerous-direct-browser-access` (without it a browser call is
+     refused). The system prompt on top, pictures as base64 blocks, the effort
+     as `output_config.effort`, an 8,192-token cap, no `response_format`
+     (Anthropic refuses it).
+   - Its usage counts cached input apart from `input_tokens`; runs add it
+     back. `output_tokens` includes the thinking.
+   - Errors by type: `authentication_error`, `permission_error` (key
+     refused), `billing_error` (no funds), `not_found_error` (choose another
+     model), `rate_limit_error` and `overloaded_error` (tried again). An empty
+     credit balance and a model without effort settings arrive as a plain 400,
+     read from the message ("credit balance", "effort").
+   - Claude Haiku 5.5 writes a sentence before its JSON on most steps; the
+     agent reads past it (about 40 output tokens a step).
+   - **Checked in Chrome on the production build** (`real:anthropic`), as for
+     Google: `claude-haiku-5-5` did both tasks for **$0.0013**, the cheapest
+     run of any provider, read the code from the picture, and the cost
+     equalled the reported tokens at the list prices.
+
+**Start models** (decided by the user on 27 December: "the model with the
+best computer-use score that costs us less").
+- `gpt-6-luna` on OpenAI, OpenRouter and OpenCode: OpenAI's own list price is
+  $0.10 / $0.01 / $0.50 (read 27 December, not marked as an offer), the same
+  through OpenRouter and OpenCode, half of `gpt-5.6-luna` ($0.20 / $0.02 /
+  $1.20). OpenAI reports a higher computer-use score for it (OSWorld 2.0:
+  52.7% against 45.6%). It did every task on OpenRouter and OpenCode.
+- `claude-haiku-5-5` on Anthropic (the same price; Anthropic reports 72.4% on
+  OSWorld 2.1, a different version of the test, so not comparable).
+- `gemini-3.5-flash-lite` on Google (no published score; cheaper in practice
+  than 3.1 Flash-Lite, above).
+- Published scores are the makers' own, on different versions of OSWorld;
+  the only like-for-like comparison is our own two tasks, which every start
+  model passed. Credits still run on `gpt-5.6-luna` (our server's choice):
+  moving them to `gpt-6-luna` is for the user to decide (it changes what a
+  run costs us and is a server change).
 
 **What each provider needs** (addresses answered a made-up key on 27 December)
 
@@ -581,8 +653,8 @@ don't copy another tool's login. What the providers' own pages said that day:
 |---|---|---|
 | **OpenRouter** | `https://openrouter.ai/api/v1/chat/completions` | Always send `provider: { data_collection: 'deny' }`: the default allows providers that keep or train on data. `usage.cost` is the real price in dollars: use it. Models and prices: `GET /api/v1/models`; offer only those with `image` in `architecture.input_modalities`. |
 | **OpenCode Zen** | `https://opencode.ai/inference/openai/v1/chat/completions` | Done (step 3): every chat model answers here, Claude included. Leave out the free models: some train on what they get, and they are for OpenCode only. Models: `GET /inference/v1/models`. |
-| **Google** | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` | Not confirmed: `response_format: json_object` and the usage fields. Thinking can't be turned off. Prices of the 3.6 and 3.8 Flash models double on 1 January 2027. |
-| **Anthropic** | `https://api.anthropic.com/v1/messages` | Headers `x-api-key`, `anthropic-version`, `anthropic-dangerous-direct-browser-access: true`. Don't use their OpenAI-compatible address: it refuses `json_object`, ignores the effort setting and "is not considered a long-term or production-ready solution". |
+| **Google** | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` | Done (step 4). `json_object` works; thinking is only in `total_tokens`. Prices of the 3.6 and 3.8 Flash models double on 1 January 2027. |
+| **Anthropic** | `https://api.anthropic.com/v1/messages` | Done (step 5). Headers `x-api-key`, `anthropic-version`, `anthropic-dangerous-direct-browser-access: true`. Don't use their OpenAI-compatible address: it refuses `json_object`, ignores the effort setting and "is not considered a long-term or production-ready solution". |
 
 **Google and privacy.** On an unpaid key Google trains on what it gets and
 people may read it. Its [terms](https://aistudio.google.com/docs/terms) also
@@ -595,28 +667,28 @@ ask the question everywhere, in onboarding and in Settings › Keys, and store
 it on the key (`KeyRecord.billingEnabledConfirmed`).
 
 **Google: what was found** (27 December, its docs at aistudio.google.com/docs
-and free calls on the test key)
-- **The test key can't make calls:** `402`, "your prepayment credits are
-  depleted". Its model list answers (75 models, ids `models/…`, key needed,
-  so Settings › Models can't read it without the key, unlike OpenRouter and
-  OpenCode: Google gets a fixed list with prices).
+and calls on the test key)
+- Its model list answers only with the key (75 models, ids `models/…`), so
+  Settings › Models can't read it as it does OpenRouter's and OpenCode's:
+  Google gets a fixed list with prices.
 - **Its terms say the Gemini API is "for professional or business purposes,
   not for consumer use"**, and that apps offered to users in the EEA,
   Switzerland or the UK may use only paid services ("Paid" means a project
-  with an active billing account). **For the user to decide** (a lawyer's
-  question): offer Google to everyone, and should a Google key be accepted
-  only when the user confirms billing is on (recommended: yes, for everyone,
-  no location check)?
+  with an active billing account). **Decided by the user (27 December):**
+  offer it to everyone (whoever has a key took Google's terms), and take a
+  Google key only once the user confirms billing is on, for everyone, with
+  no location check.
 - **Prices change on 1 January 2027:** `gemini-3.6-flash` and
   `gemini-3.8-flash` go from $0.75 / $0.075 / $3.75 to $1.50 / $0.15 / $7.50
   (input / cached / output per million). Unchanged: `gemini-3.5-flash-lite`
   $0.30 / $0.03 / $2.50, `gemini-3.1-flash-lite` $0.25 / $0.025 / $1.50.
   Output includes thinking. Google's answers carry no cost, so the price list
   is the only source: use the 2027 prices.
-- **Not documented, to check live:** `response_format: json_object` on the
-  OpenAI-style address; whether `completion_tokens` includes thinking tokens
-  (it is billed); cached-token fields. Thinking can't be turned off on Gemini
-  3; `reasoning_effort` takes minimal (some models), low, medium, high.
+- **Checked live:** `response_format: json_object` works on the OpenAI-style
+  address; `completion_tokens` leaves out the thinking, which only
+  `total_tokens` has (and Google bills); no cached-token field appeared.
+  Thinking can't be turned off on Gemini 3; `reasoning_effort` takes low,
+  medium, high, and "minimal" on some models (3.8 Flash refuses it).
 - **Errors:** wrapped in a JSON array (`[{ "error": { code, message, status }
   }]`). A bad or missing key is a bare `400 INVALID_ARGUMENT` whose only
   clue is the message ("Invalid Auth key.", "Please pass a valid API key"),
@@ -628,22 +700,18 @@ and free calls on the test key)
   `tests/fake-keys.ts`.
 
 **From the user**
-- Test keys: all four are in `.env` (27 December). OpenRouter ($5 limit)
-  and OpenCode work; Google's is accepted but its project has no funds (below).
-  Two need replacing: OpenAI refuses the OpenAI one
-  (`401 invalid_api_key`), and the Anthropic one isn't an Anthropic API key
-  (Anthropic answers 401; its keys start with `sk-ant-api03-`).
+- Test keys: all in `.env` (27 December). OpenRouter ($5 limit), OpenCode,
+  Google (funds added by the user) and Anthropic (replaced by the user) work.
+  **OpenAI's is still refused** (`401 invalid_api_key`): OpenAI itself is
+  checked only through the same models on OpenRouter and OpenCode. The key
+  is well formed and worked on 26 December, so OpenAI disabled it on its
+  side (deleted, or found exposed). The user is to make a new one, and to
+  check whether the Cloud Run server's key is the same one: if it is, credits
+  are broken too.
 - Spent on the test keys so far (the $1 budget): about $0.019 on OpenRouter
-  (its own figure for the runs), about $0.016 on OpenCode (the sum of its
-  answers' stated costs, probes included), nothing on Google. About $0.035 in
-  all.
-- **Google's test key can't make calls yet:** every call answers `402
-  RESOURCE_EXHAUSTED`, "your prepayment credits are depleted". Its project
-  needs funds in AI Studio (Billing) before step 4 can be checked. Its model
-  list answers.
-- Which model each provider starts with: suggest one after comparing cost
-  and success on the `real` scenario; every run spends a little on their
-  key, within the $1 budget.
+  (its own figure), about $0.016 on OpenCode (its answers' stated costs),
+  about $0.012 on Google and $0.003 on Anthropic (tokens at list prices,
+  probes included). **About $0.05 in all.**
 
 **Done when**
 - each provider can be chosen in onboarding and in Settings › Keys, in all six
@@ -895,11 +963,11 @@ onboarding paths, deleting the account while an agent works, all six
 languages). Nobody has done it by
 hand yet.
 
-## Unit tests — 466
+## Unit tests — 481
 
 `npm test` runs both sets, without the 30 Firestore tests.
 
-- **Extension (339):**
+- **Extension (354):**
   - API keys (work package E): every key format and look-alikes removed from
     what is sent and stored, the pages where keys are made and browser pages
     refused, the key in use never in a request body, a key in the model's
@@ -909,7 +977,11 @@ hand yet.
     provider, credits always on the default model, prices that follow the
     model or say they're unknown, a reported cost, what 401, 402, 403, 404,
     400 and 429 mean, retries, and no provider message kept; each provider's
-    own request fields, error names and model list (OpenRouter, OpenCode Zen);
+    own request fields, error names and model list (OpenRouter, OpenCode Zen,
+    Google Gemini, Anthropic): Google's thinking counted from `total_tokens`
+    and its refused key read from the message, Anthropic's own format and
+    usage, Haiku's long-context price, Google the only provider that asks
+    about billing;
   - the page fingerprint that tells whether an action changed anything:
     typing, ticking, choosing and scrolling count, focus doesn't, and no field
     value is in it;
@@ -986,6 +1058,17 @@ providers may keep requests for up to 30 days (work package C). **Open:**
 pictures of the page (sent when the agent is lost) go unredacted. Settle it
 before the store submission.
 
+**Key check, 27 December.** None of the five `.env` keys is in the git
+history (all branches), the sources, the docs or the production build. Two
+places did hold the OpenAI key, both outside the repository: the development
+build (every dev build inlined it) and 36 leftover test browser profiles in
+`%TEMP%`, which had cached that build. Removed: the dev build and the 89
+leftover profiles this project made. Fixed at the source: only the paid
+`real` E2E scenario's build gets the key now, and every E2E and prod-check
+run removes the test profiles it made (`scripts/temp-profiles.mjs`).
+Re-checked after the fix: the seven E2E scenarios pass, no profile is left
+over, and no key value is anywhere in the project folder.
+
 **Decided on 27 December: no list of deleted emails.** Someone who deletes
 their account can sign up again and get a new trial. It buys one short task
 and costs about €0.01; stopping it would mean keeping personal data.
@@ -1013,8 +1096,10 @@ and costs about €0.01; stopping it would mean keeping personal data.
   the label call.
 - Per-site network hardening / strict read-only (§5.1)
 - Deterministic dismiss-overlay routine (§13 M2)
-- More own-key providers, Gemini included: work package D. Ollama (§10.6) can
-  follow the same way
+- More own-key providers: OpenAI, OpenRouter, OpenCode Zen, Google Gemini and
+  Anthropic are done (work package D). Ollama (§10.6) can follow the same way
+- The privacy policy's own-key part names the five providers: draft given to
+  the user on 27 December, waiting for their yes (legal text)
 - Show-me element picker (UI §9.4)
 - Cross-origin iframe targets (§6.4)
 - Source maps in the submission zip

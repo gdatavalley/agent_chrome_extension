@@ -40,7 +40,8 @@ export async function resolveLlm(): Promise<ResolvedLlm> {
       const key = await decryptText(rec.ciphertext, rec.iv);
       return { provider: ownKeyProvider(spec, key), model: await ownKeyModel(spec.id), mode, providerId: spec.id };
     }
-    // The .env testing key, dev builds only: a production bundle must never carry it.
+    // The .env testing key: only the dev build of the paid E2E `real`
+    // scenario has it (wxt.config.ts); a production bundle never does.
     if (import.meta.env.DEV) {
       const devKey = import.meta.env.WXT_OPENAI_API_KEY as string | undefined;
       if (devKey) {

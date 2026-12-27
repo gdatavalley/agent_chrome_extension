@@ -71,7 +71,8 @@ describe('every language', () => {
 describe('provider names only where the user picks a provider', () => {
   const PROVIDER = /\b(openai|anthropic|claude|gemini|openrouter|opencode)\b/i;
   const MODEL_ID = /\b(gpt|claude|gemini)-/i;
-  const OWN_KEY = ['options.keys.', 'options.models.', 'onboarding.key.'];
+  // keys.*: shown only beside a key field (KeyTip, BillingCheck).
+  const OWN_KEY = ['options.keys.', 'options.models.', 'onboarding.key.', 'keys.'];
   const ownKey = (k: string) => OWN_KEY.some((area) => k.startsWith(area));
 
   for (const lang of LANGS) {

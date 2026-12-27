@@ -109,10 +109,17 @@ const word = (v: unknown) => (typeof v === 'string' && CODE.test(v) ? v : undefi
 // model" (or turn the effort off), not a broken key.
 const MODEL_FIELDS = new Set(['model', 'reasoning_effort', 'response_format']);
 
-async function callFailed(res: Response): Promise<CallFailed> {
+type ErrorBody = { error?: { code?: unknown; type?: unknown; status?: unknown; param?: unknown; metadata?: unknown; message?: unknown } };
+
+// readError: the provider's reader for errors only its message explains
+// (ProviderSpec.readError). It gets the message; nothing here keeps it.
+async function callFailed(res: Response, readError?: ProviderSpec['readError']): Promise<CallFailed> {
   let code: string | undefined;
   try {
-    const err = (JSON.parse(await res.text()) as { error?: { code?: unknown; type?: unknown; param?: unknown; metadata?: unknown } }).error;
+    const parsed = JSON.parse(await res.text()) as ErrorBody | ErrorBody[];
+    // Google wraps its error in a list.
+    const err = (Array.isArray(parsed) ? parsed[0] : parsed)?.error;
+    const message = typeof err?.message === 'string' ? err.message : '';
     // OpenAI names the field it refused in `param` ("reasoning_effort").
     const param = word(err?.param);
     // OpenRouter's codes are numbers; which details it adds says why. Only
@@ -123,7 +130,7 @@ async function callFailed(res: Response): Promise<CallFailed> {
     code = param && MODEL_FIELDS.has(param) ? `unsupported:${param}`
       : budget ? 'budget'
         : moderation ? 'moderation'
-          : word(err?.code) ?? word(err?.type);
+          : readError?.(res.status, message) ?? word(err?.code) ?? word(err?.type) ?? word(err?.status);
   } catch { /* not JSON: the status says enough */ }
   return new CallFailed(res.status, code, retryAfter(res.headers));
 }
@@ -147,6 +154,7 @@ interface Target {
   body?: Record<string, unknown>;
   // How this address takes the reasoning effort (ProviderSpec.effort).
   effort?(effort: Effort): Record<string, unknown>;
+  readError?: ProviderSpec['readError'];
   // The user's key: it goes in the headers and never in a body, whatever
   // the page or the instruction put there.
   secret?: string;
@@ -182,21 +190,96 @@ async function completion(
     if (signal?.aborted) throw err;
     throw new UserError(msg('error.call.network'));
   }
-  if (!res.ok) throw await callFailed(res);
+  if (!res.ok) throw await callFailed(res, target.readError);
   const data = await res.json().catch(() => {
     throw new Unreadable();
   });
   const cost = data.usage?.cost;
+  const prompt = count(data.usage?.prompt_tokens);
   return {
     content: data.choices?.[0]?.message?.content ?? '',
     usage: {
-      prompt_tokens: data.usage?.prompt_tokens ?? 0,
-      completion_tokens: data.usage?.completion_tokens ?? 0,
+      prompt_tokens: prompt,
+      // Google leaves the thinking out of completion_tokens, though it bills
+      // it: total_tokens has it. Elsewhere total is prompt plus completion.
+      completion_tokens: Math.max(count(data.usage?.completion_tokens), count(data.usage?.total_tokens) - prompt),
       prompt_tokens_details: data.usage?.prompt_tokens_details,
       ...(typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? { cost } : {}),
     },
   };
 }
+
+const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+
+// --- Anthropic's messages format ---
+// The same messages, in Anthropic's shape: the system prompt goes on top, and
+// a picture is a base64 block rather than a data address.
+function anthropicMessages(messages: Array<Record<string, unknown>>) {
+  const system = messages.filter((m) => m.role === 'system').map((m) => String(m.content)).join('\n\n');
+  const rest = messages.filter((m) => m.role !== 'system').map((m) => ({
+    role: m.role,
+    content: Array.isArray(m.content) ? m.content.map(anthropicPart) : m.content,
+  }));
+  return { ...(system ? { system } : {}), messages: rest };
+}
+
+function anthropicPart(part: { type?: string; text?: unknown; image_url?: { url?: string } }): Record<string, unknown> {
+  if (part.type === 'image_url') {
+    const url = part.image_url?.url ?? '';
+    const data = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+    return data
+      ? { type: 'image', source: { type: 'base64', media_type: data[1], data: data[2] } }
+      : { type: 'image', source: { type: 'url', url } };
+  }
+  return { type: 'text', text: part.text };
+}
+
+async function anthropicCompletion(
+  target: Target,
+  model: ModelConfig,
+  messages: Array<Record<string, unknown>>,
+  signal: AbortSignal | undefined,
+): Promise<{ content: unknown; usage: ModelResult['usage'] }> {
+  const body = JSON.stringify({
+    ...target.body,
+    model: model.model,
+    ...anthropicMessages(messages),
+    ...(model.reasoningEffort !== 'off' && target.effort ? target.effort(model.reasoningEffort) : {}),
+  });
+  let res: Response;
+  try {
+    res = await fetch(target.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...target.headers },
+      body: target.secret ? redactKeys(body, [target.secret]) : body,
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw new UserError(msg('error.call.network'));
+  }
+  if (!res.ok) throw await callFailed(res, target.readError);
+  const data = await res.json().catch(() => {
+    throw new Unreadable();
+  });
+  const blocks: Array<{ type?: string; text?: unknown }> = Array.isArray(data.content) ? data.content : [];
+  const u = data.usage ?? {};
+  // input_tokens leaves out what was read from or written to the cache; our
+  // prompt_tokens counts every input token. Nothing asks Anthropic to cache,
+  // so no cache writes (billed at 1.25×) are expected. output_tokens includes
+  // the thinking.
+  const cached = count(u.cache_read_input_tokens);
+  return {
+    content: blocks.filter((b) => b.type === 'text').map((b) => String(b.text ?? '')).join(''),
+    usage: {
+      prompt_tokens: count(u.input_tokens) + cached + count(u.cache_creation_input_tokens),
+      completion_tokens: count(u.output_tokens),
+      ...(cached ? { prompt_tokens_details: { cached_tokens: cached } } : {}),
+    },
+  };
+}
+
+type Send = typeof completion;
 
 function parsed<T>(parse: () => T, usage: ModelResult['usage']): T {
   try {
@@ -208,13 +291,13 @@ function parsed<T>(parse: () => T, usage: ModelResult['usage']): T {
 
 // What the model writes is typed into pages, opened as an address and stored
 // in the run: a key in it goes nowhere.
-async function chatCompletions(target: Target, args: CallArgs): Promise<ModelResult> {
-  const { content, usage } = await completion(target, args.model, buildMessages(args.prompt), args.signal);
+async function chatCompletions(target: Target, args: CallArgs, send: Send = completion): Promise<ModelResult> {
+  const { content, usage } = await send(target, args.model, buildMessages(args.prompt), args.signal);
   return { action: redactKeysDeep(parsed(() => parseAction(content), usage)), usage };
 }
 
-async function labelCompletions(target: Target, args: LabelCallArgs): Promise<LabelResult> {
-  const { content, usage } = await completion(target, args.model, buildLabelMessages(args.label), args.signal);
+async function labelCompletions(target: Target, args: LabelCallArgs, send: Send = completion): Promise<LabelResult> {
+  const { content, usage } = await send(target, args.model, buildLabelMessages(args.label), args.signal);
   return { label: redactKeysDeep(parsed(() => parseLabel(content), usage)), usage };
 }
 
@@ -226,7 +309,8 @@ const refused = (err: unknown) => err instanceof PausedError && err.kind === 'au
 // too, and names which it is: no payment method or balance, the workspace's
 // monthly limit, the member's own limit. Read in its server's source (release
 // 1.4.0), as a test key can't be emptied.
-const NO_FUNDS = new Set(['insufficient_quota', 'budget', 'CreditsError', 'MonthlyLimitError', 'UserLimitError']);
+// Anthropic: billing_error (402), and no_funds from its message (readError).
+const NO_FUNDS = new Set(['insufficient_quota', 'budget', 'CreditsError', 'MonthlyLimitError', 'UserLimitError', 'billing_error', 'no_funds']);
 // OpenCode: a model the workspace turned off.
 const MODEL_REFUSED = new Set(['model_not_found', 'ModelError']);
 
@@ -237,7 +321,8 @@ export function ownKeyProblem(err: CallFailed): KeyProblem | null {
   if (status === 402 || (code && NO_FUNDS.has(code))) return 'balance';
   if (status === 404 || (code && MODEL_REFUSED.has(code)) || code?.startsWith('unsupported:')) return 'model';
   if (code === 'moderation') return null;
-  if (status === 401 || status === 403) return 'refused';
+  // Google answers a refused key with a 400 (its readError names it).
+  if (status === 401 || status === 403 || code === 'key_refused') return 'refused';
   return null;
 }
 
@@ -299,19 +384,23 @@ async function withRetries<T>(call: () => Promise<T>, wait: Wait): Promise<T> {
 // The user's own key, straight from the browser to the provider. The key goes
 // to spec.url and nowhere else.
 export function ownKeyProvider(spec: ProviderSpec, apiKey: string, options: { wait?: Wait } = {}): Provider {
-  const target: Target = { url: spec.url, headers: spec.headers(apiKey), body: spec.body, effort: spec.effort, secret: apiKey };
+  const target: Target = {
+    url: spec.url, headers: spec.headers(apiKey), body: spec.body, effort: spec.effort, readError: spec.readError, secret: apiKey,
+  };
+  const send: Send = spec.format === 'anthropic' ? anthropicCompletion : completion;
   const wait = options.wait ?? sleep;
   const own = <T>(model: string, call: () => Promise<T>): Promise<T> =>
     withRetries(call, wait).catch((err: unknown) => ownKeyFailure(spec, model, err));
   return {
     id: spec.id,
-    call: (args) => own(args.model.model, () => chatCompletions(target, args)),
-    label: (args) => own(args.model.model, () => labelCompletions(target, args)),
+    call: (args) => own(args.model.model, () => chatCompletions(target, args, send)),
+    label: (args) => own(args.model.model, () => labelCompletions(target, args, send)),
   };
 }
 
 // The smallest real call, to check a key before it is saved (§10.5). Throws
-// CallFailed when the provider says no.
+// CallFailed when the provider says no. The request suits both formats: a
+// model and one short user message (body supplies max_tokens where needed).
 export async function pingProvider(spec: ProviderSpec, apiKey: string, model: string): Promise<void> {
   let res: Response;
   try {
@@ -323,7 +412,7 @@ export async function pingProvider(spec: ProviderSpec, apiKey: string, model: st
   } catch {
     throw new UserError(msg('error.call.network'));
   }
-  if (!res.ok) throw await callFailed(res);
+  if (!res.ok) throw await callFailed(res, spec.readError);
 }
 
 // accessToken is asked before every call: a token lasts 15 minutes and a run

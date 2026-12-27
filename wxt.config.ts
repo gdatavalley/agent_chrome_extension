@@ -2,9 +2,12 @@ import { defineConfig } from 'wxt';
 import { readFileSync } from 'node:fs';
 
 // Bridge a plain OPENAI_API_KEY in .env into the WXT_* channel Vite exposes
-// to the bundle. DEV BUILDS ONLY — Vite inlines env vars, and a production
-// bundle must never carry the key (keys belong in the encrypted store, §10.5).
-if (process.env.NODE_ENV === 'development' && !process.env.WXT_OPENAI_API_KEY) {
+// to the bundle. Only for the dev build of the paid E2E `real` scenario
+// (run-e2e.mjs sets E2E_REAL_KEY=1 for it): Vite inlines env vars, so the
+// build holds the key in plain text, and Chrome copies it into the test
+// profile's caches. Every other build, production above all, carries no key
+// (keys belong in the encrypted store, §10.5).
+if (process.env.NODE_ENV === 'development' && process.env.E2E_REAL_KEY === '1' && !process.env.WXT_OPENAI_API_KEY) {
   try {
     const m = readFileSync('.env', 'utf8').match(/^OPENAI_API_KEY=["']?([^"'\r\n]+)["']?\s*$/m)
       ?? readFileSync('.env', 'utf8').match(/^WXT_OPENAI_API_KEY=["']?([^"'\r\n]+)["']?\s*$/m);

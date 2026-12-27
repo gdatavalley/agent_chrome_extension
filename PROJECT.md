@@ -263,7 +263,8 @@ the launch list are in **PROGRESS.md › Work package A**.
     Settings › Keys and Sites show no provider and no saved key. Applies to the
     product, the website, the store listing and emails. `tests/i18n.test.ts`
     allows provider names and model ids only in `options.keys.*`,
-    `options.models.*` and `onboarding.key.*`; anywhere else use
+    `options.models.*`, `onboarding.key.*` and `keys.*` (the texts beside a
+    key field); anywhere else use
     `{provider}`. The one exception is the privacy policy's list "Companies
     that process your data", which names them as the law expects (PROGRESS.md,
     work package C).
@@ -292,9 +293,9 @@ the launch list are in **PROGRESS.md › Work package A**.
 
 ## Adding an own-key provider
 
-OpenAI, OpenRouter and OpenCode Zen are in the table today, and every provider is reached
-with an API key the user pastes; signing in with a subscription is out of
-scope. The plan
+OpenAI, OpenRouter, OpenCode Zen, Google Gemini and Anthropic are in the
+table (all five done 27 December), and every provider is reached with an API
+key the user pastes; signing in with a subscription is out of scope. The plan
 and the addresses are in **PROGRESS.md › Work package D**, the key's
 protection in **work package E**. Room for several providers was made on
 27 December (D step 1); this is how a new one fits.
@@ -306,8 +307,12 @@ address takes (`body`), key placeholder, the page where keys are made
 (`keyPage`), start model, suggested models and a price list. Optional: how
 the reasoning effort is sent (`effort`; unset is OpenAI's `reasoning_effort`),
 `reportsCost` (each answer carries `usage.cost` in dollars, so runs show the
-real cost of any model), and `catalog` (a public model list, read without the
-key, that Settings › Models offers and prices). To add one: add its id to
+real cost of any model), `catalog` (a public model list, read without the
+key, that Settings › Models offers and prices), `format` (`'anthropic'`:
+Anthropic's own messages format; unset is chat completions), `readError`
+(reads the provider's error message for a known phrase and returns a short
+code; the message is never kept) and `billingConfirm` (the key is taken only
+once the user says billing is on: Google). To add one: add its id to
 `ProviderId` in `src/shared/types.ts` (tsc then insists on the table entry),
 add the entry, and everything below reads from it.
 
@@ -318,11 +323,12 @@ add the entry, and everything below reads from it.
 | `src/llm/router.ts` | `ownKeyProvider(spec, key)` sends to `spec.url` only. Chat-completions format; `usage.cost` is kept when a provider reports it. `pingProvider()` is the key check |
 | `src/llm/catalog.ts` | `providerCatalog(spec)`: the public model list, kept an hour per page, null when unreadable; `notOffered()` tells a bare 400 from a model id the provider doesn't have |
 | `src/llm/resolve.ts` | byok: `keyInUse()` → that record's provider and model |
-| `entrypoints/background.ts` | `addKey` (asks for `spec.origin`, makes the new key the one in use), `testKey`, `deleteKey` (a provider's last key gives its host permission back) |
+| `entrypoints/background.ts` | `addKey` (refuses a `billingConfirm` provider's key without `billingEnabledConfirmed: true`, before anything awaits; asks for `spec.origin`; makes the new key the one in use), `testKey`, `deleteKey` (a provider's last key gives its host permission back) |
 | `entrypoints/onboarding/App.tsx`, `options/App.tsx` | Provider select from `PROVIDER_IDS`; Keys rows by provider name with "in use" / "Use this key"; Models shows the provider, suggestions (plus every model of the `catalog` that takes pictures), today's prices or "not known", and warns when the catalog lacks the model or says it takes no pictures. The catalog is read only on the user's own key |
 | `src/agent/loop.ts` | `account()`: on an own key the reported cost is the truth, the per-run cap included. An answer the agent can't use is billed all the same: `UnusableAnswer.usage` is counted before the run stops |
 | `src/shared/origins.ts` | `KEY_SITES`, a hand-kept list: add the provider's API host and the site of its `keyPage`. `tests/origins.test.ts` fails if either is missing |
 | `src/ui/KeyTip.tsx` | The tip beside every key field links to `keyPage`, where the user makes, limits and deletes keys |
+| `src/ui/BillingCheck.tsx` | For a `billingConfirm` provider: why free keys aren't private, and the box the user ticks before Add (onboarding and Settings › Keys) |
 
 The manifest needs no change: `https://*/*` is already optional, and each
 provider's host is asked for when its key is added.
@@ -349,11 +355,27 @@ error in `error.type`: `CreditsError`, `MonthlyLimitError`,
 → choose another model; `authentication_error` → key refused. These names
 come from its server's source (release 1.4.0); a test key can't be emptied to
 see them live. An unknown model id is a bare 400, as on OpenRouter.
+**Google** wraps its error in a list (`[{ error: { code, message, status } }]`)
+and answers a refused key with a bare `400 INVALID_ARGUMENT`, like a refused
+field: its `readError` reads the message ("API key", "Auth key",
+"Authorization header" → key refused; "thinking level" → choose another
+model or effort; "response format" → the same). No funds: 402; unknown model:
+404. **Anthropic** names its errors by type (`authentication_error` 401,
+`permission_error` 403, `billing_error` 402 → no funds, `not_found_error`
+404 → choose another model, `rate_limit_error` 429 and `overloaded_error`
+529 → retried). Two arrive as a plain `400 invalid_request_error`, read by
+`readError`: "credit balance" → no funds, "effort" → choose another model.
 
 **Reading the answer.** `jsonObject()` takes the first whole JSON object, as
 some models write the same object twice or add text around it (found with
 `gpt-6-luna` on 27 December: the greedy match it replaced failed every such
-answer).
+answer; Claude Haiku 5.5 writes one sentence before the JSON on most steps).
+Output tokens are `max(completion_tokens, total_tokens − prompt_tokens)`:
+Google bills the thinking but leaves it out of `completion_tokens` (seen
+live: 10 written, 327 thought); elsewhere total is prompt plus completion.
+Anthropic's `input_tokens` leaves out cached tokens, so `prompt_tokens` is
+input + cache read + cache write, `cached_tokens` the cache read; its
+`output_tokens` includes the thinking.
 
 **Traps still open**
 - **`response_format` and `reasoning_effort`** are always sent (effort unless
@@ -369,6 +391,30 @@ answer).
   (`:free`) are left out of the list: they don't route with data collection
   denied. Don't send `HTTP-Referer`: the first request with a new one makes a
   public app page on OpenRouter.
+- **Google Gemini** uses its OpenAI-style address with `max_tokens: 8192`
+  and the effort as OpenAI sends it (low, medium, high; "minimal" is refused
+  by some models). `response_format: json_object` works (checked live).
+  Thinking can't be turned off on Gemini 3. Its model list needs the key, so
+  it has a fixed price list (the 2027 prices of 3.6 and 3.8 Flash, which
+  double on 1 January 2027) and its answers carry no cost. A picture costs
+  about 1,100 input tokens, several times what OpenAI or Anthropic count. The
+  key is taken only once the user says billing is on (`billingConfirm`): on
+  a free key Google trains on what it gets, and its terms allow only paid
+  keys for apps offered in the EEA, Switzerland and the UK. Asked of
+  everyone, with no location check (decided by the user, 27 December).
+  Keys are `AQ.` + 50 characters (newer) or `AIza…`.
+- **Anthropic** has its own request and reply code (`anthropicCompletion` in
+  `router.ts`): headers `x-api-key`, `anthropic-version: 2023-06-01` and
+  `anthropic-dangerous-direct-browser-access: true` (without it a browser
+  call is refused); the system prompt as a top-level `system`; pictures as
+  `{ type: 'image', source: { type: 'base64', media_type, data } }` (the
+  media type must match the bytes: it checks); `max_tokens: 8192`; the effort
+  as `output_config: { effort }`; no `response_format` (refused: "Extra
+  inputs are not permitted"). Its OpenAI-compatible address is not used: it
+  refuses `json_object`, ignores the effort and "is not considered a
+  long-term or production-ready solution". Its answers carry no cost and its
+  model list needs the key: fixed price list. Claude Haiku 5.5 costs ×5
+  above 100K input tokens. `claude-haiku-4-5` refuses the effort setting.
 - **OpenCode Zen** gets `max_tokens: 8192` and the effort as OpenAI sends it.
   Every chat model on its list answers on the OpenAI-style address, Claude
   and Gemini included, whatever format the list says it prefers (checked on
@@ -380,11 +426,10 @@ answer).
   that takes only text can't be offered (Models says so).
 - **Chrome's permission question needs the click.** In `addKey` it must stay
   the first `await` (see the comment there).
-- **Anthropic's format:** the system prompt is a top-level `system`, pictures
-  are `{ type: 'image', source: { type: 'base64', media_type, data } }`, and
-  `max_tokens` should be set. Its `input_tokens` should be read as leaving out
-  cached tokens (check it), while our `prompt_tokens` includes them: add the
-  cache fields. It needs its own request and reply code next to `completion()`.
+- **Start models** (decided by the user, 27 December: the best computer-use
+  score at the lowest cost): `gpt-6-luna` on OpenAI, OpenRouter and OpenCode
+  ($0.10 / $0.50, OpenAI's own list price, no promotion), `claude-haiku-5-5`
+  on Anthropic (the same price), `gemini-3.5-flash-lite` on Google.
 
 **Keep as it is:** own-key traffic goes straight from the browser to the
 provider and never through our server; keys are encrypted and never shown
@@ -404,8 +449,11 @@ through Settings › Keys, checks Models, runs a task only a picture can solve
 and the E2E `real` task, checks where the key went, and compares the runs'
 cost with the provider's own figure: OpenRouter's `GET /api/v1/key`, or
 else the `usage.cost` each answer states, read as it arrives in the
-browser (OpenCode). Add the provider to `REAL` and `REAL_START` in the
-script.
+browser (OpenCode), or, when answers state no cost (Google, Anthropic),
+the tokens each answer reports at the list prices in `REAL.<provider>.listed`
+(their dashboards show spend hours later). Add the provider to `REAL` and
+`REAL_START` in the script; `keyHeader` names the header the key goes in
+when it isn't `authorization`, `billing` ticks the billing box.
 
 ## Commands
 
@@ -540,9 +588,21 @@ check fails.
 
 ## Keys & secrets
 
-- `.env` (gitignored): `OPENAI_API_KEY=...` — dev-only BYOK/testing key,
-  bridged into the dev bundle by `wxt.config.ts`. Never print it, never
-  commit it, never let it into a production bundle. The test keys for the
+- `.env` (gitignored): `OPENAI_API_KEY=...` — dev-only BYOK/testing key.
+  `wxt.config.ts` inlines it into a development build only when
+  `E2E_REAL_KEY=1`, which `scripts/run-e2e.mjs` sets only for the paid `real`
+  scenario (or `all`); every other dev build and every production build has
+  no key. Never print it, never commit it, never let it into a production
+  bundle.
+- **Test browsers keep what they cached.** web-ext's Chrome profiles
+  (`tmp-web-ext-*` in `%TEMP%`) survive a killed browser. They held the dev
+  build (with the key in plain text, in Chrome's cache) and the keys typed in
+  `real:` checks. `scripts/temp-profiles.mjs` removes, at the end of each
+  `run-e2e.mjs` and `prod-check.mjs` run, the profiles that run made and that
+  loaded this extension. A run prints a line only if one stayed locked: then
+  delete it by hand. After a session with real keys, check that none is
+  left. `.output/chrome-mv3-dev` (gitignored) is rebuilt by each E2E run;
+  delete it after a `real` run. The test keys for the
   other own-key providers (work package D) go next to it under these names:
   `OPENROUTER_API_KEY`, `OPENCODE_API_KEY`, `GEMINI_API_KEY`,
   `ANTHROPIC_API_KEY`. Same rules; the release check looks for every

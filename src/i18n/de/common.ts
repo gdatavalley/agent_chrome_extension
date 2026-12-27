@@ -257,6 +257,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
   'error.keyRejected': 'Ihr Anbieter hat diesen Schlüssel abgelehnt. Prüfen Sie, ob Sie ihn vollständig kopiert haben und ob er noch aktiv ist.',
+  'error.billingNotConfirmed': 'Bestätigen Sie zuerst, dass für das Projekt dieses Schlüssels die Abrechnung aktiviert ist.',
   'error.providerStatus': 'Ihr Anbieter antwortete mit Fehler {status}. Versuchen Sie es in ein paar Minuten erneut.',
   'error.modelRefused': 'Der Schlüssel ist gespeichert, aber Ihr Anbieter führt das Modell "{model}" damit nicht aus. Wählen Sie unter Einstellungen › Modelle eines, das Ihr Konto nutzen kann, und testen Sie den Schlüssel dann erneut.',
   'error.keyBalance': 'Ihr Anbieterkonto hat kein Guthaben mehr, oder dieser Schlüssel hat sein Ausgabenlimit erreicht. Laden Sie bei Ihrem Anbieter Guthaben auf oder erhöhen Sie das Limit, und versuchen Sie es dann erneut.',
@@ -269,4 +270,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.accessRefused': 'Der Zugriff auf {site} wurde nicht gewährt.',
   'error.accessMissing': 'Der Zugriff auf {site} ist nicht gewährt. Löschen Sie diesen Schlüssel und fügen Sie ihn erneut hinzu.',
   'keys.tip': 'Verwenden Sie einen Schlüssel nur für diese Erweiterung und legen Sie bei Ihrem Anbieter nach Möglichkeit ein Ausgabenlimit fest. Sie können den Schlüssel jederzeit auf <link>{site}</link> löschen.',
+  'keys.billingTitle': 'Kostenlose Gemini-Schlüssel sind nicht privat',
+  'keys.billingBody': 'Im kostenlosen Kontingent darf Google die Seiten, die der Agent liest, zum Training seiner Modelle nutzen, und Mitarbeitende von Google können sie lesen. Verwenden Sie einen Schlüssel aus einem Projekt mit aktivierter Abrechnung.',
+  'keys.billingConfirm': 'Für das Projekt dieses Schlüssels ist die Abrechnung aktiviert',
 };

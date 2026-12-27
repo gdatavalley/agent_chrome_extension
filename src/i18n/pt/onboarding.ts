@@ -43,9 +43,6 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.key.testing': 'A testar…',
   'onboarding.key.works': 'Funciona',
   'onboarding.key.test': 'Testar',
-  'onboarding.key.billingConfirm': 'Este é um projeto do Google Cloud com faturação ativada',
-  'onboarding.key.geminiTitle': 'As chaves Gemini gratuitas não são privadas',
-  'onboarding.key.geminiBody': 'No nível gratuito da Google, o conteúdo das páginas que o agente lê pode ser usado para treinar os modelos da Google, e pode ser lido por revisores. Use um projeto com faturação ativada.',
   'onboarding.key.storedTitle': 'Onde fica guardada',
   'onboarding.key.storedBody': 'Encriptada neste computador e enviada apenas ao fornecedor que escolheu, nunca a nós. É apagada se a eliminar nas Definições ou remover a extensão.',
 

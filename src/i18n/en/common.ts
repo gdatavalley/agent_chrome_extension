@@ -255,6 +255,7 @@ export const common = {
   // Settings › Keys and onboarding: checking an API key. {detail} is the
   // provider's own message, shown as it is.
   'error.keyRejected': 'Your provider refused this key. Check that you copied all of it and that it’s still active.',
+  'error.billingNotConfirmed': 'Confirm that billing is turned on for this key’s project first.',
   'error.providerStatus': 'Your provider answered with error {status}. Try again in a few minutes.',
   'error.modelRefused': 'The key is saved, but your provider won’t run model "{model}" with it. Choose a model your account can use in Settings › Models, then test the key again.',
   'error.keyBalance': 'Your provider account has no funds left, or this key has reached its spending limit. Add funds or raise the limit with your provider, then try again.',
@@ -267,4 +268,7 @@ export const common = {
   'error.accessRefused': 'Access to {site} was not granted.',
   'error.accessMissing': "Access to {site} isn't granted. Delete this key and add it again.",
   'keys.tip': 'Use a key made just for this extension, and set a spending limit with your provider if you can. You can delete the key at any time at <link>{site}</link>.',
+  'keys.billingTitle': 'Free Gemini keys aren’t private',
+  'keys.billingBody': 'On Google’s free tier, Google may use the pages the agent reads to train its models, and people at Google may read them. Use a key from a project with billing turned on.',
+  'keys.billingConfirm': 'Billing is turned on for this key’s project',
 } as const;
