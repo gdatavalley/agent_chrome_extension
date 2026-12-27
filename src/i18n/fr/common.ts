@@ -113,6 +113,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'log.inUse': '{site} est utilisé par "{task}" en ce moment',
   'log.scheme': 'les adresses {scheme}: ne sont jamais ouvertes',
   'log.notThisAutomation': '{site} ne fait pas partie des sites de cette automatisation',
+  'log.keySite': 'Les clés API sont conservées sur {site}, l’agent ne l’ouvre donc jamais',
   'log.noTyping': 'la saisie est bloquée en lecture seule',
   'log.noSubmit': 'les boutons d’envoi sont bloqués en lecture seule',
   'log.nothingChanged': 'rien n’a changé sur la page',
@@ -133,6 +134,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
 
   // Why a run stopped, written by code.
   'stop.excluded': 'Les pages de ce site ne sont jamais envoyées à un modèle, l’exécution s’est donc arrêtée.',
+  'stop.keySite': 'L’onglet est passé sur {site}, où sont conservées les clés API. L’agent n’y travaille jamais, l’exécution s’est donc arrêtée.',
+  'stop.browserPage': 'L’onglet est passé sur une page du navigateur ou d’une extension. L’agent n’y travaille jamais, l’exécution s’est donc arrêtée.',
   'stop.stepLimit': 'Arrêtée après {n} étapes',
   'stop.creditCap': 'Plafond de crédits par exécution atteint.',
   'stop.atGate': 'Arrêtée à une étape qui demandait votre approbation.',
@@ -228,6 +231,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.noTabRun': 'Impossible d’ouvrir un onglet pour l’exécution',
   'error.startFailed': 'L’exécution n’a pas pu démarrer : {detail}',
   'error.interrupted': 'Chrome a été fermé, ou l’extension mise à jour, avant la fin de l’exécution.',
+  'error.keySite': 'Les clés API sont conservées sur {site}, l’agent ne peut donc pas y travailler.',
+  'error.unexpected': 'Un problème est survenu, l’exécution s’est donc arrêtée. Réessayez.',
   'error.noTabConversation': 'Impossible d’ouvrir un onglet pour la conversation',
   'error.emptyInstruction': 'Dites d’abord à l’agent quoi faire.',
   'error.typeFirst': 'Saisissez d’abord une instruction.',
@@ -254,4 +259,5 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.call.unreadableOwn': 'La réponse du modèle n’a pas pu être lue. Réessayez, ou choisissez un autre modèle dans Paramètres › Modèles.',
   'error.accessRefused': 'L’accès à {site} n’a pas été accordé.',
   'error.accessMissing': 'L’accès à {site} n’est pas accordé. Supprimez cette clé et ajoutez-la à nouveau.',
+  'keys.tip': 'Utilisez une clé créée uniquement pour cette extension et, si possible, fixez une limite de dépenses chez votre fournisseur. Vous pouvez supprimer la clé à tout moment sur <link>{site}</link>.',
 };

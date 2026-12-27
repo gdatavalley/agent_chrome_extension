@@ -55,14 +55,15 @@ src/
                         start model; keyInUse), models.ts (one model choice per provider, its
                         prices; credits always DEFAULT_MODEL), router.ts (calls, retries, what a
                         failed call means), resolve.ts (llm.mode → provider), entitlement.ts
-                        (account: session, run starts, checkout), paused.ts (why a run waits,
-                        the four key problems), prompts.ts, redact.ts, schemas.ts (zod),
-                        providers/mock.ts
+                        (account: run starts, checkout), session.ts (the sign-in tokens,
+                        encrypted), paused.ts (why a run waits, the four key problems),
+                        prompts.ts, redact.ts (page text, and API keys in anything stored or
+                        sent), schemas.ts (zod), providers/mock.ts
   memory/               db.ts (Dexie: runs, steps, gates, tasks, pageMemory, audit,
                         keys, settings, meter, datasets, rows, media), fingerprint.ts,
                         paths.ts (remembered path ↔ automation)
   shared/               types.ts, messages.ts (the command contract), meter.ts, crypto.ts,
-                        origins.ts (site allowlist matching), concurrency.ts (3-run cap, site
+                        origins.ts (site allowlist matching, KEY_SITES, offLimits), concurrency.ts (3-run cap, site
                         locks, refusal text), run-stats.ts (outcome/cost/model labels, history summary),
                         schedule.ts (day presets, labels, the next time due), build.ts (dev vs production
                         defaults: billing mode, server address)
@@ -80,7 +81,7 @@ src/
                         Ledger.tsx (the one step list), segments.ts (fold by instruction),
                         panel.ts (open/watch the side panel from a click), ColumnPicker.tsx,
                         DataTable.tsx (table + exports), InfoButton.tsx, Purchase.tsx (sign-in
-                        and buy buttons)
+                        and buy buttons), KeyTip.tsx (the advice under every key box)
 backend/                SEPARATE PACKAGE — hono app (hosted tier, spec §8)
   src/                  app.ts (routes), auth.ts (JWT + refresh), store.ts (Store interface +
                         MemoryStore, millicredits), firestore-store.ts (production store),
@@ -111,7 +112,7 @@ when you make another one.
 
 | Spec | Code |
 |---|---|
-| §6.2 file tree (`src/background/index.ts`, `src/offscreen/loop.ts`, `src/content/`, `llm/meter.ts`, `memory/store.ts`) | WXT layout above (§6.3). The loop is `src/agent/loop.ts`, hosted by `entrypoints/offscreen/main.ts`; entitlement is in `src/llm/`, the meter in `src/shared/`, Dexie in `memory/db.ts`. OpenAI and hosted providers live in `router.ts`; `providers/` holds only the mock. |
+| §6.2 file tree (`src/background/index.ts`, `src/offscreen/loop.ts`, `src/content/`, `llm/meter.ts`, `memory/store.ts`) | WXT layout above (§6.3). The loop is `src/agent/loop.ts`, hosted by `entrypoints/offscreen/main.ts`; entitlement is in `src/llm/`, the meter in `src/shared/`, Dexie in `memory/db.ts`. The own-key providers are one table, `llm/providers/index.ts`; the calls, for own keys and credits, are made in `router.ts`; `providers/mock.ts` is the dev mock. |
 | §2.3 verification via content scripts | `Runtime.evaluate` probes through the same SW CDP proxy (`verify.ts`). There are no content scripts. |
 | Two billing tiers (§8.1) | Three: `llm.mode` is `mock` \| `byok` \| `hosted`. `mock` exists only in dev builds (`import.meta.env.DEV`); production builds don't contain the mock, and a stored `mock` reads as the default (`effectiveMode()`, `src/shared/build.ts`). Default: `mock` in dev, `hosted` in production. The first verified key switches to `byok` unless the user is signed in and has credits left. |
 | Cloudflare Workers + Supabase (§8) | **Google Cloud**: Cloud Run (`europe-west1`), Firestore, Firebase Authentication (email link or Google), Firebase Hosting for the sign-in and payment pages, Secret Manager. The backend stays one hono app behind the `Store` interface. Live in test mode (PROGRESS.md, work package A). |
@@ -125,7 +126,7 @@ when you make another one.
 | "Task" (UI spec, throughout) | **Automation** in all UI copy; toolbar title "Open General and Automations". The code keeps `Task`, `db.tasks`, `taskId` and `tasks.html`, so no stored data was converted. |
 | Placeholders are real examples, never restatements of the label (UI spec §11, Inputs) | The two main instruction boxes say what to write instead of showing an example: Compose has "Describe what the automation should do. It repeats this every time it runs." and General has "Tell the agent what you need done". All other inputs keep example placeholders (`https://`, `sk-…`). |
 | Compose is the only free-text input; the side panel is a viewer (UI spec) | **General conversations** (`Run.kind: 'general'`). Started from the box at the top of the Tasks tab and continued from a text box in the side panel. Each message is an `instruction` step row that the loop picks up before its next model call, so the user can change course mid-run. |
-| Every run has a task with sites, a step cap and a credit cap | A conversation has no task (`taskId: ''`; `general.ts` builds a stand-in). Sites: a snapshot of every approved site (`approvedOrigins()` over `permissions.getAll()`, minus the provider and Worker hosts), refreshed on each new instruction. No step limit (`maxSteps: 0`). The Guardrails credit cap applies per instruction. Read only is off by default. Confirm gates and read-only enforcement are unchanged. |
+| Every run has a task with sites, a step cap and a credit cap | A conversation has no task (`taskId: ''`; `general.ts` builds a stand-in). Sites: a snapshot of every approved site (`approvedOrigins()` over `permissions.getAll()`, minus the key sites and our server), refreshed on each new instruction. No step limit (`maxSteps: 0`). The Guardrails credit cap applies per instruction. Read only is off by default. Confirm gates and read-only enforcement are unchanged. |
 | Run states (§3) | New `paused:input`: the agent asked a question with the new `ask` action (`{action:'ask', question, options?}`). It holds no slot and no site lock, and the debugger is detached until the answer. Automations treat `ask` as stuck. New `paused:licence`: own key, free run used, no licence. `paused:credits`, `paused:licence` and `paused:auth` (sign-in, or a key problem when `run.error` starts with `key:`) are set from `PausedError.kind` in one place, `src/llm/paused.ts`. New step kinds: `instruction` ("you" rows) and `question`. |
 | Concurrency locks a run's sites (§3.4) | A conversation locks only the site it is on now (`Run.activeOrigin`); waiting or finished conversations lock nothing. An automation can't start on a site a conversation is using, and a conversation can't navigate onto a site a live automation holds. Rules in `src/shared/concurrency.ts`. |
 | Leaving the allowed sites (§5) | An automation's navigate to a site off its list is a Blocked failure row. A conversation that navigates, or is taken by a click, to an unapproved site parks on the Blocked screen (state `queued`, `error: no-access:<pattern>`) before acting there. |
@@ -133,7 +134,7 @@ when you make another one.
 | Per-run full ledger in Settings (earlier departure) | Each automation has a history page (`tasks.html#automation/<id>`): setup, remembered path with Forget, four summary figures, a filterable runs table including missed scheduled runs (from `schedule:missed` audit rows), and the selected run's details beside its steps. Settings › Runs links there; a General row opens the conversation in the side panel. |
 | Prompt (§7.5) | Conversations use `GENERAL_SYSTEM_PROMPT` and a "Latest instruction" task line; earlier instructions and their results go into the history message, so the cache order holds. Automation prompts are byte-identical to before. |
 | Run records (§4) | Each run also stores `kind`, `tokens`, `costUsd`, `model`, `effort`, `billing`, `outcome`, `files`, `sitesVisited`, a `guardrails` snapshot, `activeOrigin` and `lastActivityAt`, for every billing mode. Dexie schema v2 indexes `runs.kind`. |
-| Never store page text (§8.4, rule 6) | **Collect data**, a toggle per automation and, in General, for whatever is sent while it's on. When on, the rows the user picked (text, links, 160 px JPEG previews of images and video stills) are stored in Dexie `datasets`, `rows` and `media` (schema v3) on this device only, never sent to the backend or analytics. They are stored unredacted: `redactText`'s long-number rule would break post links and repeat keys, and §5.2 redaction is for what leaves the machine (the label call's samples are redacted). Deleting the automation or conversation, "Delete collected data" on the Data tab, or Delete account removes them. With the toggle off nothing is stored. |
+| Never store page text (§8.4, rule 6) | **Collect data**, a toggle per automation and, in General, for whatever is sent while it's on. When on, the rows the user picked (text, links, 160 px JPEG previews of images and video stills) are stored in Dexie `datasets`, `rows` and `media` (schema v3) on this device only, never sent to the backend or analytics. They are stored without `redactText`'s number rules, which would break post links and repeat keys (§5.2 redaction is for what leaves the machine; the label call's samples are redacted). API keys are always removed (`redactKeys`, work package E). Deleting the automation or conversation, "Delete collected data" on the Data tab, or Delete account removes them. With the toggle off nothing is stored. |
 | The model picks from a numbered menu (§2.4, rule 4) | Still true for collecting: code builds every selector. `detect` numbers the fields of repeating items (`f1…f15`); a separate **label call** (`CallArgs.label`, `buildLabelMessages`) gets up to 3 redacted samples per field and returns `{action:'label', list, fields:[{field,name,keep}], key}`. New agent action `{action:'collect'}` ("the items are on this page"), offered only in the collect prompt variants. The `Recipe` replays with 0 model calls; if a health check fails, one repair label call maps the confirmed columns to fields, and a second failure sets Needs attention. |
 | Compose saves in one step | With Collect data on, Save waits for a **setup run**: "OK, find the columns" saves a draft (`Task.draft`), opens the panel and starts a run with `setup: true`. It pauses in `paused:input` on a new `columns` step (the column picker); Confirm builds the recipe and collects, and only then can Compose save. Cancel deletes the draft, its run and its data. Drafts are hidden from the list and the scheduler; startup removes drafts older than a day. |
 | Generic tasks, no site templates | Collect data is generic too. A reminder (never a block) appears when it targets a site whose terms forbid automated collection: LinkedIn, Facebook, Instagram, X/Twitter (`src/collect/restricted.ts`). |
@@ -144,6 +145,7 @@ when you make another one.
 | `--alarm` red for gates and destructive actions (UI spec §2.1) | **No red anywhere.** The gate keeps its inversion, ⚠ and wording, with a `--paper` rule; delete buttons are plain ink with the same confirmations; the toolbar badge is navy (running) or blue (waiting). |
 | IBM Plex Sans / Plex Mono (UI spec §2.2) | A **font choice**: Space Grotesk + Space Mono (default, the closest free match to the Approach family), Bricolage Grotesque, IBM Plex, Atkinson Hyperlegible. Fontsource, latin and latin-ext only; `[data-font]` swaps `--font-ui`/`--font-data`, and Chrome downloads only the font in use. |
 | Use `chrome.i18n` for strings (general spec) | **Own dictionaries** (`src/i18n/`) in en, it, fr, es, de and pt-PT, because `chrome.i18n` follows Chrome's language and can't switch inside the extension. `chrome.i18n` is used only for the manifest (`public/_locales`). The language follows Chrome until the user picks one. Text written by the agent's code is stored as a `Msg` (key + params) next to its English, so it shows in the reader's language; the model's history stays English. The model's instructions stay English and add one line asking for answers in the user's language, so prompt caching is shared. CSV exports use `;` outside English, as Excel expects there. Runs recorded before this change stay in English. |
+| Access token in memory only, refresh token encrypted (§8.1b) | **Both encrypted** with `shared/crypto.ts`, in one setting (`entitlement.session`, `llm/session.ts`). The offscreen document and the pages each need the access token, and a service-worker restart would lose one kept in memory. |
 | Manifest permissions (§6.3) | `scripting` removed: nothing used it. The collect page script runs through `Runtime.evaluate` in an isolated world (`Page.createIsolatedWorld`) over the existing CDP proxy, so page scripts can't tamper with it. |
 
 ## The customer side: live in test mode
@@ -180,9 +182,6 @@ the launch list are in **PROGRESS.md › Work package A**.
 
 ## Known gaps against the spec — decide, then fix or move to the table above
 
-- **Entitlement tokens are plain Dexie settings.** §8.1b says access token in
-  memory only, refresh token encrypted via `shared/crypto.ts`; today both are
-  unencrypted `entitlement.*` rows in `settings`.
 - **Two per-automation guardrails are stored but not enforced.**
   `allowNewTabs` and `allowIframes` are saved and snapshotted on each run;
   nothing acts on them. `allowOffOrigin` is enforced.
@@ -266,8 +265,25 @@ the launch list are in **PROGRESS.md › Work package A**.
 14. **The user's API key goes only into the header of the call to its own
     provider.** Never into a prompt, a `Msg`, a step, a run, an error, a log, a
     page or our server, and never shown again after it is saved. Decrypt it
-    only where the call is made. The checks and the known gaps are in
-    PROGRESS.md, work package E.
+    only where the call is made. Built in work package E (PROGRESS.md):
+    - **Key sites** (`KEY_SITES`, `offLimits()` in `shared/origins.ts`): the
+      addresses that receive keys and the consoles that make them. No run may
+      use them: an automation can't be saved or started on one, a navigate to
+      one is refused, and every page the run perceives is checked in
+      `perceiveSettled()` before anything from it is used, then again right
+      before each action. The browser's and extensions' own pages
+      (`chrome-extension:`, `chrome:`, `file:`…) stop the run the same way.
+    - **`redactKeys()`** (`llm/redact.ts`) takes every key format out of: each
+      prompt (`buildMessages`, `buildLabelMessages`), the model's answer
+      (`router.ts`, so a key is never typed or opened), step rows, gates,
+      errors (`fail()`, the offscreen host), remembered paths, collected rows,
+      instructions and automation descriptions. The router also removes the
+      key in use from every request body by value, whatever its format.
+    - **Sign-in tokens** are encrypted like keys (`llm/session.ts`).
+    - What can't be filtered: a picture of the page (the tier-3 screenshot).
+    Tests: `tests/redact.test.ts`, `origins.test.ts`, `providers.test.ts`,
+    `entitlement.test.ts`; the backend's "sends our own key to the provider
+    only"; and `node scripts/prod-check.mjs secrets` on the production build.
 
 ## Adding an own-key provider
 
@@ -280,10 +296,10 @@ protection in **work package E**. Room for several providers was made on
 **One table.** Each provider is one entry in `PROVIDERS`
 (`src/llm/providers/index.ts`): id, name, host permission (`origin`), the one
 address its key goes to (`url`), `headers(key)`, request fields only that
-address takes (`body`), key placeholder, start model, suggested models and a
-price list. To add one: add its id to `ProviderId` in `src/shared/types.ts`
-(tsc then insists on the table entry), add the entry, and everything below
-reads from it.
+address takes (`body`), key placeholder, the page where keys are made
+(`keyPage`), start model, suggested models and a price list. To add one: add
+its id to `ProviderId` in `src/shared/types.ts` (tsc then insists on the table
+entry), add the entry, and everything below reads from it.
 
 | Where | What reads the table |
 |---|---|
@@ -293,7 +309,8 @@ reads from it.
 | `src/llm/resolve.ts` | byok: `keyInUse()` → that record's provider and model |
 | `entrypoints/background.ts` | `addKey` (asks for `spec.origin`, makes the new key the one in use), `testKey`, `deleteKey` (a provider's last key gives its host permission back) |
 | `entrypoints/onboarding/App.tsx`, `options/App.tsx` | Provider select from `PROVIDER_IDS`; Keys rows by provider name with "in use" / "Use this key"; Models shows the provider, suggestions and prices or "not known" |
-| `src/shared/origins.ts` | `PROVIDER_HOSTS`: still a hand-kept list; add every new host and the site where its keys are made (work package E) |
+| `src/shared/origins.ts` | `KEY_SITES`, a hand-kept list: add the provider's API host and the site of its `keyPage`. `tests/origins.test.ts` fails if either is missing |
+| `src/ui/KeyTip.tsx` | The tip beside every key field links to `keyPage`, where the user makes, limits and deletes keys |
 
 The manifest needs no change: `https://*/*` is already optional, and each
 provider's host is asked for when its key is added.
@@ -330,7 +347,10 @@ panel has one text per key problem (`KEY_NOTICES` in `sidepanel/App.tsx`).
 **Keep as it is:** own-key traffic goes straight from the browser to the
 provider and never through our server; keys are encrypted and never shown
 again; the free run and the licence (`claimRunStart('byok')`) don't depend on
-the provider; page text is redacted first (rule 6).
+the provider; page text is redacted first (rule 6), keys included (rule 14).
+If the provider's keys have a format `redactKeys()` doesn't know, add it there
+and to `KEY_FORMATS` in `scripts/release-check.mjs`, with a made-up example in
+`tests/fake-keys.ts`.
 
 **Tests:** `tests/providers.test.ts` runs every entry of the table through a
 stubbed `fetch` (the key only in the header of a call to its own address),
@@ -345,9 +365,11 @@ npm run build            # production build → .output/chrome-mv3 (no mock; set
 npm run release:check    # what that build contains: no dev code, keys, extra permissions
 npm run zip              # build + zip + release check --release (store-only items too)
 npm run compile          # tsc --noEmit (must stay clean)
-npm test                 # 430 unit tests: tests/ + backend/src/*.test.ts (vitest; skips 30 Firestore ones)
-node scripts/prod-check.mjs provider-name,copy,keys   # after npm run build: the production build in
-                                  # Chrome (fresh profile, through its pages and database; no model call)
+npm test                 # 443 unit tests: tests/ + backend/src/*.test.ts (vitest; skips 30 Firestore ones)
+node scripts/prod-check.mjs       # after npm run build (with WXT_WORKER_URL): the production build in
+                                  # Chrome, fresh profile, through its pages and database. Checks:
+                                  # provider-name, copy, keys, secrets (any comma-separated subset).
+                                  # No model call: `secrets` plays the provider and our server itself
 node scripts/run-e2e.mjs all      # 14 scenarios on real Chrome, incl. the paid `real` (see below)
 node scripts/run-e2e.mjs default,replay,general   # any comma-separated subset
 node scripts/run-e2e.mjs real     # live OpenAI run (needs .env key; spends on it, ~$0.001)
@@ -443,6 +465,21 @@ check fails.
   calls `webExt.cmd.run` as WXT does). CDP's `/json/new?<url>` cuts a `#route`
   off as its own fragment: open the tab, then `Page.navigate`. Exceptions with
   no URL come from code the checker evaluated, not from the extension.
+- **A script can't click Chrome's permission dialog.** `prod-check.mjs
+  secrets` therefore runs a copy of the production build whose manifest grants
+  the test site and `api.openai.com`; the code is the same. To see every
+  request and console line of the service worker and the offscreen document,
+  it connects to the browser target with `Target.setAutoAttach` (flatten,
+  `waitForDebuggerOnStart`) and enables `Fetch`, `Runtime` and `Log` on each
+  session; `Fetch.fulfillRequest` plays the provider and our server. The
+  offscreen document attaches as type `other` with no address and becomes
+  `background_page …/offscreen.html` later: follow it with
+  `Target.setDiscoverTargets`. A `Runtime.evaluate` with `userGesture: true`
+  counts as a click, so `keys:add` can ask for its permission.
+- **The E2E `replay` and `gate` scenarios failed twice in full runs on
+  27 December and passed on the next three** (the mock found no "Delete"
+  button; no remembered path was saved). Not explained yet; rerun before
+  looking for a cause in the code.
 - **Windows PowerShell 5.1 corrupts UTF-8 files** it rewrites with
   `Get-Content`/`Set-Content` ("·" becomes "Â·", and it adds a BOM). Edit
   source files with an editor or Node, never with those.
@@ -459,10 +496,17 @@ check fails.
   commit it, never let it into a production bundle. The test keys for the
   other own-key providers (work package D) go next to it under these names:
   `OPENROUTER_API_KEY`, `OPENCODE_API_KEY`, `GEMINI_API_KEY`,
-  `ANTHROPIC_API_KEY`. Same rules, and the release check must look for each of
-  them by value. To check a key without seeing it, print only facts about it
-  (length, prefix shape) and the status of a free call such as
-  `GET /v1/models`.
+  `ANTHROPIC_API_KEY`. Same rules; the release check looks for every
+  `*KEY=` value of `.env` in the build, and for the key formats. To check a
+  key without seeing it, print only facts about it (length, prefix shape) and
+  the status of a free call such as `GET /v1/models`. Tests use made-up keys
+  put together at run time (`tests/fake-keys.ts`), never a literal one.
+- The sign-in session (two tokens that reach the user's credits) is stored
+  encrypted in setting `entitlement.session`; `entitlement.signedIn` only says
+  whether there is one. Versions before work package E kept the tokens in
+  `entitlement.accessToken` / `refreshToken` in the clear: they are still
+  read, and `sealOldSession()` encrypts them when the extension updates or
+  Chrome starts (`llm/session.ts`). Reading never writes.
 - Settings that hold own-key choices (Dexie `settings`): `llm.mode`,
   `llm.keyId` (the key in use; unset = the newest), `model.<provider>`
   (`{ model, reasoningEffort }`), `model.hosted` (credits pricing). The old

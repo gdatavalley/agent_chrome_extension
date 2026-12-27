@@ -7,6 +7,8 @@ import { taskForGeneral } from '../../src/agent/general';
 import { claimRunStart, refreshEntitlementSnapshot } from '../../src/llm/entitlement';
 import { PausedError, pausedAs } from '../../src/llm/paused';
 import { resolveLlm } from '../../src/llm/resolve';
+import { redactKeys, redactMsgKeys } from '../../src/llm/redact';
+import { msg } from '../../src/i18n/core';
 import { UserError, type SwEvent } from '../../src/shared/messages';
 import type { BillingTier, Run } from '../../src/shared/types';
 
@@ -106,11 +108,13 @@ async function runLoop(runId: string, resume: boolean): Promise<void> {
     // A Stop that landed in the meantime stands.
     const now = await db.runs.get(runId);
     if (now && readyToRun(now)) {
+      // Stored and shown: a key in an error is never kept, and an error the
+      // code didn't expect reads as a plain sentence, not a program's message.
       await db.runs.update(runId, err instanceof PausedError
         ? pausedAs(err)
         : err instanceof UserError
-          ? { state: 'stopped:cap', error: err.message, errorMsg: err.msg, endedAt: Date.now() }
-          : { state: 'stopped:cap', error: String(err), endedAt: Date.now() });
+          ? { state: 'stopped:cap', error: redactKeys(err.message), errorMsg: redactMsgKeys(err.msg), endedAt: Date.now() }
+          : { state: 'stopped:cap', error: redactKeys(String(err)), errorMsg: msg('error.unexpected'), endedAt: Date.now() });
     }
   } finally {
     loops.delete(runId);

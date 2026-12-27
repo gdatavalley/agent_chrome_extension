@@ -23,6 +23,9 @@ export interface ProviderSpec {
   // Request fields only this provider's address takes.
   body?: Record<string, unknown>;
   keyPlaceholder: string;
+  // Where the user makes, limits and deletes keys. Shown beside the key
+  // field; the agent may never open it (KEY_SITES in shared/origins.ts).
+  keyPage: string;
   startModel: string;
   // Offered in Settings › Models, in this order. Any other id can be typed.
   suggested: string[];
@@ -80,6 +83,7 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
       prompt_cache_options: { mode: 'explicit' },
     },
     keyPlaceholder: 'sk-…',
+    keyPage: 'https://platform.openai.com/api-keys',
     startModel: 'gpt-5.6-luna',
     suggested: [
       'gpt-5.6-luna', 'gpt-6-luna', 'gpt-5.4-nano', 'gpt-5.4-mini', 'gpt-6.1-terra',

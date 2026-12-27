@@ -9,9 +9,15 @@ vi.mock('../src/memory/db', () => ({
   getSetting: async (key: string, fallback: unknown) => (settings.has(key) ? settings.get(key) : fallback),
   setSetting: async (key: string, value: unknown) => { settings.set(key, value); },
 }));
+// Stands in for Web Crypto: reversible, and never the text it was given.
+vi.mock('../src/shared/crypto', () => ({
+  encryptText: async (text: string) => ({ ciphertext: [...new TextEncoder().encode(text)].map((b) => b ^ 0x5a), iv: [7] }),
+  decryptText: async (ciphertext: number[]) => new TextDecoder().decode(new Uint8Array(ciphertext.map((b) => b ^ 0x5a))),
+}));
 
 import { claimRunStart, ensureAccessToken, isSignedIn, pollSignIn, refreshEntitlementSnapshot, UnreachableError } from '../src/llm/entitlement';
 import { pausedAs, PausedError } from '../src/llm/paused';
+import { readSession, sealOldSession } from '../src/llm/session';
 import { hostedProvider, ownKeyProvider, type CallArgs } from '../src/llm/router';
 import { PROVIDERS } from '../src/llm/providers';
 import { buysInDollars, parseOffers, priceLabel, DEFAULT_OFFERS } from '../src/shared/offers';
@@ -61,7 +67,32 @@ describe('the session', () => {
     server(({ body }) => ((body as { refresh_token: string }).refresh_token === 'refresh-0' ? json(pair(1)) : json({}, 401)));
     expect(await Promise.all([ensureAccessToken(), ensureAccessToken(), ensureAccessToken()])).toEqual(['access-1', 'access-1', 'access-1']);
     expect(calls).toHaveLength(1);
-    expect(settings.get('entitlement.refreshToken')).toBe('refresh-1');
+    expect(await readSession()).toEqual({ access: 'access-1', refresh: 'refresh-1' });
+  });
+
+  it('keeps the tokens encrypted, and takes over the ones an earlier version left', async () => {
+    // Signed in on an earlier version: the tokens are in the clear until the
+    // update encrypts them, and work all the while.
+    expect(await isSignedIn()).toBe(true);
+    expect(await ensureAccessToken()).toBe('access-0');
+    await sealOldSession();
+    expect(settings.get('entitlement.refreshToken')).toBeNull();
+    expect(settings.get('entitlement.accessToken')).toBeNull();
+    expect(settings.get('entitlement.signedIn')).toBe(true);
+    expect(await readSession()).toEqual({ access: 'access-0', refresh: 'refresh-0' });
+
+    settings.set('entitlement.expiresAt', 0);
+    server(() => json(pair(1)));
+    await ensureAccessToken();
+    const stored = JSON.stringify([...settings.values()]);
+    for (const token of ['access-0', 'refresh-0', 'access-1', 'refresh-1']) expect(stored).not.toContain(token);
+    expect(await readSession()).toEqual({ access: 'access-1', refresh: 'refresh-1' });
+
+    // Unreadable on this computer (the encryption key is gone): signed out.
+    settings.set('entitlement.session', { ciphertext: [1, 2, 3], iv: [7] });
+    expect(await readSession()).toBeNull();
+    server(() => json({}, 401));
+    expect(await kind(ensureAccessToken())).toBe('auth');
   });
 
   it('signs out only when the server refuses the refresh token', async () => {

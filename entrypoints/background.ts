@@ -5,10 +5,12 @@ import { encryptText, decryptText } from '../src/shared/crypto';
 import { isTerminal } from '../src/shared/types';
 import { effectiveMode } from '../src/shared/build';
 import type { KeyRecord, ProviderId, Task, TaskCollect } from '../src/shared/types';
-import { displayOrigin } from '../src/shared/origins';
+import { displayOrigin, firstKeySite, taskOrigins } from '../src/shared/origins';
 import { isProviderId, PROVIDERS, type ProviderSpec } from '../src/llm/providers';
 import { getModelChoice } from '../src/llm/models';
 import { chooseKey } from '../src/llm/resolve';
+import { hasSession, sealOldSession } from '../src/llm/session';
+import { redactKeys } from '../src/llm/redact';
 import { CallFailed, ownKeyProblem, pingProvider } from '../src/llm/router';
 import { automationDatasetId, clearDataset, deleteDatasets } from '../src/collect/store';
 import { DEFAULT_COLLECT_LIMITS } from '../src/collect/dedupe';
@@ -62,10 +64,12 @@ export default defineBackground(() => {
     }
     void cleanupDrafts();
     void refreshBadge();
+    void sealOldSession();
   });
 
   chrome.runtime.onStartup.addListener(() => {
     void (async () => {
+      await sealOldSession();
       await cleanupDrafts();
       await refreshBadge();
     })();
@@ -221,10 +225,19 @@ async function checked<T extends { error?: string; errorMsg?: Msg }>(p: Promise<
   return out;
 }
 
+// The pages where API keys are kept are never an automation's site, and a
+// key pasted into its description is never stored.
+function checkedTask(task: Task): Task {
+  const site = firstKeySite(taskOrigins(task));
+  if (site) throw new UserError(msg('error.keySite', { site }));
+  return { ...task, title: redactKeys(task.title) };
+}
+
 // Saving from Compose. The setup run owns the recipe — it wrote it when the
 // columns were confirmed — so keep it rather than whatever Compose had loaded.
 // Collect data can only be saved on once its columns are confirmed.
-async function saveTask(task: Task): Promise<null> {
+async function saveTask(input: Task): Promise<null> {
+  const task = checkedTask(input);
   const existing = await db.tasks.get(task.id);
   const was = existing?.collect;
   let collect: TaskCollect | undefined = task.collect;
@@ -272,7 +285,8 @@ function clampMaxNew(n: number | undefined): number | undefined {
 // Compose's "OK, find the columns". A new automation becomes a draft; a saved
 // one is updated in place (its setup run needs the site and wording the user
 // has now — Cancel in Edit doesn't undo that).
-async function saveDraft(task: Task): Promise<{ taskId: string }> {
+async function saveDraft(input: Task): Promise<{ taskId: string }> {
+  const task = checkedTask(input);
   const existing = await db.tasks.get(task.id);
   const collect: TaskCollect = {
     ...(existing?.collect ?? {}),
@@ -425,7 +439,7 @@ async function addKey(
   // Adopt BYOK on the first key unless the user has credits to run on, so
   // this never overrides a hosted sign-in that works.
   const current = effectiveMode(await getSetting<string | null>('llm.mode', null));
-  const hasCredits = !!(await getSetting<string | null>('entitlement.refreshToken', null))
+  const hasCredits = (await hasSession())
     && (await getSetting<number | null>('entitlement.creditsRemaining', null) ?? 1) > 0;
   if (current === 'mock' || (current === 'hosted' && !hasCredits)) {
     await setSetting('llm.mode', 'byok');

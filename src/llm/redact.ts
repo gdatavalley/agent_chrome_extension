@@ -2,6 +2,55 @@
 // Runs on every page-state payload before it leaves the machine. Password
 // fields are excluded earlier, at perception time — this layer catches
 // sensitive values in ordinary page text.
+import type { Msg, Params } from '../i18n/core';
+
+// API keys in the formats the providers use (work package E). A page can show
+// one, an error can repeat one: neither may reach a model, a step, a run or a
+// table. Tight on purpose: "sk-" followed by a hyphenated slug ("sk-learning-
+// path-2024") is a link, not a key, so the generic forms need a long run of
+// letters and digits with no hyphen.
+const KEY_PATTERNS: RegExp[] = [
+  /\bsk-or-v1-[0-9a-f]{32,}/gi, // OpenRouter
+  /\bsk-ant-[A-Za-z0-9_-]{20,}/g, // Anthropic
+  /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}/g, // OpenAI project, service and admin keys
+  /\bsk-[A-Za-z0-9]{32,}/g, // older OpenAI keys, and others in the same form
+  /\bAIza[0-9A-Za-z_-]{35}/g, // Google
+];
+
+// Keys only: for what is stored on this computer (steps, errors, collected
+// rows), where the number rules below would spoil links and ids.
+export function redactKeys(input: string, extra: readonly string[] = []): string {
+  let out = input;
+  for (const re of KEY_PATTERNS) out = out.replace(re, '[key]');
+  // A key in a format the patterns miss, given by value.
+  for (const value of extra) {
+    if (value.length >= 8) out = out.split(value).join('[key]');
+  }
+  return out;
+}
+
+// Every string in a parsed answer (the model's action), at any depth.
+export function redactKeysDeep<T>(value: T): T {
+  if (typeof value === 'string') return redactKeys(value) as T;
+  if (Array.isArray(value)) return value.map((v) => redactKeysDeep(v)) as T;
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = redactKeysDeep(v);
+    return out as T;
+  }
+  return value;
+}
+
+// The same, on a stored sentence's parameters (a step can quote a page).
+export function redactMsgKeys<M extends Msg | undefined>(m: M): M {
+  if (!m?.params) return m;
+  const params: Params = {};
+  for (const [name, value] of Object.entries(m.params)) {
+    params[name] = typeof value === 'string' ? redactKeys(value)
+      : typeof value === 'number' ? value : redactMsgKeys(value);
+  }
+  return { ...m, params };
+}
 
 const PATTERNS: Array<{ name: string; re: RegExp; replacement: string }> = [
   // IBAN first — its digit groups otherwise match the card/number patterns.
@@ -31,7 +80,8 @@ function luhn(digits: string): boolean {
 }
 
 export function redactText(input: string, extraPatterns: RegExp[] = []): string {
-  let out = input;
+  // Keys first: a key's digits would otherwise be cut up by the number rules.
+  let out = redactKeys(input);
   // Patterns apply in array order — IBAN before card before long-digits,
   // or the digit groups inside an IBAN get eaten by the generic patterns.
   for (const p of PATTERNS) {

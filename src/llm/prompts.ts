@@ -10,7 +10,7 @@
 // its actions from page content but never its goal.
 import type { AgentAction } from './schemas';
 import type { Candidate } from '../shared/types';
-import { redactText } from './redact';
+import { redactKeys, redactText } from './redact';
 
 export const SYSTEM_PROMPT = `You drive a web browser one step at a time for a user who is watching every step.
 
@@ -101,17 +101,20 @@ export function buildMessages(input: PromptInput): Array<Record<string, unknown>
     'Reply with one JSON action.',
   ].filter(Boolean).join('\n');
 
+  // The last filter before a model: no text part carries a key, whatever put
+  // it there (the instruction, the history, the page). The picture can't be
+  // filtered this way (PROGRESS.md, privacy check).
   const userContent: unknown = input.screenshotBase64
     ? [
-        { type: 'text', text: pageState },
+        { type: 'text', text: redactKeys(pageState) },
         { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${input.screenshotBase64}` } },
       ]
-    : pageState;
+    : redactKeys(pageState);
 
   return [
     { role: 'system', content: systemPromptFor(input) },
-    { role: 'user', content: task },
-    { role: 'user', content: history },
+    { role: 'user', content: redactKeys(task) },
+    { role: 'user', content: redactKeys(history) },
     { role: 'user', content: userContent },
   ];
 }
@@ -176,8 +179,8 @@ export function buildLabelMessages(input: LabelInput): Array<Record<string, unkn
   ].join('\n');
   return [
     { role: 'system', content: LABEL_SYSTEM_PROMPT },
-    { role: 'user', content: asks.join('\n') },
-    { role: 'user', content: data },
+    { role: 'user', content: redactKeys(asks.join('\n')) },
+    { role: 'user', content: redactKeys(data) },
   ];
 }
 

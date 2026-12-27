@@ -12,6 +12,7 @@ import { db } from '../memory/db';
 import { endInterruptedRuns, startRun, notify, refreshBadge } from './run-controller';
 import { inEnglish, msg, plural, type Msg } from '../i18n/core';
 import { fail } from '../shared/messages';
+import { redactKeys } from '../llm/redact';
 import { isWaitingOnUser } from '../shared/run-stats';
 import { nextOccurrence } from '../shared/schedule';
 import { isTerminal, type Task } from '../shared/types';
@@ -116,7 +117,7 @@ async function start(task: Task, dueAt: number): Promise<void> {
   // Forced read-only (§5.5) for this run only — the automation's own setting
   // is left as the user saved it for manual runs.
   const out: Awaited<ReturnType<typeof startRun>> = await startRun(task.id, { scheduled: true, readOnly: true })
-    .catch((err: unknown) => fail(msg('error.startFailed', { detail: String(err) })));
+    .catch((err: unknown) => fail(msg('error.startFailed', { detail: redactKeys(String(err)) })));
   const reason = out.errorMsg;
   if (!reason) return;
   if (out.runId) return tell(reason); // it began, so the history has the run itself

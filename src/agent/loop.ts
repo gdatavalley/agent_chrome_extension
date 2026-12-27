@@ -8,13 +8,13 @@ import { belongsTo } from '../memory/paths';
 import { cdpExec } from './cdp';
 import { perceive, type IndexedElement, type Perception } from './perceive';
 import { click, typeText, scroll, navigate, isSubmitControl } from './act';
-import { pageMutationProbe, WAIT_RETRY_MS } from './verify';
+import { evaluate, pageMutationProbe, WAIT_RETRY_MS } from './verify';
 import { gateFor, readOnlyBlockReason } from './guardrails';
 import { Escalation } from './escalation';
-import { redactText } from '../llm/redact';
+import { redactKeys, redactMsgKeys, redactText } from '../llm/redact';
 import { creditsFor, usdFor } from '../shared/meter';
 import { UserError } from '../shared/messages';
-import { originAllowed, originKey, displayOrigin } from '../shared/origins';
+import { originAllowed, originKey, displayOrigin, isKeySite, offLimits, type OffLimits } from '../shared/origins';
 import { findConflict } from '../shared/concurrency';
 import { CREDIT_CAP_NOTE, STEP_LIMIT_PREFIX } from '../shared/run-stats';
 import {
@@ -38,6 +38,11 @@ import { formatTokens } from '../collect/limit';
 import { inEnglish, LANGUAGE_IN_ENGLISH, msg, plural, resolveLanguage, type Key, type Lang, type Msg, type Params } from '../i18n/core';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// The run's tab is on a page no run may use (shared/origins.ts).
+function offLimitsStop(off: OffLimits): Msg {
+  return off.kind === 'key-site' ? msg('stop.keySite', { site: off.site }) : msg('stop.browserPage');
+}
 
 const VERBS: Record<string, string> = {
   click: 'Clicked',
@@ -309,8 +314,10 @@ export class AgentLoop {
       // 5. Guardrails, enforced in code (§5.1, §5.2, §5.3).
       if (action.action === 'navigate') {
         // A conversation asks for an unapproved site instead of refusing it:
-        // it parks on the Blocked screen, where the user can grant it.
-        if (this.general && originKey(action.url) != null && !originAllowed(action.url, run.origins)) {
+        // it parks on the Blocked screen, where the user can grant it. Key
+        // sites are refused outright, below: no grant makes them usable.
+        if (this.general && originKey(action.url) != null && !isKeySite(action.url)
+          && !originAllowed(action.url, run.origins)) {
           await this.row('failure', 'Blocked', {
             target: action.url,
             ...say('log.notApproved', { site: displayOrigin(new URL(action.url).origin) }),
@@ -350,6 +357,12 @@ export class AgentLoop {
         }
       }
 
+      // The tab can move while the model answers (the user, a redirect): look
+      // where it is now, right before acting there.
+      const here = await evaluate<string>(run.id, run.tabId, 'location.href').catch(() => undefined);
+      const off = here ? offLimits(here) : null;
+      if (off) throw new UserError(offLimitsStop(off));
+
       // 5b. Act (§2.4 step 5) with a before/after mutation probe.
       const probeBefore = await pageMutationProbe(run.id, run.tabId);
       await this.dispatch(action, el, perception);
@@ -378,7 +391,8 @@ export class AgentLoop {
       const verb = VERBS[action.action] ?? 'Acted';
       const target = el?.name ?? (action.action === 'navigate' ? action.url : action.action === 'scroll' ? action.direction : '');
       this.history.push(`${run.stepCount}. ${verb}${target ? ` ${el ? redactText(target) : target}` : ''}`);
-      if (el && action.action === 'click') this.replayTrail.push({ role: el.role, name: el.name });
+      // Remembered by name for the replay, never with a key in it.
+      if (el && action.action === 'click') this.replayTrail.push({ role: el.role, name: redactKeys(el.name) });
       await this.row('action', verb, {
         target,
         ref: el ? `⟨${el.role} #${el.index}⟩` : undefined,
@@ -497,6 +511,11 @@ export class AgentLoop {
       await sleep(WAIT_RETRY_MS);
       perception = await perceive(this.run.id, tabId);
     }
+    // Every page the run looks at passes here before anything from it can
+    // reach a model, a step or a table: the start page, after every action,
+    // after a replayed click. fail() ends the run with this reason.
+    const off = offLimits(perception.url);
+    if (off) throw new UserError(offLimitsStop(off));
     await this.noteOrigin(perception.url);
     return perception;
   }
@@ -522,6 +541,7 @@ export class AgentLoop {
   // was on when it started. Non-web schemes are never allowed.
   private navigationBlockReason(url: string): Msg | null {
     if (originKey(url) == null) return msg('log.scheme', { scheme: url.split(':')[0] ?? '' });
+    if (isKeySite(url)) return msg('log.keySite', { site: displayOrigin(new URL(url).origin) });
     if (originAllowed(url, this.run.origins)) return null;
     if (this.run.guardrails?.allowOffOrigin) return null;
     return msg('log.notThisAutomation', { site: displayOrigin(new URL(url).origin) });
@@ -589,8 +609,9 @@ export class AgentLoop {
     await this.row('info', 'Replaying a remembered path', { note: inEnglish(replay), noteMsg: replay });
 
     for (const cached of seq.steps) {
+      // Names were stored without keys (replayTrail), so compare them so.
       const el = perception.elements.find(
-        (e) => e.name === cached.name && e.role === cached.role,
+        (e) => redactKeys(e.name) === cached.name && e.role === cached.role,
       );
       if (!el) {
         await this.row('failure', 'Remembered path broke', {
@@ -615,7 +636,7 @@ export class AgentLoop {
         }
       }
       run.stepCount += 1;
-      this.history.push(`${run.stepCount}. Clicked ${el.name}`);
+      this.history.push(`${run.stepCount}. Clicked ${redactText(el.name)}`);
       await this.row('action', 'Clicked', { target: el.name, ref: `⟨${el.role} #${el.index}⟩` });
       await this.checkpoint();
       perception = await this.perceiveSettled(tabId);
@@ -688,9 +709,9 @@ export class AgentLoop {
       runId: this.run.id,
       stepN: this.run.stepCount + 1,
       kind,
-      detail: inEnglish(detailFor(kind, el)),
-      detailMsg: detailFor(kind, el),
-      ref: `⟨${el.role} #${el.index}⟩ ${el.name}`,
+      detail: redactKeys(inEnglish(detailFor(kind, el))),
+      detailMsg: redactMsgKeys(detailFor(kind, el)),
+      ref: redactKeys(`⟨${el.role} #${el.index}⟩ ${el.name}`),
       irreversible,
       approveLabel: inEnglish(approveLabelFor(kind, action)),
       approveMsg: approveLabelFor(kind, action),
@@ -797,8 +818,10 @@ export class AgentLoop {
   }
 
   private async fail(err: unknown): Promise<void> {
-    const message = err instanceof Error ? err.message : String(err);
-    const noteMsg = err instanceof UserError ? err.msg : undefined;
+    // The English text is kept for the record; what the user reads is our own
+    // sentence, never a program's message.
+    const message = redactKeys(err instanceof Error ? err.message : String(err));
+    const noteMsg = err instanceof UserError ? redactMsgKeys(err.msg) : msg('error.unexpected');
     await this.row('failure', 'Stopped', { note: message, noteMsg }).catch(() => {});
     await this.stop('stopped:cap', message, noteMsg).catch(() => {});
   }
@@ -829,6 +852,7 @@ export class AgentLoop {
     const counted = (kind === 'action' || kind === 'system' || kind === 'question' || kind === 'columns') &&
       !(kind === 'system' && verb === 'Archived');
     const n = counted ? this.run.stepCount : kind === 'failure' ? this.run.stepCount + 1 : 0;
+    // Rows quote pages and errors; a key in either is never stored.
     await db.steps.add({
       runId: this.run.id,
       n,
@@ -836,12 +860,12 @@ export class AgentLoop {
       tier: this.escalation.tier,
       kind,
       verb,
-      verbMsg: extra.verbMsg,
-      target: extra.target,
+      verbMsg: redactMsgKeys(extra.verbMsg),
+      target: extra.target == null ? undefined : redactKeys(extra.target),
       ref: extra.ref,
-      note: extra.note,
-      noteMsg: extra.noteMsg,
-      options: extra.options,
+      note: extra.note == null ? undefined : redactKeys(extra.note),
+      noteMsg: redactMsgKeys(extra.noteMsg),
+      options: extra.options?.map((o) => redactKeys(o)),
       tokens: extra.tokens,
       picker: extra.picker,
       datasetId: extra.datasetId,

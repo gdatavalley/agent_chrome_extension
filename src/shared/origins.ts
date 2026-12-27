@@ -4,12 +4,62 @@
 // Pure: no chrome.* calls, so it runs in the SW, the offscreen loop and tests.
 import type { Task } from './types';
 
-// Hosts the extension talks to as a model provider, not as a site the agent
-// works on. A grant for them is how BYOK reaches the API; it must never make
-// the provider's own pages a place a conversation can drive.
-export const PROVIDER_HOSTS = ['api.openai.com', 'generativelanguage.googleapis.com'];
+// Where model providers keep API keys: the addresses that receive them and the
+// consoles that show and make them. The agent never works here, in any kind of
+// run: a page there can show the user's key (work package E). A grant for an
+// API host is how an own key reaches it, never a site the agent may drive.
+// Subdomains count. Hand-kept: tests/origins.test.ts checks that every
+// provider in src/llm/providers is covered, its address and its key page.
+export const KEY_SITES = [
+  'api.openai.com', 'platform.openai.com',
+  'api.anthropic.com', 'console.anthropic.com', 'platform.claude.com',
+  'generativelanguage.googleapis.com', 'aistudio.google.com', 'console.cloud.google.com',
+  'openrouter.ai',
+  'opencode.ai',
+];
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function hostIsKeySite(host: string): boolean {
+  return KEY_SITES.some((site) => host === site || host.endsWith(`.${site}`));
+}
+
+// Pages a run may be on that aren't websites: blank tabs, pages a site made
+// itself (data:, and blob: of a website) and Chrome's "can't reach" page.
+const HARMLESS_SCHEMES = new Set(['about:', 'data:', 'chrome-error:']);
+
+// Why a run must not stay on `url`, or null. Checked on every page a run
+// perceives, before anything from it reaches a model.
+export type OffLimits = { kind: 'key-site'; site: string } | { kind: 'browser-page' };
+
+export function offLimits(url: string): OffLimits | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null; // nothing loaded yet
+  }
+  // blob:https://site/… belongs to that site; any other blob: doesn't.
+  if (u.protocol === 'blob:') {
+    const inner = url.slice('blob:'.length);
+    return originKey(inner) == null ? { kind: 'browser-page' } : offLimits(inner);
+  }
+  if (u.protocol === 'http:' || u.protocol === 'https:') {
+    return hostIsKeySite(u.hostname) ? { kind: 'key-site', site: u.hostname } : null;
+  }
+  return HARMLESS_SCHEMES.has(u.protocol) ? null : { kind: 'browser-page' };
+}
+
+export function isKeySite(url: string): boolean {
+  return offLimits(url)?.kind === 'key-site';
+}
+
+// The first of an automation's sites that is a key site, as the user reads
+// it ("platform.openai.com"), or null. Saving and starting refuse it.
+export function firstKeySite(origins: readonly string[]): string | null {
+  const found = origins.find((o) => isKeySite(o));
+  return found ? displayOrigin(new URL(found).origin) : null;
+}
 
 // Scheme + host, no port: two origins that share this share a cookie jar.
 export function originKey(urlOrOrigin: string): string | null {
@@ -54,12 +104,12 @@ export function originAllowed(url: string, allowlist: readonly string[]): boolea
 }
 
 // The sites a general conversation may use: every granted host permission,
-// minus model-provider hosts and the hosted Worker. `patterns` is what
+// minus the key sites and the hosted Worker. `patterns` is what
 // chrome.permissions.getAll() returns ("https://acme.com/*"). The Worker is
 // only dropped when it isn't loopback — in dev it shares `localhost` with the
 // test site, and permissions can't tell ports apart.
 export function approvedOrigins(patterns: readonly string[], workerUrl?: string): string[] {
-  const excluded = new Set(PROVIDER_HOSTS);
+  const excluded = new Set<string>();
   if (workerUrl) {
     try {
       const host = new URL(workerUrl).hostname;
@@ -75,7 +125,7 @@ export function approvedOrigins(patterns: readonly string[], workerUrl?: string)
     const m = pattern.match(/^(\*|https?):\/\/([^/]+)/);
     if (!m) continue;
     const host = m[2]!.replace(/:\d+$/, '');
-    if (excluded.has(host)) continue;
+    if (excluded.has(host) || hostIsKeySite(host.replace(/^\*\./, ''))) continue;
     const origin = `${m[1]}://${host}`;
     if (!out.includes(origin)) out.push(origin);
   }

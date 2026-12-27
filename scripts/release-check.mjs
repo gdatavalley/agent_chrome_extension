@@ -74,9 +74,16 @@ for (const [label, re] of DEV_MARKERS) {
   if (hits.length) fail(`${label} found in ${hits.join(', ')}`);
 }
 
-// API keys: any OpenAI-style key, and the .env testing key by value.
-const KEY = /(?<![A-Za-z0-9])sk-(?:proj-)?[A-Za-z0-9_-]{20,}/;
-for (const [f, s] of text) if (KEY.test(s)) fail(`something that looks like an API key is in ${relative(OUT, f)}`);
+// API keys in every provider's format, and every key in .env by value. The
+// "sk-" form covers OpenAI, Anthropic (sk-ant-), OpenRouter (sk-or-v1-) and
+// others that copy it.
+const KEY_FORMATS = [
+  ['an "sk-" API key', /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}/],
+  ['a Google API key', /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}/],
+];
+for (const [f, s] of text) {
+  for (const [what, re] of KEY_FORMATS) if (re.test(s)) fail(`something that looks like ${what} is in ${relative(OUT, f)}`);
+}
 if (existsSync('.env')) {
   const env = readFileSync('.env', 'utf8');
   for (const m of env.matchAll(/^(?:WXT_)?[A-Z_]*KEY=["']?([^"'\r\n]+)["']?\s*$/gm)) {

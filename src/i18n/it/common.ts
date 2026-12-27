@@ -114,6 +114,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'log.inUse': '{site} è in uso da "{task}" in questo momento',
   'log.scheme': 'gli indirizzi {scheme}: non vengono mai aperti',
   'log.notThisAutomation': '{site} non è tra i siti di questa automazione',
+  'log.keySite': 'Su {site} sono conservate le chiavi API, quindi l’agente non lo apre mai',
   'log.noTyping': 'la digitazione è bloccata in sola lettura',
   'log.noSubmit': 'i comandi di invio sono bloccati in sola lettura',
   'log.nothingChanged': 'non è cambiato nulla nella pagina',
@@ -134,6 +135,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
 
   // Why a run stopped, written by code.
   'stop.excluded': 'Le pagine di questo sito non vengono mai inviate a un modello, quindi l’esecuzione si è fermata.',
+  'stop.keySite': 'La scheda è passata a {site}, dove sono conservate le chiavi API. L’agente non lavora mai lì, quindi l’esecuzione si è fermata.',
+  'stop.browserPage': 'La scheda è passata a una pagina del browser o di un’estensione. L’agente non lavora mai lì, quindi l’esecuzione si è fermata.',
   'stop.stepLimit': 'Fermata dopo {n} passaggi',
   'stop.creditCap': 'Raggiunto il tetto di crediti per esecuzione.',
   'stop.atGate': 'Fermata a un passaggio che richiedeva la tua approvazione.',
@@ -229,6 +232,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.noTabRun': 'Impossibile aprire una scheda per l’esecuzione',
   'error.startFailed': 'Impossibile avviare l’esecuzione: {detail}',
   'error.interrupted': 'Chrome è stato chiuso, o l’estensione aggiornata, prima che l’esecuzione finisse.',
+  'error.keySite': 'Su {site} sono conservate le chiavi API, quindi l’agente non può lavorarci.',
+  'error.unexpected': 'Qualcosa è andato storto, quindi l’esecuzione si è fermata. Riprova.',
   'error.noTabConversation': 'Impossibile aprire una scheda per la conversazione',
   'error.emptyInstruction': 'Scrivi prima cosa deve fare l’agente.',
   'error.typeFirst': 'Scrivi prima un’istruzione.',
@@ -255,4 +260,5 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.call.unreadableOwn': 'Non è stato possibile leggere la risposta del modello. Riprova, o scegli un altro modello in Impostazioni › Modelli.',
   'error.accessRefused': 'L’accesso a {site} non è stato concesso.',
   'error.accessMissing': 'L’accesso a {site} non è concesso. Elimina questa chiave e aggiungila di nuovo.',
+  'keys.tip': 'Usa una chiave creata solo per questa estensione e, se puoi, imposta un limite di spesa presso il tuo provider. Puoi eliminare la chiave in qualsiasi momento su <link>{site}</link>.',
 };

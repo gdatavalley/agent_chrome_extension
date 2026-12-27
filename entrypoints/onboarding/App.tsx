@@ -8,6 +8,7 @@ import { PROVIDER_IDS, PROVIDERS } from '../../src/llm/providers';
 import type { ProviderId } from '../../src/shared/types';
 import { setLlmMode } from '../../src/llm/resolve';
 import { OwnKeySignIn, SignIn } from '../../src/ui/Purchase';
+import { KeyTip } from '../../src/ui/KeyTip';
 import { useBilling, useOffers } from '../../src/ui/shared';
 import { detectLanguage, LANGS, LANGUAGE_NAMES, t, type Lang } from '../../src/i18n/core';
 import { rich } from '../../src/i18n/rich';
@@ -146,6 +147,8 @@ function KeyEntry({ onDone }: { onDone: () => void }) {
     setError(null);
     try {
       await send({ type: 'keys:add', provider, key });
+      // Saved: the field lets go of it, as Settings › Keys does.
+      setKey('');
       setVerified(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -177,6 +180,7 @@ function KeyEntry({ onDone }: { onDone: () => void }) {
         </button>
       </div>
       {error && <div className="alert" style={{ marginBottom: 16 }}>{error}</div>}
+      <KeyTip spec={spec} style={{ marginBottom: 16 }} />
       <div style={{ background: 'var(--wash)', borderRadius: 'var(--r-ctrl)', padding: '12px 13px', marginBottom: 20 }}>
         <div className="lead" style={{ fontSize: 13, marginBottom: 6 }}>{t('onboarding.key.storedTitle')}</div>
         <p className="prose" style={{ color: 'var(--ink-60)', margin: 0, fontSize: 13 }}>

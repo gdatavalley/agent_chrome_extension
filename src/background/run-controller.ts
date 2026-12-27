@@ -7,7 +7,8 @@ import { DEFAULT_WORKER_URL } from '../shared/build';
 import { closeOffscreen, ensureOffscreen, hasOffscreen } from './offscreen';
 import { refusalFor } from '../shared/concurrency';
 import { fail, UserError } from '../shared/messages';
-import { approvedOrigins, permissionPattern, taskOrigins } from '../shared/origins';
+import { approvedOrigins, firstKeySite, permissionPattern, taskOrigins } from '../shared/origins';
+import { redactKeys } from '../llm/redact';
 import { isWaitingOnUser, needsAccount, outcomeKey } from '../shared/run-stats';
 import {
   conversationLimit, DEFAULT_GUARDRAILS, isPaused, isTerminal,
@@ -51,6 +52,9 @@ export async function startRun(
   if (!task) return fail(msg('error.automationNotFound'));
 
   const origins = taskOrigins(task);
+  // Saving refuses these too; this holds for automations saved before.
+  const keySite = firstKeySite(origins);
+  if (keySite) return fail(msg('error.keySite', { site: keySite }));
   const refusal = await capacityError(origins);
   if (refusal) return fail(refusal);
 
@@ -104,7 +108,7 @@ export async function startRun(
   } catch (err) {
     // Left as it is, the run would sit there as "Starting" and keep its site
     // and its slot from every later one.
-    const why = err instanceof UserError ? err.msg : msg('error.startFailed', { detail: String(err) });
+    const why = err instanceof UserError ? err.msg : msg('error.startFailed', { detail: redactKeys(String(err)) });
     await db.runs.update(run.id, { state: 'stopped:cap', endedAt: Date.now(), error: inEnglish(why), errorMsg: why });
     await detachForRun(run.id);
     await refreshBadge();
@@ -178,7 +182,8 @@ export async function startGeneral(
   readOnly: boolean,
   collect = false,
 ): Promise<{ runId?: string; error?: string; errorMsg?: Msg }> {
-  const text = instruction.trim();
+  // A key pasted into an instruction is never stored, nor sent.
+  const text = redactKeys(instruction.trim());
   if (!text) return fail(msg('error.emptyInstruction'));
   const refusal = refusalFor([], await db.runs.toArray());
   if (refusal) return fail(refusal);
@@ -226,7 +231,7 @@ function loopIsLive(run: Run): boolean {
 export async function sendInstruction(runId: string, text: string): Promise<{ error?: string; errorMsg?: Msg }> {
   const run = await db.runs.get(runId);
   if (!run || run.kind !== 'general') return fail(msg('error.conversationNotFound'));
-  const instruction = text.trim();
+  const instruction = redactKeys(text.trim());
   if (!instruction) return fail(msg('error.typeFirst'));
   const archived = await archivedReason(run);
   if (archived) return fail(archived);

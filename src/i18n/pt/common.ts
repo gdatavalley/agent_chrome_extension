@@ -121,6 +121,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'log.inUse': '{site} está a ser usado por "{task}" neste momento',
   'log.scheme': 'os endereços {scheme}: nunca são abertos',
   'log.notThisAutomation': '{site} não é um dos sites desta automatização',
+  'log.keySite': 'Em {site} são guardadas as chaves de API, por isso o agente nunca o abre',
   'log.noTyping': 'a escrita está bloqueada no modo só leitura',
   'log.noSubmit': 'os controlos de envio estão bloqueados no modo só leitura',
   'log.nothingChanged': 'nada mudou na página',
@@ -141,6 +142,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
 
   // Why a run stopped, written by code.
   'stop.excluded': 'As páginas deste site nunca são enviadas a um modelo, por isso a execução parou.',
+  'stop.keySite': 'O separador passou para {site}, onde as chaves de API são guardadas. O agente nunca trabalha aí, por isso a execução parou.',
+  'stop.browserPage': 'O separador passou para uma página do navegador ou de uma extensão. O agente nunca trabalha aí, por isso a execução parou.',
   'stop.stepLimit': 'Parado após {n} passos',
   'stop.creditCap': 'Atingido o limite de créditos por execução.',
   'stop.atGate': 'Parada num passo que precisava da sua aprovação.',
@@ -236,6 +239,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.noTabRun': 'Não foi possível abrir um separador para a execução',
   'error.startFailed': 'Não foi possível iniciar a execução: {detail}',
   'error.interrupted': 'O Chrome foi fechado, ou a extensão atualizada, antes de a execução terminar.',
+  'error.keySite': 'Em {site} são guardadas as chaves de API, por isso o agente não pode trabalhar aí.',
+  'error.unexpected': 'Algo correu mal, por isso a execução parou. Tente novamente.',
   'error.noTabConversation': 'Não foi possível abrir um separador para a conversa',
   'error.emptyInstruction': 'Diga primeiro ao agente o que fazer.',
   'error.typeFirst': 'Escreva primeiro uma instrução.',
@@ -262,4 +267,5 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.call.unreadableOwn': 'Não foi possível ler a resposta do modelo. Tente novamente ou escolha outro modelo em Definições › Modelos.',
   'error.accessRefused': 'O acesso a {site} não foi concedido.',
   'error.accessMissing': 'O acesso a {site} não está concedido. Elimine esta chave e adicione-a novamente.',
+  'keys.tip': 'Use uma chave criada só para esta extensão e, se puder, defina um limite de gastos junto do seu fornecedor. Pode eliminar a chave a qualquer momento em <link>{site}</link>.',
 };

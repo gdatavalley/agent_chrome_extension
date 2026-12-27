@@ -8,6 +8,7 @@ import {
   creditHeadline, creditSubline, type Billing,
 } from '../../src/ui/shared';
 import { Buy, OwnKeySignIn, SignIn } from '../../src/ui/Purchase';
+import { KeyTip } from '../../src/ui/KeyTip';
 import { watchRun } from '../../src/ui/panel';
 import { send } from '../../src/shared/messages';
 import { costLabel, creditsLabel, formatUsdFixed, outcomeLabel } from '../../src/shared/run-stats';
@@ -429,6 +430,7 @@ function AddKey() {
       <p className="prose" style={{ color: 'var(--ink-60)', margin: 0, fontSize: 13, maxWidth: '58ch' }}>
         {t('options.keys.addNote')}
       </p>
+      <KeyTip spec={spec} style={{ marginTop: 8 }} />
       {error && <div className="alert" style={{ marginTop: 12 }}>{error}</div>}
     </div>
   );

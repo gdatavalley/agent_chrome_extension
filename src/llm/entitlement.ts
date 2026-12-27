@@ -9,6 +9,7 @@ import { parseOffers, RUN_START_CREDITS, type Offers, type Product } from '../sh
 import type { BillingTier } from '../shared/types';
 import { msg } from '../i18n/core';
 import { PausedError } from './paused';
+import { hasSession, readSession, writeSession } from './session';
 
 const REFRESH_MARGIN_MS = 30_000;
 const TIMEOUT_MS = 20_000;
@@ -42,7 +43,7 @@ const json = (body: unknown): RequestInit => ({
 // ------------------------------------------------------------- session ---
 
 async function usableToken(rejected?: string): Promise<string | null> {
-  const access = await getSetting<string | null>('entitlement.accessToken', null);
+  const access = (await readSession())?.access;
   const expiresAt = await getSetting<number>('entitlement.expiresAt', 0);
   return access && access !== rejected && expiresAt > Date.now() + REFRESH_MARGIN_MS ? access : null;
 }
@@ -62,7 +63,7 @@ export async function ensureAccessToken(rejected?: string): Promise<string> {
     const fresh = await usableToken(rejected);
     if (fresh) return fresh;
 
-    const refresh = await getSetting<string | null>('entitlement.refreshToken', null);
+    const refresh = (await readSession())?.refresh;
     if (!refresh) throw new PausedError('auth', 'not signed in');
     const res = await request('/auth/refresh', json({ refresh_token: refresh }));
     if (res.status === 400 || res.status === 401) {
@@ -79,8 +80,7 @@ export async function ensureAccessToken(rejected?: string): Promise<string> {
 export async function storeTokenPair(body: {
   access_token: string; refresh_token: string; expires_in: number; credits_remaining?: number;
 }): Promise<void> {
-  await setSetting('entitlement.accessToken', body.access_token);
-  await setSetting('entitlement.refreshToken', body.refresh_token);
+  await writeSession({ access: body.access_token, refresh: body.refresh_token });
   await setSetting('entitlement.expiresAt', Date.now() + body.expires_in * 1000);
   if (typeof body.credits_remaining === 'number') {
     await setSetting('entitlement.creditsRemaining', body.credits_remaining);
@@ -89,12 +89,11 @@ export async function storeTokenPair(body: {
 
 // The session is over; what the account held stays, for the meter.
 async function signOut(): Promise<void> {
-  await setSetting('entitlement.accessToken', null);
-  await setSetting('entitlement.refreshToken', null);
+  await writeSession(null);
 }
 
 export async function isSignedIn(): Promise<boolean> {
-  return !!(await getSetting<string | null>('entitlement.refreshToken', null));
+  return hasSession();
 }
 
 async function authed(path: string, init: RequestInit = {}): Promise<Response> {

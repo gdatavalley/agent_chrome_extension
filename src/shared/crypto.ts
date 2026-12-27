@@ -10,9 +10,16 @@ const SETTINGS_KEY = 'crypto:data-key';
 async function dataKey(): Promise<CryptoKey> {
   const existing = await db.settings.get(SETTINGS_KEY);
   if (existing?.value) return existing.value as CryptoKey;
-  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-  await db.settings.put({ key: SETTINGS_KEY, value: key });
-  return key;
+  const fresh = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  // Two pages can get here at once (the service worker and a settings page,
+  // say). The first key stored is the one everybody uses; otherwise what the
+  // other encrypted could never be read again.
+  return db.transaction('rw', db.settings, async () => {
+    const now = await db.settings.get(SETTINGS_KEY);
+    if (now?.value) return now.value as CryptoKey;
+    await db.settings.put({ key: SETTINGS_KEY, value: fresh });
+    return fresh;
+  });
 }
 
 export async function encryptText(plaintext: string): Promise<{ ciphertext: number[]; iv: number[] }> {

@@ -121,6 +121,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'log.inUse': '{site} wird gerade von "{task}" verwendet',
   'log.scheme': '{scheme}:-Adressen werden nie geöffnet',
   'log.notThisAutomation': '{site} gehört nicht zu den Websites dieser Automatisierung',
+  'log.keySite': 'Auf {site} werden API-Schlüssel aufbewahrt, daher öffnet der Agent diese Website nie',
   'log.noTyping': 'Eingaben sind im Modus Nur lesen blockiert',
   'log.noSubmit': 'Absenden ist im Modus Nur lesen blockiert',
   'log.nothingChanged': 'auf der Seite hat sich nichts geändert',
@@ -141,6 +142,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
 
   // Why a run stopped, written by code.
   'stop.excluded': 'Seiten dieser Website werden nie an ein Modell gesendet, daher wurde die Ausführung gestoppt.',
+  'stop.keySite': 'Der Tab ist zu {site} gewechselt, wo API-Schlüssel aufbewahrt werden. Dort arbeitet der Agent nie, daher wurde die Ausführung gestoppt.',
+  'stop.browserPage': 'Der Tab ist zu einer Seite des Browsers oder einer Erweiterung gewechselt. Dort arbeitet der Agent nie, daher wurde die Ausführung gestoppt.',
   'stop.stepLimit': 'Nach {n} Schritten gestoppt',
   'stop.creditCap': 'Credit-Limit pro Ausführung erreicht.',
   'stop.atGate': 'Bei einem Schritt gestoppt, der Ihre Genehmigung brauchte.',
@@ -236,6 +239,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.noTabRun': 'Für die Ausführung konnte kein Tab geöffnet werden',
   'error.startFailed': 'Die Ausführung konnte nicht starten: {detail}',
   'error.interrupted': 'Chrome wurde geschlossen oder die Erweiterung aktualisiert, bevor die Ausführung fertig war.',
+  'error.keySite': 'Auf {site} werden API-Schlüssel aufbewahrt, daher kann der Agent dort nicht arbeiten.',
+  'error.unexpected': 'Etwas ist schiefgelaufen, daher wurde die Ausführung gestoppt. Versuchen Sie es erneut.',
   'error.noTabConversation': 'Für die Unterhaltung konnte kein Tab geöffnet werden',
   'error.emptyInstruction': 'Sagen Sie dem Agenten zuerst, was er tun soll.',
   'error.typeFirst': 'Geben Sie zuerst eine Anweisung ein.',
@@ -262,4 +267,5 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.call.unreadableOwn': 'Die Antwort des Modells konnte nicht gelesen werden. Versuchen Sie es erneut oder wählen Sie unter Einstellungen › Modelle ein anderes Modell.',
   'error.accessRefused': 'Der Zugriff auf {site} wurde nicht gewährt.',
   'error.accessMissing': 'Der Zugriff auf {site} ist nicht gewährt. Löschen Sie diesen Schlüssel und fügen Sie ihn erneut hinzu.',
+  'keys.tip': 'Verwenden Sie einen Schlüssel nur für diese Erweiterung und legen Sie bei Ihrem Anbieter nach Möglichkeit ein Ausgabenlimit fest. Sie können den Schlüssel jederzeit auf <link>{site}</link> löschen.',
 };

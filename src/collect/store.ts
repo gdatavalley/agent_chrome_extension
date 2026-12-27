@@ -6,6 +6,7 @@ import { db } from '../memory/db';
 import type { Dataset, Recipe } from '../shared/types';
 import type { CollectedRow } from './dedupe';
 import { visibleColumns } from './recipe';
+import { redactKeys } from '../llm/redact';
 
 // An automation keeps one table for its whole life.
 export const automationDatasetId = (taskId: string) => `ds:${taskId}`;
@@ -46,12 +47,15 @@ export async function knownKeys(datasetId: string): Promise<Set<string>> {
 }
 
 // Append new rows. A key already in the table is skipped by the unique index
-// rather than duplicated. Returns the table's new row count.
+// rather than duplicated. Returns the table's new row count. Rows are kept as
+// the page showed them, except API keys (work package E): those never are.
 export async function saveRows(datasetId: string, runId: string, rows: CollectedRow[]): Promise<number> {
   const now = Date.now();
   if (rows.length > 0) {
+    const clean = (values: Record<string, string>) =>
+      Object.fromEntries(Object.entries(values).map(([column, value]) => [column, redactKeys(value)]));
     try {
-      await db.rows.bulkAdd(rows.map((r) => ({ datasetId, key: r.key, values: r.values, runId, collectedAt: now })));
+      await db.rows.bulkAdd(rows.map((r) => ({ datasetId, key: redactKeys(r.key), values: clean(r.values), runId, collectedAt: now })));
     } catch (err) {
       if (!(err instanceof Dexie.BulkError)) throw err;
     }

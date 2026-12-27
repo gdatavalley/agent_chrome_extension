@@ -110,9 +110,12 @@ export interface Billing {
   freeRun: boolean; // own key: the one free run is still there
 }
 
+// The tokens themselves are encrypted (llm/session.ts); signedIn only says
+// whether there are any. A refresh token left in the clear by an earlier
+// version counts until the update encrypts it.
 const BILLING_KEYS = [
-  'llm.mode', 'entitlement.plan', 'entitlement.creditsRemaining', 'entitlement.refreshToken',
-  'entitlement.licence', 'entitlement.freeRun',
+  'llm.mode', 'entitlement.plan', 'entitlement.creditsRemaining', 'entitlement.signedIn',
+  'entitlement.licence', 'entitlement.freeRun', 'entitlement.refreshToken',
 ];
 
 export function useBilling(): Billing {
@@ -120,14 +123,14 @@ export function useBilling(): Billing {
     async () => (await db.settings.bulkGet(BILLING_KEYS)).map((row) => row?.value),
     [],
   );
-  const [mode, storedPlan, credits, refreshToken, licence, freeRun] = values ?? [];
+  const [mode, storedPlan, credits, signedIn, licence, freeRun, oldRefresh] = values ?? [];
   const plan = (storedPlan as string | undefined) ?? 'trial';
   return {
     loaded: values != null,
     mode: values ? effectiveMode(mode as string | null | undefined) : DEFAULT_LLM_MODE,
     plan,
     credits: (credits as number | null | undefined) ?? planAllowance(plan),
-    signedIn: !!refreshToken,
+    signedIn: signedIn === true || !!oldRefresh,
     licence: licence === true,
     freeRun: freeRun !== false,
   };

@@ -1,5 +1,48 @@
 import { describe, it, expect } from 'vitest';
-import { approvedOrigins, displayOrigin, originAllowed, originKey } from '../src/shared/origins';
+import { approvedOrigins, displayOrigin, firstKeySite, isKeySite, offLimits, originAllowed, originKey } from '../src/shared/origins';
+import { PROVIDERS } from '../src/llm/providers';
+
+describe('pages no run may use (work package E)', () => {
+  it('covers every provider: where its key is sent and where it is made', () => {
+    for (const spec of Object.values(PROVIDERS)) {
+      expect(isKeySite(spec.url), spec.url).toBe(true);
+      expect(isKeySite(spec.keyPage), spec.keyPage).toBe(true);
+    }
+  });
+
+  it('covers the consoles of the providers still to come, and their subdomains', () => {
+    for (const url of [
+      'https://platform.openai.com/api-keys', 'https://console.anthropic.com/settings/keys',
+      'https://platform.claude.com/settings/keys', 'https://aistudio.google.com/apikey',
+      'https://console.cloud.google.com/apis/credentials', 'https://openrouter.ai/settings/keys',
+      'https://www.openrouter.ai/', 'https://opencode.ai/auth', 'http://api.anthropic.com/',
+      'blob:https://platform.openai.com/0b6d-4f',
+    ]) expect(offLimits(url), url).toEqual({ kind: 'key-site', site: expect.any(String) });
+    expect(offLimits('https://console.anthropic.com/x')).toEqual({ kind: 'key-site', site: 'console.anthropic.com' });
+  });
+
+  it('does not catch look-alikes or ordinary sites', () => {
+    for (const url of ['https://openai.com/news', 'https://chatgpt.com/', 'https://notopenrouter.ai/',
+      'https://openrouter.ai.evil.test/', 'https://mail.google.com/', 'https://acme.com/']) {
+      expect(offLimits(url), url).toBeNull();
+    }
+  });
+
+  it('stops on the browser’s and extensions’ own pages, not on blank or error pages', () => {
+    for (const url of ['chrome-extension://abcdefghijklmnop/options.html', 'chrome://settings/', 'file:///C:/notes.txt',
+      'devtools://devtools/bundled/inspector.html', 'view-source:https://acme.com/', 'blob:chrome-extension://abc/1']) {
+      expect(offLimits(url), url).toEqual({ kind: 'browser-page' });
+    }
+    for (const url of ['about:blank', 'data:text/html,hi', 'chrome-error://chromewebdata/', 'blob:https://acme.com/1', '']) {
+      expect(offLimits(url), url).toBeNull();
+    }
+  });
+
+  it('names the first key site among an automation’s sites', () => {
+    expect(firstKeySite(['https://acme.com', 'https://platform.openai.com'])).toBe('platform.openai.com');
+    expect(firstKeySite(['https://acme.com'])).toBeNull();
+  });
+});
 
 describe('originKey', () => {
   it('keeps scheme and host, drops port and path', () => {
@@ -50,12 +93,15 @@ describe('originAllowed (§5.2 allowlist in code)', () => {
 });
 
 describe('approvedOrigins (sites a general conversation may use)', () => {
-  it('turns permission patterns into origins and drops model providers', () => {
+  it('turns permission patterns into origins and drops model providers and key sites', () => {
     expect(approvedOrigins([
       'https://acme.com/*',
       'https://api.openai.com/*',
       'https://generativelanguage.googleapis.com/*',
       'https://*.northgate.io/*',
+      'https://platform.openai.com/*',
+      'https://openrouter.ai/*',
+      'https://*.openrouter.ai/*',
     ])).toEqual(['https://acme.com', 'https://*.northgate.io']);
   });
 

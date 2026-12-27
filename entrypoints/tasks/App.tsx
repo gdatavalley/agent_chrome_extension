@@ -26,7 +26,7 @@ import { automationDatasetId } from '../../src/collect/store';
 import { dayChoice, daysFor, type DayChoice } from '../../src/shared/schedule';
 import { DEFAULT_COLLECT_LIMITS } from '../../src/collect/dedupe';
 import { firstRestricted } from '../../src/collect/restricted';
-import { permissionPattern, taskOrigins } from '../../src/shared/origins';
+import { firstKeySite, permissionPattern, taskOrigins } from '../../src/shared/origins';
 import { formatNumber, locale, t, tm, tn, type Key } from '../../src/i18n/core';
 import { rich } from '../../src/i18n/rich';
 import { errorText } from '../../src/i18n/log';
@@ -470,6 +470,11 @@ function Compose({ existing, prefill }: { existing?: Task; prefill?: Prefill }) 
     const { origins: extraOrigins, bad } = parseOrigins(extra);
     if (bad.length > 0) {
       setError(t('tasks.compose.badSites', { list: bad.join(', ') }));
+      return null;
+    }
+    const keySite = firstKeySite([origin, ...extraOrigins]);
+    if (keySite) {
+      setError(t('error.keySite', { site: keySite }));
       return null;
     }
     return {

@@ -121,6 +121,7 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'log.inUse': '"{task}" está usando {site} ahora mismo',
   'log.scheme': 'Las direcciones {scheme}: nunca se abren',
   'log.notThisAutomation': '{site} no es uno de los sitios de esta automatización',
+  'log.keySite': 'En {site} se guardan las claves de API, así que el agente nunca lo abre',
   'log.noTyping': 'la escritura está bloqueada en modo solo lectura',
   'log.noSubmit': 'los controles de envío están bloqueados en modo solo lectura',
   'log.nothingChanged': 'no ha cambiado nada en la página',
@@ -141,6 +142,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
 
   // Why a run stopped, written by code.
   'stop.excluded': 'Las páginas de este sitio nunca se envían a un modelo, así que la ejecución se ha detenido.',
+  'stop.keySite': 'La pestaña ha pasado a {site}, donde se guardan las claves de API. El agente nunca trabaja ahí, así que la ejecución se ha detenido.',
+  'stop.browserPage': 'La pestaña ha pasado a una página del navegador o de una extensión. El agente nunca trabaja ahí, así que la ejecución se ha detenido.',
   'stop.stepLimit': 'Se ha detenido tras {n} pasos',
   'stop.creditCap': 'Se ha alcanzado el tope de créditos por ejecución.',
   'stop.atGate': 'Detenida en un paso que necesitaba tu aprobación.',
@@ -236,6 +239,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.noTabRun': 'No se ha podido abrir una pestaña para la ejecución',
   'error.startFailed': 'No se ha podido iniciar la ejecución: {detail}',
   'error.interrupted': 'Chrome se cerró, o la extensión se actualizó, antes de que terminara la ejecución.',
+  'error.keySite': 'En {site} se guardan las claves de API, así que el agente no puede trabajar ahí.',
+  'error.unexpected': 'Algo ha salido mal, así que la ejecución se ha detenido. Inténtalo de nuevo.',
   'error.noTabConversation': 'No se ha podido abrir una pestaña para la conversación',
   'error.emptyInstruction': 'Primero dile al agente qué hacer.',
   'error.typeFirst': 'Primero escribe una instrucción.',
@@ -262,4 +267,5 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'error.call.unreadableOwn': 'No se ha podido leer la respuesta del modelo. Vuelve a intentarlo o elige otro modelo en Ajustes › Modelos.',
   'error.accessRefused': 'No se ha concedido el acceso a {site}.',
   'error.accessMissing': 'No se ha concedido el acceso a {site}. Elimina esta clave y vuelve a añadirla.',
+  'keys.tip': 'Usa una clave creada solo para esta extensión y, si puedes, pon un límite de gasto con tu proveedor. Puedes eliminar la clave en cualquier momento en <link>{site}</link>.',
 };

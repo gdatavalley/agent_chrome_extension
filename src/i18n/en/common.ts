@@ -119,6 +119,7 @@ export const common = {
   'log.inUse': '{site} is in use by "{task}" right now',
   'log.scheme': '{scheme}: addresses are never opened',
   'log.notThisAutomation': "{site} is not one of this automation's sites",
+  'log.keySite': '{site} is where API keys are kept, so the agent never opens it',
   'log.noTyping': 'typing is blocked in read-only mode',
   'log.noSubmit': 'submit controls are blocked in read-only mode',
   'log.nothingChanged': 'nothing changed on the page',
@@ -139,6 +140,8 @@ export const common = {
 
   // Why a run stopped, written by code.
   'stop.excluded': 'Pages on this site are never sent to a model, so the run stopped.',
+  'stop.keySite': 'The tab moved to {site}, where API keys are kept. The agent never works there, so the run stopped.',
+  'stop.browserPage': 'The tab moved to a page of the browser or of an extension. The agent never works there, so the run stopped.',
   'stop.stepLimit': 'Stopped after {n} steps',
   'stop.creditCap': 'Hit the per-run credit cap.',
   'stop.atGate': 'Stopped at a step that needed your approval.',
@@ -234,6 +237,8 @@ export const common = {
   'error.noTabRun': 'Could not open a tab for the run',
   'error.startFailed': 'The run couldn’t start: {detail}',
   'error.interrupted': 'Chrome closed, or the extension updated, before the run finished.',
+  'error.keySite': '{site} is where API keys are kept, so the agent can’t work there.',
+  'error.unexpected': 'Something went wrong, so the run stopped. Try again.',
   'error.noTabConversation': 'Could not open a tab for the conversation',
   'error.emptyInstruction': 'Tell the agent what to do first.',
   'error.typeFirst': 'Type an instruction first.',
@@ -260,4 +265,5 @@ export const common = {
   'error.call.unreadableOwn': 'The model’s answer couldn’t be read. Try again, or choose another model in Settings › Models.',
   'error.accessRefused': 'Access to {site} was not granted.',
   'error.accessMissing': "Access to {site} isn't granted. Delete this key and add it again.",
+  'keys.tip': 'Use a key made just for this extension, and set a spending limit with your provider if you can. You can delete the key at any time at <link>{site}</link>.',
 } as const;

@@ -10,6 +10,7 @@ import { AgentActionSchema, LabelSchema } from './schemas';
 import { keyPaused, PausedError, type KeyProblem } from './paused';
 import type { ProviderSpec } from './providers';
 import { buildLabelMessages, buildMessages, type LabelInput, type PromptInput } from './prompts';
+import { redactKeys, redactKeysDeep } from './redact';
 
 export interface CallArgs {
   prompt: PromptInput;
@@ -96,6 +97,9 @@ interface Target {
   url: string;
   headers: Record<string, string>;
   body?: Record<string, unknown>;
+  // The user's key: it goes in the headers and never in a body, whatever
+  // the page or the instruction put there.
+  secret?: string;
 }
 
 // --- chat completions: the format of OpenAI, our server and most others ---
@@ -105,20 +109,21 @@ async function completion(
   messages: Array<Record<string, unknown>>,
   signal: AbortSignal | undefined,
 ): Promise<{ content: unknown; usage: ModelResult['usage'] }> {
+  const body = JSON.stringify({
+    ...target.body,
+    model: model.model,
+    messages,
+    // §7.4: pin low at tiers 2–3. 'off' omits the parameter for models that
+    // reject it outright rather than ignoring it.
+    ...(model.reasoningEffort !== 'off' ? { reasoning_effort: model.reasoningEffort } : {}),
+    response_format: { type: 'json_object' },
+  });
   let res: Response;
   try {
     res = await fetch(target.url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...target.headers },
-      body: JSON.stringify({
-        ...target.body,
-        model: model.model,
-        messages,
-        // §7.4: pin low at tiers 2–3. 'off' omits the parameter for models that
-        // reject it outright rather than ignoring it.
-        ...(model.reasoningEffort !== 'off' ? { reasoning_effort: model.reasoningEffort } : {}),
-        response_format: { type: 'json_object' },
-      }),
+      body: target.secret ? redactKeys(body, [target.secret]) : body,
       signal,
     });
   } catch (err) {
@@ -149,14 +154,16 @@ function parsed<T>(parse: () => T): T {
   }
 }
 
+// What the model writes is typed into pages, opened as an address and stored
+// in the run: a key in it goes nowhere.
 async function chatCompletions(target: Target, args: CallArgs): Promise<ModelResult> {
   const { content, usage } = await completion(target, args.model, buildMessages(args.prompt), args.signal);
-  return { action: parsed(() => parseAction(content)), usage };
+  return { action: redactKeysDeep(parsed(() => parseAction(content))), usage };
 }
 
 async function labelCompletions(target: Target, args: LabelCallArgs): Promise<LabelResult> {
   const { content, usage } = await completion(target, args.model, buildLabelMessages(args.label), args.signal);
-  return { label: parsed(() => parseLabel(content)), usage };
+  return { label: redactKeysDeep(parsed(() => parseLabel(content))), usage };
 }
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
@@ -220,7 +227,7 @@ async function withRetries<T>(call: () => Promise<T>, wait: Wait): Promise<T> {
 // The user's own key, straight from the browser to the provider. The key goes
 // to spec.url and nowhere else.
 export function ownKeyProvider(spec: ProviderSpec, apiKey: string, options: { wait?: Wait } = {}): Provider {
-  const target: Target = { url: spec.url, headers: spec.headers(apiKey), body: spec.body };
+  const target: Target = { url: spec.url, headers: spec.headers(apiKey), body: spec.body, secret: apiKey };
   const wait = options.wait ?? sleep;
   const own = <T>(call: () => Promise<T>): Promise<T> => withRetries(call, wait).catch(ownKeyFailure);
   return {

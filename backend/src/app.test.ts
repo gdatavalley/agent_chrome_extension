@@ -23,7 +23,9 @@ const MESSAGES = [
 let upstream: Server;
 let upstreamUrl: string;
 let upstreamCalls: Array<Record<string, unknown>>;
+let upstreamAuth: Array<string | undefined>;
 let nextReply: string;
+let nextStatus: number;
 let beforeReply: () => void | Promise<void>;
 
 beforeAll(async () => {
@@ -32,7 +34,9 @@ beforeAll(async () => {
     req.on('data', (c) => (body += c));
     req.on('end', async () => {
       upstreamCalls.push(JSON.parse(body));
+      upstreamAuth.push(req.headers.authorization);
       await beforeReply();
+      res.statusCode = nextStatus;
       res.setHeader('content-type', 'application/json');
       res.end(nextReply);
     });
@@ -45,8 +49,10 @@ afterAll(() => upstream.close());
 
 beforeEach(() => {
   upstreamCalls = [];
+  upstreamAuth = [];
   beforeReply = () => {};
   nextReply = JSON.stringify(FAKE_COMPLETION);
+  nextStatus = 200;
 });
 
 function makeApp(store: MemoryStore, extra: Partial<Parameters<typeof createApp>[0]> = {}) {
@@ -255,6 +261,42 @@ describe('hosted backend, end to end', () => {
       expect(kept).not.toMatch(/canary/i);
       expect(logged.length).toBeGreaterThan(0);
       expect(inspect(logged, { depth: Infinity, maxStringLength: Infinity })).not.toMatch(/canary/i);
+    } finally {
+      spies.forEach((s) => s.mockRestore());
+    }
+  });
+
+  it('sends our own key to the provider only: never in a reply, a log or the store', async () => {
+    // Made up, and put together here so no scanner mistakes it for a real key.
+    const KEY = ['sk', 'proj', 'CANARYourUpstreamKey0123456789abcdef'].join('-');
+    const store = new MemoryStore();
+    const logged: unknown[] = [];
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const)
+      .map((m) => vi.spyOn(console, m).mockImplementation((...args) => { logged.push(args); }));
+    try {
+      const app = makeApp(store, { openAiKey: KEY });
+      const { access, userId } = await signIn(app);
+      await store.topUp(userId, 1_000_000, 'pay_1');
+      // Providers repeat a key in their refusals ("Incorrect API key provided:
+      // sk-…"), and a broken reply can hold anything.
+      const replies: Array<[number, string]> = [
+        [200, JSON.stringify(FAKE_COMPLETION)],
+        [401, JSON.stringify({ error: { message: `Incorrect API key provided: ${KEY}`, code: 'invalid_api_key' } })],
+        [403, JSON.stringify({ error: { message: `Key ${KEY} may not use this model` } })],
+        [429, JSON.stringify({ error: { message: `Rate limit reached for key ${KEY}` } })],
+        [500, `server error while serving ${KEY}`],
+        [200, `not json ${KEY}`],
+      ];
+      const seen: unknown[] = [];
+      for ([nextStatus, nextReply] of replies) {
+        const res = await call(app, access, { messages: MESSAGES });
+        seen.push(res.status, [...res.headers], await res.text());
+      }
+      expect(upstreamAuth).toEqual(replies.map(() => `Bearer ${KEY}`));
+      expect(JSON.stringify(upstreamCalls)).not.toContain('CANARYourUpstreamKey');
+      const out = inspect({ seen, logged, store }, { depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity });
+      expect(out).toContain('upstream 401');
+      expect(out).not.toContain('CANARYourUpstreamKey');
     } finally {
       spies.forEach((s) => s.mockRestore());
     }
