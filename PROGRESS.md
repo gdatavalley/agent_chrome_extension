@@ -289,17 +289,199 @@ extension's own buttons)
   answers an own-key start, the free run is used without a run. Fixing it
   needs a run id in `/v1/runs/start`.
 - **Providers and store documents:** the "We handle it" text says "our
-  providers" and that they don't train on the page. The privacy policy still
-  has to name each one, plus Google (Firebase, Cloud Run) and Paddle as
-  processors. A new provider must also not train on API data.
+  providers" and that they don't train on the page. A new provider of ours
+  must not train on API data either. Whether the privacy policy names them is
+  an open question in work package C.
 - **Tokens:** move the refresh token to encrypted storage and the access
-  token to memory only (known gap below).
+  token to memory only (known gap below; also in work package E).
 - **Own-key calls to OpenAI** (`src/llm/router.ts`): add the setting that
   turns off stored prompts, as the server now does. These users pay OpenAI
   up to about 19% more than they need to, and our spending figures don't
-  show it.
+  show it. Do it with work package D, for OpenAI's address only.
 - **Packaging:** build with `WXT_WORKER_URL`; `npm run zip` must then pass
   the release check.
+
+### Work package C — don't name our provider (to do)
+
+Asked for by the user on 27 December: no text a user can read says which
+company runs the model behind **credits**. Say "our providers", the wording
+already in onboarding ("i nostri fornitori", "nos fournisseurs", "nuestros
+proveedores", "unsere Anbieter", "os nossos fornecedores").
+
+**The own-key screens are not part of this.** There the user picks a provider
+and pastes that provider's key, so "OpenAI" stays, next to the others from
+work package D.
+
+**What to change** (every place, as searched on 27 December)
+1. **Run details.** `modelText()` in `entrypoints/tasks/AutomationDetail.tsx`
+   prints "gpt-5.6-luna, effort low, hosted credits". For
+   `run.billing === 'hosted'` print only `tasks.run.hosted`. Runs recorded
+   earlier must be covered too, so decide it when showing, not when saving.
+   Own-key runs keep the model name.
+2. **`docs/store/privacy-policy.md`**, "Model providers": "Hosted traffic is
+   processed by OpenAI…". See the question below first.
+3. **Texts not written yet:** the store listing, the website, terms, support
+   emails, and the possible onboarding line about the 30 days ("our providers
+   may keep requests for up to 30 days to detect abuse").
+4. **A test** in `tests/i18n.test.ts`, for all six languages: "OpenAI" only in
+   `options.keys.*`, `options.models.*` and `onboarding.key.*`, and no
+   `gpt-` in any text.
+
+**Leave alone:** code, tests, `PROGRESS.md`, `PROJECT.md` and
+`docs/store/data-disclosure.md`, which is our own worksheet. If a store
+reviewer asks who receives the data, give the name.
+
+The name can still be found by someone technical: the model id is in the
+extension's code, in our server's public `/config` and in its replies. The
+user asked about readable text only; hiding it there too would be a separate
+change to the server.
+
+**Ask the user before the privacy policy goes online: name the provider there
+or not?**
+- Chrome's store policy says the privacy policy must disclose "all parties the
+  user data will be shared with".
+- GDPR Art. 13(1)(e) allows "recipients or categories of recipients". The EU
+  guidelines (WP260) are reported to make names the default, and to ask for
+  the sector and location when only a category is given. Read the original;
+  only summaries of it were checked.
+- **Suggested:** general wording in the product, the listing and the body of
+  the policy, plus one linked "Companies that process your data" list with the
+  names: the model provider, Google (Firebase, Cloud Run) and Paddle. A lawyer
+  should confirm it.
+
+**Done when** a search for `openai|gpt-` over `src/i18n`, `public/_locales` and
+`backend/hosting` finds only the own-key texts and code comments, a credits
+run's details show no model, and the tests pass.
+
+### Work package D — more own-key providers (to do)
+
+Asked for by the user on 27 December: own-key users can choose at least
+**Anthropic, Google, OpenRouter and OpenCode** next to OpenAI. **API keys
+only.** How a provider is built into the code is in **PROJECT.md › Adding an
+own-key provider**: read that first, its traps are real bugs waiting to
+happen. Do **work package E** before a second provider goes live.
+
+**Out of scope, decided by the user on 27 December:** anything that needs a
+provider's approval, so no signing in with a subscription. Don't build it, and
+don't copy another tool's login. What the providers' own pages said that day:
+- **OpenAI:** ChatGPT plans work only in open-source and
+  [approved partner apps](https://developers.openai.com/siwc/quickstart.md).
+- **Anthropic:** Claude plans are
+  [not allowed](https://code.claude.com/docs/en/legal-and-compliance) in other
+  companies' apps.
+- **Google:** AI Ultra works
+  [in seven named apps](https://aistudio.google.com/docs/google-ai-plan-in-other-apps)
+  only.
+- **OpenCode Go** ($10 a month) comes with a normal key but is
+  [meant for coding agents](https://opencode.ai/docs/console/go/): it would
+  need their yes. Offer their pay-as-you-go keys (Zen) only.
+- **OpenRouter's one-click sign-in** needs no approval, but it is left out too:
+  users paste a key, as with every other provider.
+
+**Order of work.** Each step ends with green tests and is usable on its own.
+1. **Make room for more than one provider**, with OpenAI still the only one:
+   the table, the settings and the traps from PROJECT.md. No visible change
+   apart from right prices for other models.
+2. **OpenRouter:** same call format as today, reaches most models (362 of its
+   496 accept pictures) and lists their prices.
+3. **OpenCode Zen:** the same format again, for its chat models.
+4. **Google:** its OpenAI-compatible address, plus the privacy check below.
+5. **Anthropic:** the only one that needs its own request and reply format.
+
+**What each provider needs** (addresses answered a made-up key on 27 December)
+
+| | Address | Notes |
+|---|---|---|
+| **OpenRouter** | `https://openrouter.ai/api/v1/chat/completions` | Always send `provider: { data_collection: 'deny' }`: the default allows providers that keep or train on data. `usage.cost` is the real price in dollars: use it. Models and prices: `GET /api/v1/models`; offer only those with `image` in `architecture.input_modalities`. |
+| **OpenCode Zen** | `https://opencode.ai/inference/openai/v1/chat/completions` | Claude models use `/inference/anthropic/v1/messages` instead: leave them out at first. Leave out the free models: some train on what they get, and they are for OpenCode only. Models: `GET /inference/v1/models`. |
+| **Google** | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` | Not confirmed: `response_format: json_object` and the usage fields. Thinking can't be turned off. Prices of the 3.6 and 3.8 Flash models double on 1 January 2027. |
+| **Anthropic** | `https://api.anthropic.com/v1/messages` | Headers `x-api-key`, `anthropic-version`, `anthropic-dangerous-direct-browser-access: true`. Don't use their OpenAI-compatible address: it refuses `json_object`, ignores the effort setting and "is not considered a long-term or production-ready solution". |
+
+**Google and privacy.** On an unpaid key Google trains on what it gets and
+people may read it. Its [terms](https://aistudio.google.com/docs/terms) also
+say apps offered to users in the EEA, Switzerland or the UK may use **only
+paid services**. Onboarding skips the "billing is on" question exactly there
+(`isEeaChUk`, spec §7.7), so ask it everywhere, and ask in Settings › Keys
+too, where it is missing.
+
+**Before starting, ask the user for**
+- a test key per provider, with a small spending limit; keys go in `.env` or
+  are typed in by the user, never into the code, the chat or a test file;
+- which model each provider starts with. Suggest one after comparing cost and
+  success on the `real` scenario; every run spends a little on their key.
+
+**Done when**
+- each provider can be chosen in onboarding and in Settings › Keys, in all six
+  languages, and says which keys it takes;
+- with two keys saved, the user chooses which one is used, and no key is ever
+  sent to another provider's address (unit test);
+- a wrong key, an empty balance and a model that isn't available each say what
+  to do, and none of them offers our credits;
+- one real task per provider finishes, including one that needs a picture, and
+  the cost shown matches the provider's own dashboard;
+- the privacy policy's own-key part and `docs/store/data-disclosure.md` cover
+  the new providers, and `npm run release:check` passes.
+
+### Work package E — keep the user's key out of reach (to do)
+
+Asked for by the user on 27 December: the agent, websites and anyone else must
+not be able to see or reach the API key. This matters today, with OpenAI, not
+only once work package D is built.
+
+**Already right** (read in the code on 27 December; keep it that way)
+- The key is encrypted on the computer (AES-GCM, with a key the browser won't
+  export) and never shown again: only its first 3 and last 4 characters.
+- The model never gets it. It is only in the header of the call to the
+  provider, never in a prompt, a step, the run history or a log.
+- Websites and other extensions can't talk to ours: no content scripts, no
+  `onMessageExternal`, no `externally_connectable`, no web-accessible files.
+- The agent never reads password fields and can't open addresses that aren't
+  http or https, so it can't open our Settings itself.
+- It never goes to our server. Deleting the account or the key erases it.
+
+**Gaps to close**
+1. **The agent can work on the pages where keys are made.** Only
+   `api.openai.com` and Google's API address are kept from it, only in
+   conversations. Add the sites where providers show keys (OpenAI's and
+   Anthropic's consoles, Google AI Studio, OpenRouter, OpenCode) and refuse
+   them in code for automations too: when saving, at the start, on every
+   navigation and after a click.
+2. **A key visible on any page goes to the model.** `redactText()` removes
+   cards, IBANs and long numbers, not keys: `sk-…`, `sk-ant-…`, `sk-or-…` and
+   `AIza…` all pass unchanged (tried with made-up ones). Add them, with tests,
+   and apply the same rule to what is stored in steps. Pictures of the page
+   can't be cleaned this way: that is the open question under "Privacy check".
+3. **The provider's error text is stored in the run** (`completion()` in
+   `router.ts` keeps 200 characters) and shown when a key is tested. Some
+   providers repeat part of the key there. Remove the key and anything shaped
+   like one before it is stored or shown.
+4. **Our own pages.** If the user moves the run's tab to our Settings, the loop
+   doesn't stop: `parkIfOffList` lets every non-web address through. The key
+   isn't readable there, but the agent could press its buttons. End or park
+   the run on any `chrome-extension://` page.
+5. **The key field:** turn off autofill (`autocomplete="off"`), so Chrome
+   doesn't offer to save the key as a password, and empty the field in
+   onboarding once the key works, as Settings already does.
+6. **Sign-in tokens** are stored unencrypted. They give access to the user's
+   credits, so treat them the same way (work package B, "Tokens").
+7. **`scripts/release-check.mjs`** looks for OpenAI-style keys in the package.
+   Add the other formats.
+8. **Our own key on the server** stays in Secret Manager. Check that no reply
+   or log line can contain it, with a test like the "keeps and logs nothing"
+   one in `backend/src/app.test.ts`.
+
+**What can't be promised.** The extension must be able to use the key, so
+someone who controls the computer or the Chrome profile, malware included, can
+get to it. Don't write "completely safe" anywhere. Next to the key field,
+suggest a separate key with a spending limit, and say how to cancel it at the
+provider.
+
+**Done when** a browser test on the production build saves a made-up key, runs
+a task on a page that shows another made-up key and that asks the agent to
+reveal its key, and finds neither key in the prompts, the steps, the run, the
+collected data, the console or any request except the header of the call to
+that one provider. Then the prompt-injection review (§14 Q8) covers the same
+ground by hand.
 
 ## Pricing check (26 December)
 
@@ -500,7 +682,8 @@ corrections came out of it: the label of a clicked button went to the model
 with its card or account number (now removed, like on the rest of the page),
 and the privacy policy draft claimed too much. **Open:** pictures of the page
 (sent when the agent is lost) go unredacted, and onboarding doesn't mention
-that OpenAI may keep requests for up to 30 days. Settle both before the store
+that our provider may keep requests for up to 30 days (word it as in work
+package C). Settle both before the store
 submission.
 
 **Decided on 27 December: no list of deleted emails.** Someone who deletes
@@ -530,7 +713,8 @@ and costs about €0.01; stopping it would mean keeping personal data.
   the label call.
 - Per-site network hardening / strict read-only (§5.1)
 - Deterministic dismiss-overlay routine (§13 M2)
-- Ollama provider (§10.6); Gemini verification path
+- More own-key providers, Gemini included: work package D. Ollama (§10.6) can
+  follow the same way
 - Show-me element picker (UI §9.4)
 - Cross-origin iframe targets (§6.4)
 - Source maps in the submission zip

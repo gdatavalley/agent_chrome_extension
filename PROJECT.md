@@ -186,8 +186,8 @@ the launch list are in **PROGRESS.md › Work package A**.
   redirect, an outbound link) is not. Conversations do park on Blocked in that
   case. Deciding how sign-in redirects should behave comes first.
 - Everything else (strict read-only §5.1, dismiss-overlay routine, Show-me
-  picker, Ollama, Gemini verification, iframes, translation review) is tracked
-  in `PROGRESS.md`.
+  picker, more own-key providers, iframes, translation review) is tracked in
+  `PROGRESS.md`.
 
 ## Architecture rules you must not break
 
@@ -243,6 +243,84 @@ the launch list are in **PROGRESS.md › Work package A**.
     it: the mock provider, the E2E commands, the harness report hook, the
     `.env` key. `npm run release:check` scans the production build for them;
     `npm run zip` runs it with `--release` and fails on anything left.
+13. **Text a user can read never names our own model provider.** For credits
+    write "our providers", and show no model id. Own-key screens do name the
+    provider, because the user chose it. Applies to the product, the website,
+    the store listing and emails. Two places still break this rule; they and
+    the open question about the privacy policy are in PROGRESS.md, work
+    package C.
+14. **The user's API key goes only into the header of the call to its own
+    provider.** Never into a prompt, a `Msg`, a step, a run, an error, a log, a
+    page or our server, and never shown again after it is saved. Decrypt it
+    only where the call is made. The checks and the known gaps are in
+    PROGRESS.md, work package E.
+
+## Adding an own-key provider
+
+Only OpenAI works today, and every provider is reached with an API key the
+user pastes; signing in with a subscription is out of scope. The plan and the
+addresses are in **PROGRESS.md › Work package D**, the key's protection in
+**work package E**. This is how it fits the code.
+
+**One table instead of scattered checks.** Put each provider's facts in one
+place, e.g. `src/llm/providers/index.ts`: id, name, host permission, address,
+headers, request and reply format, key placeholder, where to get a key, start
+model. Everything below then reads from it.
+
+| Where | Today |
+|---|---|
+| `src/shared/types.ts` | `LLMProviderId` has openai, gemini, ollama. `ModelConfig` is one model, with its prices |
+| `src/llm/router.ts` | `openAiProvider()` with a fixed address. A provider is `{ id, call, label }`; both must work, `label` names the columns for Collect data |
+| `src/llm/resolve.ts` | Takes the first stored OpenAI or Gemini key |
+| `entrypoints/background.ts` | `PROVIDER_ENDPOINTS`; `pingProvider()` refuses everything but OpenAI |
+| `src/shared/origins.ts` | `PROVIDER_HOSTS`: add every new host and the site where its keys are made. Only conversations check it today (work package E) |
+| `entrypoints/onboarding/App.tsx` | `KeyEntry`: a choice of OpenAI or Gemini, but Gemini always fails |
+| `entrypoints/options/App.tsx` | `AddKey` is OpenAI only; `Models` is a free text field with fixed prices |
+| `src/i18n/*` | `options.keys.addTitle`, `options.keys.keyAria` and `options.models.needsKey` say "OpenAI": use `{provider}` or general words |
+
+The manifest needs no change: `https://*/*` is already optional, and each
+provider's host is asked for when its key is added.
+
+**Traps**
+- **A key must never go to another provider.** `resolveLlm()` accepts a Gemini
+  key and then calls OpenAI with it. Harmless only because no Gemini key can be
+  saved yet. Store which provider is in use, and take key and address together.
+- **`model.config` is shared with credits runs.** It is one setting for both
+  modes and it prices the credits shown for a run. Keep one model per
+  provider, and let credits runs always use `DEFAULT_MODEL`. Nothing calls
+  `fetchRemoteConfig()` today; it would overwrite the user's own choice.
+- **Prices don't follow the model.** Changing the model id keeps the old
+  prices, so an own-key user's spending is already wrong for any other model.
+  Use the provider's reported cost, then its price list, then a table; if none
+  has it, show tokens without a dollar amount.
+- **402 means our credits.** `completion()` turns it into "out of credits" and
+  the panel offers our pack. From OpenRouter it means the user's own balance is
+  empty: map it in the provider, as `own()` does for a refused key, with a text
+  of its own.
+- **429 ends the run.** Nothing waits and tries again. New and low-limit
+  accounts hit it often: retry a few times, respecting `retry-after`.
+- **`response_format` and `reasoning_effort`** are always sent (effort unless
+  'off'). Some models refuse one of them. `parseAction()` already finds the
+  JSON inside other text, so leaving `response_format` out is safe.
+- **Prompt storing:** `prompt_cache_options` belongs to OpenAI's address only.
+- **Pictures are required.** The agent sends one when it is lost, so a model
+  that takes only text can't be offered.
+- **Chrome's permission question needs the click.** In `addKey` it must stay
+  the first `await` (see the comment there).
+- **Anthropic's format:** the system prompt is a top-level `system`, pictures
+  are `{ type: 'image', source: { type: 'base64', media_type, data } }`, and
+  `max_tokens` should be set. Its `input_tokens` should be read as leaving out
+  cached tokens (check it), while our `prompt_tokens` includes them: add the
+  cache fields.
+
+**Keep as it is:** own-key traffic goes straight from the browser to the
+provider and never through our server; keys are encrypted and never shown
+again; the free run and the licence (`claimRunStart('byok')`) don't depend on
+the provider; page text is redacted first (rule 6).
+
+**Tests to add:** the request and reply of each provider with a stubbed
+`fetch` (`router.ts` has none today), key and address staying together, the
+402, 401 and 429 cases, and the cost of a call.
 
 ## Commands
 
