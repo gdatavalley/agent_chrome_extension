@@ -17,7 +17,8 @@ if (process.env.NODE_ENV === 'development' && process.env.E2E_REAL_KEY === '1' &
 
 // Manifest per spec §6.1. optional_host_permissions are requested per-site at
 // runtime; host_permissions stays empty in production. Dev builds (wxt serve,
-// NODE_ENV=development) get http://localhost/* so the E2E harness works.
+// NODE_ENV=development) get http://localhost/* so the E2E harness works, and
+// http://shop.localhost/*, the same server under a second approved name.
 const isDev = process.env.NODE_ENV === 'development';
 
 export default defineConfig({
@@ -34,10 +35,12 @@ export default defineConfig({
     description: '__MSG_extDescription__',
     minimum_chrome_version: '116',
     permissions: [
+      // Not "tabs": opening and watching the run's own tab doesn't need it,
+      // and the store asks for the narrowest set.
       'debugger', 'sidePanel', 'storage', 'unlimitedStorage',
-      'tabs', 'offscreen', 'alarms', 'notifications',
+      'offscreen', 'alarms', 'notifications',
     ],
-    host_permissions: isDev ? ['http://localhost/*', 'https://api.openai.com/*'] : [],
+    host_permissions: isDev ? ['http://localhost/*', 'http://shop.localhost/*', 'https://api.openai.com/*'] : [],
     // localhost is for the dev harness only: production would have to justify
     // it to store review, and nothing in a production build uses it.
     optional_host_permissions: isDev ? ['https://*/*', 'http://localhost/*'] : ['https://*/*'],
@@ -50,7 +53,7 @@ export default defineConfig({
       },
     },
     content_security_policy: {
-      extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
+      extension_pages: "script-src 'self'; object-src 'self'",
     },
   },
 });

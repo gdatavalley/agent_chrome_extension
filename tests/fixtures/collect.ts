@@ -96,3 +96,18 @@ export function newsPage(): string {
   <section class="stories">${stories}</section>
   <footer><ul>${['About', 'Contact', 'Careers', 'Terms', 'Privacy'].map((s) => `<li><a href="/${s}">${s}</a></li>`).join('')}</ul></footer>`;
 }
+
+// Stories spread over table rows, as Hacker News lays them out: a title row,
+// a row of details, a gap. One story is an advert, with no points or comments.
+export function splitRowsPage(): string {
+  const story = (i: number) => `
+    <tr class="athing submission" id="4900${i}"><td align="right" class="title"><span class="rank">${i}.</span></td>
+      <td class="votelinks"><center><a href="/vote?id=4900${i}"><div class="votearrow" title="upvote"></div></a></center></td>
+      <td class="title"><span class="titleline"><a href="https://site${i}.example/a">Story number ${i}</a><span class="sitebit comhead"> (<a href="/from?site=site${i}"><span class="sitestr">site${i}.example</span></a>)</span></span></td></tr>
+    <tr><td colspan="2"></td><td class="subtext">${i === 4 ? '<span class="age"><a href="/item?id=49004">1 hour ago</a></span>' : `<span class="subline">
+      <span class="score">${i * 11} points</span> by <a href="/user?id=ann${i}" class="hnuser">ann${i}</a> <span class="age"><a href="/item?id=4900${i}">${i} hours ago</a></span>
+      | <a href="/hide?id=4900${i}">hide</a> | <a href="/item?id=4900${i}">${i * 3} comments</a></span>`}</td></tr>
+    <tr class="spacer" style="height:5px"></tr>`;
+  return `<center><table id="hnmain"><tbody><tr><td><table><tbody>${[1, 2, 3, 4, 5, 6, 7, 8].map(story).join('')}
+    <tr class="morespace" style="height:10px"></tr><tr><td colspan="2"></td><td class="title"><a href="?p=2" class="morelink">More</a></td></tr></tbody></table></td></tr></tbody></table></center>`;
+}

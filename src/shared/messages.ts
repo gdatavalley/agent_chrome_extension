@@ -20,7 +20,6 @@ export type Request =
   | { type: 'collect:relabel'; runId: string; next?: boolean; hint?: string }
   | { type: 'collect:cancel'; runId: string }
   | { type: 'dataset:clear'; datasetId: string }
-  | { type: 'run:show-me'; runId: string }
   | { type: 'gate:resolve'; gateId: string; approved: boolean }
   | { type: 'task:save'; task: Task }
   // Saved before the column-setup run, so that run has a task to drive.
@@ -48,7 +47,7 @@ export type Request =
         mode?: 'mock' | 'byok' | 'hosted';
         instruction?: string; // generalStart
         readOnly?: boolean; // generalStart
-        runId?: string; // generalSend (default: the latest conversation)
+        runId?: string; // generalSend (default: the latest conversation), approveGates (default: all pending)
         text?: string; // generalSend
         collect?: boolean; // generalStart
         taskId?: string; // collectRun

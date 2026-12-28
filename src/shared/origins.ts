@@ -20,8 +20,10 @@ export const KEY_SITES = [
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
+// "platform.openai.com." (a final dot) is the same place as without it.
 function hostIsKeySite(host: string): boolean {
-  return KEY_SITES.some((site) => host === site || host.endsWith(`.${site}`));
+  const name = host.replace(/\.+$/, '');
+  return KEY_SITES.some((site) => name === site || name.endsWith(`.${site}`));
 }
 
 // Pages a run may be on that aren't websites: blank tabs, pages a site made
@@ -101,6 +103,27 @@ export function originAllowed(url: string, allowlist: readonly string[]): boolea
     if (host === u.hostname) return true;
   }
   return false;
+}
+
+// An automation's own sites. "acme.com" and "www.acme.com" are one site to
+// whoever typed it, and a site listed as http may have moved to https. Any
+// other host has to be listed.
+export function onAutomationSite(url: string, origins: readonly string[]): boolean {
+  if (originAllowed(url, origins)) return true;
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return false;
+  }
+  const bare = (h: string) => h.replace(/^www\./, '');
+  return origins.some((o) => {
+    const listed = originKey(o);
+    if (!listed) return false;
+    const from = new URL(listed);
+    return bare(from.hostname) === bare(host)
+      && (url.startsWith('https://') || (from.protocol === 'http:' && url.startsWith('http://')));
+  });
 }
 
 // The sites a general conversation may use: every granted host permission,

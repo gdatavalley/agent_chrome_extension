@@ -54,6 +54,10 @@ function useCurrentRunId(): string | undefined {
   return runId ?? latestActive;
 }
 
+// The panel fills whatever width the user gives it (the card style it builds
+// on is drawn at 360 px), a scroll bar beside it included.
+const WHOLE_PANEL: React.CSSProperties = { width: '100%', minWidth: 0, minHeight: '100vh', border: 'none', borderRadius: 0 };
+
 export function App() {
   useFreshBalance();
   const runId = useCurrentRunId();
@@ -66,7 +70,7 @@ export function App() {
 
   if (!run) {
     return (
-      <div className="panel" style={{ minHeight: '100vh', border: 'none', borderRadius: 0 }}>
+      <div className="panel" style={WHOLE_PANEL}>
         <div className="panel__body">
           <p className="prose" style={{ color: 'var(--ink-60)' }}>{t('panel.noRun')}</p>
         </div>
@@ -82,7 +86,7 @@ export function App() {
   if (picking) return <PickerPanel key={picking.id} run={run} steps={steps ?? []} step={picking} />;
 
   return (
-    <div className="panel" style={{ minHeight: '100vh', border: 'none', borderRadius: 0 }}>
+    <div className="panel" style={WHOLE_PANEL}>
       <div className="panel__header">
         <span className="panel__title">{run.setup ? t('panel.setup.title') : run.taskTitle}</span>
         <SettingsLink />
@@ -177,7 +181,7 @@ function PickerPanelBody({
   const m = usePicker(run.id, step, maxNew);
   const page = step.picker!.pageUrl.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
   return (
-    <div className="panel" style={{ minHeight: '100vh', border: 'none', borderRadius: 0 }}>
+    <div className="panel" style={WHOLE_PANEL}>
       <div className="panel__header">
         <span className="panel__title">{run.setup ? t('panel.setup.title') : run.taskTitle}</span>
         <SettingsLink />
@@ -362,7 +366,7 @@ function GeneralPanel({ run, steps, gate }: { run: Run; steps: Step[]; gate?: Ga
   const shown = picking ? steps.filter((s) => s.id !== picking.id) : steps;
   const afterDone = (d: Step, seg: Segment) => <AfterDone run={run} done={d} segment={seg} />;
   return (
-    <div className="panel" style={{ minHeight: '100vh', border: 'none', borderRadius: 0 }}>
+    <div className="panel" style={WHOLE_PANEL}>
       <div className="panel__header">
         <span style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
           <span className="panel__title">{t('panel.general.title')}</span>
@@ -675,7 +679,10 @@ function ConfirmGate({ gate }: { gate: Gate }) {
   );
 }
 
+// The run is over, so what helps is a better description or another try.
 function Stuck({ run, steps }: { run: Run; steps: Step[] }) {
+  const task = useLiveQuery(() => db.tasks.get(run.taskId).then((found) => found ?? null), [run.taskId]);
+  const { notice, again } = useRunAgain(run.taskId);
   const last = [...steps].reverse().find((s) => s.kind === 'failure');
   return (
     <>
@@ -688,9 +695,13 @@ function Stuck({ run, steps }: { run: Run; steps: Step[] }) {
       </div>
       <div className="meta" style={{ marginBottom: 7 }}>{t('panel.stuck.help')}</div>
       <div style={{ lineHeight: 1.55, marginBottom: 18 }}>{t('panel.stuck.helpText')}</div>
-      <div style={{ display: 'flex', gap: 7 }}>
-        <button className="btn btn--solid" onClick={() => void send({ type: 'run:show-me', runId: run.id }).catch(() => {})}>{t('panel.stuck.showMe')}</button>
-        <button className="btn btn--outline" onClick={() => void send({ type: 'run:resume', runId: run.id }).catch(() => {})}>{t('panel.stuck.rephrase')}</button>
+      {notice && <div className="alert" style={{ marginBottom: 14 }}>{notice}</div>}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+        {task && (
+          <a className="btn btn--solid" style={{ textDecoration: 'none' }}
+             href={chrome.runtime.getURL('tasks.html') + `#compose/${run.taskId}`} target="_blank" rel="noreferrer">{t('tasks.card.edit')}</a>
+        )}
+        {task && !task.draft && <button className="btn btn--outline" onClick={() => void again()}>{t('panel.complete.runAgain')}</button>}
         <button className="btn btn--ghost" onClick={() => window.close()}>{t('panel.done')}</button>
       </div>
     </>
@@ -754,19 +765,25 @@ function waitingText(run: Run, stopped: 'panel.credits.body' | 'panel.licence.wa
   return run.stepCount === 0 ? t('panel.credits.notStarted') : t(stopped, { n: run.stepCount });
 }
 
-function Complete({ run }: { run: Run }) {
-  const task = useLiveQuery(() => db.tasks.get(run.taskId).then((found) => found ?? null), [run.taskId]);
+// Starts the automation again and shows the new run here, or says why not.
+function useRunAgain(taskId: string) {
   const [notice, setNotice] = useState<string | null>(null);
-  const log = chrome.runtime.getURL('tasks.html') + `#automation/${run.taskId}/run/${run.id}`;
   const again = async () => {
     setNotice(null);
     try {
-      const out = await send<{ runId: string }>({ type: 'run:start', taskId: run.taskId });
+      const out = await send<{ runId: string }>({ type: 'run:start', taskId });
       await send({ type: 'panel:watch', runId: out.runId });
     } catch (err) {
       setNotice(err instanceof Error ? err.message : String(err));
     }
   };
+  return { notice, again };
+}
+
+function Complete({ run }: { run: Run }) {
+  const task = useLiveQuery(() => db.tasks.get(run.taskId).then((found) => found ?? null), [run.taskId]);
+  const log = chrome.runtime.getURL('tasks.html') + `#automation/${run.taskId}/run/${run.id}`;
+  const { notice, again } = useRunAgain(run.taskId);
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>

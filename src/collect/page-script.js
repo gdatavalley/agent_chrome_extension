@@ -192,7 +192,25 @@
     return parts.join(' > ');
   }
 
-  function at(item, path) {
+  // The next element beside el that holds content.
+  function nextPart(el) {
+    var n = el.nextElementSibling;
+    while (n && (SKIP[n.localName] || hiddenEl(n))) n = n.nextElementSibling;
+    return n;
+  }
+
+  // The node a path leads to. "+2 > td" starts at the second element after
+  // the item, for an item spread over several rows (see `splitGroup`); it
+  // finds nothing when another item starts before that.
+  function at(item, path, itemSel) {
+    var beside = /^\+(\d)(?: > (.*))?$/.exec(path);
+    if (beside) {
+      path = beside[2];
+      for (var n = Number(beside[1]); n > 0; n--) {
+        item = nextPart(item);
+        if (!item || item.matches(itemSel)) return null;
+      }
+    }
     if (!path) return item;
     try { return item.querySelector(':scope > ' + path); } catch (e) { return null; }
   }
@@ -310,8 +328,20 @@
     return textOf(node);
   }
 
+  // Text that only joins the pieces inside el: "by" and "|" in
+  // "12 points by Ann | 3 comments". Each piece is then a field of its own.
+  function onlyJoins(el) {
+    var pieces = 0;
+    for (var c = el.firstElementChild; c; c = c.nextElementSibling) {
+      if (!SKIP[c.localName] && !hiddenEl(c)) pieces++;
+    }
+    var words = ownText(el);
+    return pieces > 1 && !/\p{N}/u.test(words) && words.replace(/[^\p{L}]/gu, '').length <= 3;
+  }
+
   // Every value-bearing node inside one item, keyed by kind and path.
-  function fieldsOf(item, into, order) {
+  // `from` is what comes before each path: "+1" for the row after the item.
+  function fieldsOf(item, into, order, from) {
     var seen = 0;
     (function walk(el, inText) {
       for (var c = el.firstElementChild; c && seen < MAX_NODES_PER_ITEM; c = c.nextElementSibling) {
@@ -320,7 +350,7 @@
         if (SKIP[tag] || hiddenEl(c)) continue;
         if (LAYOUT && !rendered(c)) continue;
         var path = null;
-        var p = function () { return path || (path = pathFrom(item, c)); };
+        var p = function () { return path || (path = (from ? from + ' > ' : '') + pathFrom(item, c)); };
         var textHere = false;
         if (tag === 'a') add(into, order, 'link', p(), 'href', read(c, 'href'));
         if (tag === 'img' && !tinyImage(c)) add(into, order, 'image', p(), 'src', imgSrc(c));
@@ -328,7 +358,7 @@
         if (tag === 'time') {
           add(into, order, 'date', p(), 'datetime', read(c, 'datetime'));
           textHere = true;
-        } else if (!inText && (ownText(c) || textBlock(c))) {
+        } else if (!inText && ((ownText(c) && !onlyJoins(c)) || textBlock(c))) {
           add(into, order, 'text', p(), 'text', textOf(c));
           textHere = true;
         }
@@ -336,7 +366,7 @@
       }
     })(item, false);
     // The item itself may carry its text directly (a plain <li>text</li>).
-    if (ownText(item)) add(into, order, 'text', '', 'text', textOf(item));
+    if (ownText(item)) add(into, order, 'text', from || '', 'text', textOf(item));
   }
 
   function add(into, order, kind, path, attr, value) {
@@ -360,11 +390,18 @@
   }
 
   // The fields shared by a set of items, best first, numbered f1…f15.
-  function describe(items) {
+  // `parts` is how many of the elements after each item belong to it.
+  function describe(items, parts) {
     var order = [];
     var perItem = items.map(function (item) {
       var into = {};
-      fieldsOf(item, into, order);
+      fieldsOf(item, into, order, '');
+      var next = item;
+      for (var n = 1; n <= (parts || 0); n++) {
+        next = nextPart(next);
+        if (!next || items.indexOf(next) >= 0) break;
+        fieldsOf(next, into, order, '+' + n);
+      }
       return into;
     });
     var fields = [];
@@ -413,6 +450,73 @@
 
   // --- detection ---------------------------------------------------------------
 
+  // What most of these elements are made of: their tag and their children's.
+  function shape(els) {
+    var seen = {};
+    var best = '';
+    for (var i = 0; i < els.length; i++) {
+      var s = els[i].localName;
+      for (var c = els[i].firstElementChild; c; c = c.nextElementSibling) s += ' ' + c.localName;
+      seen[s] = (seen[s] || 0) + 1;
+      if (!best || seen[s] > seen[best]) best = s;
+    }
+    return best;
+  }
+
+  // Items spread over several siblings: a title row, then a row of details,
+  // then a gap; or <dt>, <dd>. The first kind of element becomes the item and
+  // the rest its parts. Rows that only take turns in colour are alike inside,
+  // so they stay items of their own.
+  function splitGroup(p, bySig) {
+    var kids = [];
+    var sigs = [];
+    for (var c = p.firstElementChild; c; c = c.nextElementSibling) {
+      if (SKIP[c.localName] || hiddenEl(c)) continue;
+      kids.push(c);
+      sigs.push(sig(c));
+    }
+    var best = null;
+    for (var s in bySig) {
+      var members = bySig[s].filter(rendered);
+      if (members.length < 3) continue;
+      var units = {};
+      var top = '';
+      var start = sigs.indexOf(s);
+      for (var i = start, j; i >= 0; i = j) {
+        j = sigs.indexOf(s, i + 1);
+        if (j < 0) break;
+        var unit = sigs.slice(i + 1, j).join('\n');
+        units[unit] = (units[unit] || 0) + 1;
+        if (!top || units[unit] > units[top]) top = unit;
+      }
+      if (!top || units[top] < 0.8 * (bySig[s].length - 1)) continue;
+      var parts = top.split('\n');
+      if (parts.length > 3) continue;
+      // A named kind of row beats a plain one, which may be a heading; then
+      // the one that comes first.
+      if (best && (distinctive(best.sig) > distinctive(s)
+        || (distinctive(best.sig) === distinctive(s) && best.start <= start))) continue;
+      best = { parent: p, sig: s, members: members, parts: parts, start: start };
+    }
+    if (!best) return null;
+    var own = shape(best.members);
+    var says = false;
+    for (var k = 0; k < best.parts.length; k++) {
+      var els = bySig[best.parts[k]] || [];
+      if (!els.some(function (el) { return textOf(el); })) continue;
+      if (shape(els) === own) return null;
+      says = true;
+    }
+    if (!says) return null;
+    // The selector must find these rows only, not their parts as well.
+    var found = queryAll(itemSelector(best)) || [];
+    for (var m = 0; m < found.length; m++) {
+      if (found[m].parentElement === p && bySig[best.sig].indexOf(found[m]) < 0) return null;
+    }
+    best.parts = best.parts.length;
+    return best;
+  }
+
   function groups() {
     var out = [];
     if (!document.body) return out;
@@ -426,6 +530,11 @@
         if (SKIP[c.localName] || hiddenEl(c)) continue;
         var s = sig(c);
         (bySig[s] = bySig[s] || []).push(c);
+      }
+      var split = splitGroup(p, bySig);
+      if (split) {
+        out.push(split);
+        continue;
       }
       for (var s2 in bySig) {
         var members = bySig[s2].filter(rendered);
@@ -483,7 +592,7 @@
       var items = found.filter(rendered);
       if (items.length < 3) continue;
       var sample = items.slice(0, MAX_DETECT_ITEMS);
-      var fields = describe(sample);
+      var fields = describe(sample, g.parts);
       var sc = score(sample, fields);
       if (sc <= 0) continue;
       bySelector[sel] = { itemSelector: sel, count: items.length, fields: fields, score: sc };
@@ -510,7 +619,7 @@
       var values = {};
       for (var j = 0; j < recipe.fields.length; j++) {
         var f = recipe.fields[j];
-        values[f.id] = read(at(item, f.path), f.attr);
+        values[f.id] = read(at(item, f.path, recipe.itemSelector), f.attr);
       }
       rows.push(values);
     }

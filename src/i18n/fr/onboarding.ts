@@ -25,6 +25,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.provider.hostedBody': 'Rien à configurer. Vos automatisations et les données collectées restent sur votre ordinateur. Pour accomplir une tâche, l’agent envoie la page sur laquelle il travaille à nos fournisseurs, en passant par nos serveurs. Nous ne la conservons pas. Nos fournisseurs ne l’utilisent pas pour entraîner leurs modèles et peuvent la conserver jusqu’à 30 jours pour détecter les abus.',
   // <b>…</b> is the clickable part.
   'onboarding.provider.byok': 'Vous avez déjà une clé API ? <b>Utilisez plutôt votre propre clé</b> — la première exécution est gratuite, puis la licence à vie coûte {price}, une seule fois. Vos pages vont directement à votre fournisseur, sans passer par nous.',
+  'onboarding.provider.private': 'Dans les deux cas, les champs de mot de passe sont exclus, et les numéros de carte, les IBAN, les autres numéros longs et les clés API sont retirés avant tout envoi. Quand l’agent ne s’y retrouve pas, il envoie aussi une image de la page où ces parties sont masquées en noir. Les noms et le reste du texte ne sont pas retirés.',
   'onboarding.continue': 'Continuer',
   'onboarding.skip': 'Passer pour l’instant',
 
@@ -33,7 +34,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.hosted.waiting': 'En attente de confirmation…',
   'onboarding.hosted.expired': 'Le code a expiré. Obtenez-en un nouveau pour réessayer.',
   'onboarding.hosted.newCode': 'Obtenir un nouveau code',
-  'onboarding.hosted.tabOpened': 'Un onglet vient de s’ouvrir — connectez-vous-y et saisissez ce code.',
+  'onboarding.hosted.tabOpened': 'Un onglet vient de s’ouvrir. Connectez-vous-y et vérifiez qu’il affiche ce même code.',
   'onboarding.hosted.openAgain': 'Rouvrir l’onglet',
 
   // Step 3, own key: enter and test an API key.
@@ -61,7 +62,6 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   // Step 5: grant the first site.
   'onboarding.site.title': 'Quel site en premier ?',
   'onboarding.site.urlAria': 'URL du site',
-  'onboarding.site.thisTab': '(cet onglet)',
   'onboarding.site.badUrl': 'Cela ne ressemble pas à une URL de site.',
   'onboarding.site.refused': 'Chrome a refusé. Vous pourrez l’accorder plus tard depuis une automatisation.',
   'onboarding.site.grant': 'Accorder l’accès',

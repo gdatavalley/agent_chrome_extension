@@ -22,6 +22,7 @@ import { collectInfoAutomation, InfoButton } from '../../src/ui/InfoButton';
 import { send } from '../../src/shared/messages';
 import { getSetting } from '../../src/memory/db';
 import { costLabel, formatUsdFixed, isLive, needsAccount, outcomeLabel, stepsLabel } from '../../src/shared/run-stats';
+import { soundsLikeWriting } from '../../src/agent/guardrails';
 import { automationDatasetId } from '../../src/collect/store';
 import { dayChoice, daysFor, type DayChoice } from '../../src/shared/schedule';
 import { DEFAULT_COLLECT_LIMITS } from '../../src/collect/dedupe';
@@ -353,7 +354,6 @@ function ConversationData({ datasetId }: { datasetId: string }) {
 // Compose (UI §8): textarea + setting rows, Save returns to where you came from.
 // Read-only defaults ON (§8.2); write-implying words surface a hint but
 // never flip the default silently.
-const WRITE_HINT = /\b(submit|send|pay|rename|upload|post|delete)\b/i;
 
 // Parses one origin per line (or comma separated), tolerating a missing scheme.
 function parseOrigins(raw: string): { origins: string[]; bad: string[] } {
@@ -446,7 +446,7 @@ function Compose({ existing, prefill }: { existing?: Task; prefill?: Prefill }) 
     });
   }, [existing]);
 
-  const writeHint = WRITE_HINT.test(title);
+  const writeHint = soundsLikeWriting(title);
   // A draft (columns being set up) is still a new automation.
   const isNew = !existing || existing.draft === true;
   const leave = () => { location.hash = isNew ? '' : `#automation/${existing!.id}`; };

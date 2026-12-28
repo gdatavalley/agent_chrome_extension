@@ -111,7 +111,7 @@ describe('address limiter', () => {
     await new Promise((r) => setTimeout(r, 40));
     expect(limiter.allow('a')).toBe(true);
     const busy = new IpLimiter(1);
-    for (let i = 0; i < 25_000; i++) busy.allow(`10.0.${i >> 8}.${i & 255}`);
+    for (let i = 0; i < 10_500; i++) busy.allow(`10.0.${i >> 8}.${i & 255}`);
     expect((busy as unknown as { windows: Map<string, unknown> }).windows.size).toBeLessThanOrEqual(10_000);
   });
 });

@@ -1,44 +1,54 @@
-# Store Submission Checklist (Milestone 9)
+# What is left before submitting
 
-## Done in code
+Updated 28 December 2026. The texts are ready in
+[submission-pack.md](submission-pack.md).
 
-- [x] MV3 only; no remotely hosted code (all JS bundled; remote config is data)
-- [x] Fonts bundled as WOFF2 (no CDN requests)
-- [x] Empty `host_permissions`; per-site runtime grants via `optional_host_permissions`
-- [x] No static content scripts — injection on demand only
-- [x] CSP locked (`script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`)
-- [x] No `eval` / `new Function` / remote script loading
-- [x] Permission justifications drafted (`docs/store/permission-justifications.md`)
-- [x] Privacy policy drafted (`docs/store/privacy-policy.md`) — **must be hosted publicly before submission**
-- [x] Data disclosure worksheet (`docs/store/data-disclosure.md`)
+## Waiting for the name and the icon
 
-## Blocked on product decisions (§14)
+- [ ] **Name**, 45 characters at most, without "Google" or "Chrome" in it.
+      Goes in `extName` in the six `public/_locales/*/messages.json`, and in
+      place of `[Product name]` in this folder
+- [ ] **Icon** at 16, 32, 48, 96 and 128 px in `public/icon/`, plus the
+      128 × 128 store icon. It must be readable at 16 px in one colour
+- [ ] Remove `public/wxt.svg`, the starter's logo
+- [ ] New screenshots with the final build: `npm run build`, then
+      `node scripts/store-shots.mjs`
 
-- [ ] **Vertical** (Q1) — drives the single-purpose statement, description's
-      first sentence, and the debugger justification's core noun
-- [ ] **Product name + icon** (Q2) — title ≤45 chars, no superlatives, no
-      Google/Chrome trademarks; icon must read at 16px monochrome
-- [ ] **Category** — follows from the vertical
+## Waiting for the accounts
 
-## Blocked on accounts/payments (deferred — with the user)
+Step by step in [accounts-checklist.md](accounts-checklist.md): the domain, the
+privacy policy at a public address, Paddle's live account, the support email,
+the store's developer account.
 
-- [ ] Privacy policy hosted at a public URL
-- [ ] Cloudflare Worker deployed (production `backend/`)
-- [ ] Supabase project + schema applied (`backend/schema.sql`)
-- [ ] Paddle/LemonSqueezy merchant account + webhook wiring
-- [ ] DPA link for business buyers (§11)
+## Waiting for a decision or a lawyer
 
-## Before submission
+- [ ] Privacy policy: the own-key paragraph, the Limited Use sentence, the
+      effective date and contact, the list of companies
+- [ ] Terms of sale: credits don't expire, and a full refund within 14 days if
+      none were used
+- [ ] The three borderline boxes in [data-disclosure.md](data-disclosure.md)
 
-- [ ] `wxt zip` builds and the zip passes a fresh-profile install smoke test
-- [ ] Source maps included in the submission zip (CWS allows minified bundles
-      but expects source maps for readability)
-- [ ] Manifest `name`/`description` final (description ≤132 chars, first
-      sentence states the single purpose)
-- [ ] Screenshots (1280×800): tasks grid, running ledger, confirm gate,
-      Your data screen — from the real build, not mockups
-- [ ] Promotional tile (440×280) — optional but recommended
-- [ ] Version `0.1.0` (monotonically increasing from here)
-- [ ] `"key"` field REMOVED from any dev manifest (store assigns the ID; the
-      backend allowlist migrates to it)
-- [ ] Budget weeks for review (`debugger` + host patterns = manual review lane)
+## The last hour
+
+- [ ] Version `1.0.0` in `package.json`; every later upload needs a higher one
+- [ ] The build points at the live server, and the live server at Paddle's live
+      account
+- [ ] `npm run zip` passes: it fails on the placeholder name, version or icon
+- [ ] `node scripts/prod-check.mjs` passes on that build
+- [ ] The zip installed by hand in a clean Chrome profile: sign in, one task,
+      one purchase
+- [ ] The reviewers' test account exists and has credits
+
+## Already met
+
+- Manifest V3, no remote code: everything is in the package, fonts included
+- No site access at install; one site at a time, asked by Chrome
+- Seven permissions, each with its reason
+  ([permission-justifications.md](permission-justifications.md)); `tabs` and
+  the WebAssembly allowance were removed on 28 December because nothing needed
+  them
+- What is sent, and to whom, is said inside the product before anything is
+  sent
+- The account and all its data can be deleted inside the product
+- The code is minified, which the store accepts, and not obfuscated, which it
+  refuses

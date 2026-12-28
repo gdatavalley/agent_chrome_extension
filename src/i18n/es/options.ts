@@ -37,6 +37,8 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.guardrails.readOnly': 'Solo lectura',
   'options.guardrails.maxSteps': 'Máximo de pasos',
   'options.guardrails.offOrigin': 'Otros sitios',
+  'options.guardrails.pictures': 'Imágenes de la página',
+  'options.guardrails.picturesNote': 'Cuando el texto de la página no basta para orientarse, el agente envía una imagen de lo que muestra la pestaña. Antes tapa en negro los campos de contraseña, los números de tarjeta, los números largos, las claves de API y las partes que vienen de otros sitios. El texto dentro de fotos o escaneos no se puede tapar.',
   'options.guardrails.limit': 'Límite por conversación',
   'options.guardrails.limitNote': 'Una conversación de General se archiva cuando ha usado esta cantidad de tokens, y empiezas una nueva. Cada paso reenvía toda la conversación, así que una larga cuesta más por paso.',
 

@@ -285,7 +285,8 @@ export interface Step {
 
 export type GateKind =
   | 'form-submit' | 'payment' | 'send' | 'delete'
-  | 'upload' | 'file-overwrite' | 'never-touch';
+  | 'upload' | 'file-overwrite' | 'never-touch'
+  | 'address'; // opening another site with this page's words in the address
 
 export interface Gate {
   id: string;
@@ -375,6 +376,10 @@ export interface GuardrailDefaults {
   allowIframes: boolean;
   maxCreditsPerRun?: number;
   neverSendDomains: string[]; // §5.2 Data — content never sent to any model
+  // Send a picture of the page when the agent can't find its way (private
+  // parts covered, agent/picture.ts). Unset counts as on: settings saved by
+  // earlier versions lack it, so read it through picturesOn().
+  pictures?: boolean;
   // General conversations are archived once they have used this many tokens
   // (prompt + completion, cached included). Optional: older saved settings
   // lack it, so read it through conversationLimit().
@@ -388,6 +393,8 @@ export function conversationLimit(g: Partial<GuardrailDefaults> | undefined): nu
   return typeof v === 'number' && v > 0 ? v : DEFAULT_CONVERSATION_TOKEN_LIMIT;
 }
 
+export const picturesOn = (g: Pick<GuardrailDefaults, 'pictures'>): boolean => g.pictures !== false;
+
 export const DEFAULT_GUARDRAILS: GuardrailDefaults = {
   readOnly: true,
   // Spec §11 suggests 25, but real tasks measured here run past it — a
@@ -399,6 +406,7 @@ export const DEFAULT_GUARDRAILS: GuardrailDefaults = {
   allowOffOrigin: false,
   allowIframes: true,
   neverSendDomains: [],
+  pictures: true,
   conversationTokenLimit: DEFAULT_CONVERSATION_TOKEN_LIMIT,
 };
 
@@ -412,7 +420,7 @@ export interface ModelConfig {
   // rather than being a code change (§7.6).
   reasoningEffort: 'low' | 'medium' | 'high' | 'off';
   // Prompts above this many input tokens are priced higher for the whole
-  // request (gpt-5.6-luna: 2x input, 1.5x output past 272K).
+  // request (gpt-6-luna: 2x input, 1.5x output past 272K).
   longContextThreshold?: number;
   longContextInputMultiplier?: number;
   longContextOutputMultiplier?: number;
@@ -423,10 +431,10 @@ export interface ModelConfig {
 
 // Fallback only — §7.6: model IDs and prices live in remote config.
 export const DEFAULT_MODEL: ModelConfig = {
-  model: 'gpt-5.6-luna',
-  inputPer1M: 0.2,
-  cachedInputPer1M: 0.02,
-  outputPer1M: 1.2,
+  model: 'gpt-6-luna',
+  inputPer1M: 0.1,
+  cachedInputPer1M: 0.01,
+  outputPer1M: 0.5,
   reasoningEffort: 'low',
   longContextThreshold: 272_000,
   longContextInputMultiplier: 2,

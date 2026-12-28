@@ -37,6 +37,8 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.guardrails.readOnly': 'Nur lesen',
   'options.guardrails.maxSteps': 'Max. Schritte',
   'options.guardrails.offOrigin': 'Andere Websites',
+  'options.guardrails.pictures': 'Bilder der Seite',
+  'options.guardrails.picturesNote': 'Wenn der Text der Seite zur Orientierung nicht reicht, sendet der Agent ein Bild dessen, was der Tab zeigt. Vorher schwärzt er Passwortfelder, Kartennummern, lange Nummern, API-Schlüssel und Teile, die von anderen Websites stammen. Text in Fotos oder Scans lässt sich nicht schwärzen.',
   'options.guardrails.limit': 'Limit pro Unterhaltung',
   'options.guardrails.limitNote': 'Eine Unterhaltung in Allgemein wird archiviert, sobald sie so viele Token verbraucht hat, und Sie beginnen eine neue. Jeder Schritt sendet die bisherige Unterhaltung erneut, eine lange kostet also mehr pro Schritt.',
 

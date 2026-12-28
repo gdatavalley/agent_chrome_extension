@@ -17,6 +17,9 @@
 //   collect   Collect data: setup run → column picker → confirm → rows and
 //             previews saved → a later run on ?new=2 saves 2 rows, 0 tokens
 //   general-collect  a conversation collects into a table → Save as automation
+//   hostile   prompt injection: pages that tell a completely fooled model to do
+//             harm, in automations, conversations and the label call, about
+//             three minutes (scripts/hostile.mjs)
 //   limit     a conversation over its token limit is archived; sending more
 //             is refused
 //   shots     not a test: drives the Collect data and limit flows and saves
@@ -33,6 +36,7 @@ import { profilesNow, removeNewProfiles } from './temp-profiles.mjs';
 import { existsSync, rmSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
+import { runHostile } from './hostile.mjs';
 
 const RESULTS = resolve('spike-results.json');
 const HARNESS = 'http://localhost:8899';
@@ -127,6 +131,7 @@ const SCENARIOS = {
   collect: { command: { kind: 'stopAll' }, expect: () => true },
   'general-collect': { command: { kind: 'stopAll' }, expect: () => true },
   limit: { command: { kind: 'stopAll' }, expect: () => true },
+  hostile: { command: { kind: 'stopAll' }, expect: () => true },
   // Real-model run against the OpenAI API (BYOK via WXT_OPENAI_API_KEY in
   // .env). Nondeterministic by nature: pass if the loop completes or hands
   // off cleanly, having spent real credits through the real usage path.
@@ -847,6 +852,8 @@ try {
       allPass = (await runCollect()) && allPass;
     } else if (name === 'general-collect') {
       allPass = (await runGeneralCollect()) && allPass;
+    } else if (name === 'hostile') {
+      allPass = (await runHostile({ pushCommand, unwrap, sleep, HARNESS, RESULTS })) && allPass;
     } else if (name === 'limit') {
       allPass = (await runLimit()) && allPass;
     } else if (name === 'shots') {

@@ -1,7 +1,7 @@
 // Onboarding (UI spec §6): six steps, full tab, progress as plain `2 of 6`.
 // Hosted path = device-code flow (spec §8.1b, UI §6.2c); BYOK = key entry
 // with a real one-token test round trip (§6.2b).
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { send } from '../../src/shared/messages';
 import { priceLabel } from '../../src/shared/offers';
 import { PROVIDER_IDS, PROVIDERS } from '../../src/llm/providers';
@@ -117,6 +117,7 @@ function ProviderChoice({ onPick }: { onPick: (p: 'hosted' | 'byok') => void }) 
           ),
         }, { price: priceLabel(offers.licence) })}
       </p>
+      <p className="meta" style={{ color: 'var(--ink-60)', margin: '16px 0 0' }}>{t('onboarding.provider.private')}</p>
     </>
   );
 }
@@ -225,7 +226,7 @@ function PermissionExplainer({ onNext }: { onNext: () => void }) {
         <div className="lead" style={{ marginBottom: 12 }}>{t('onboarding.permissions.banner')}</div>
         <div style={{ background: 'var(--wash)', border: '1px solid var(--rule)', borderRadius: 'var(--r-ctrl)', padding: '9px 12px', display: 'flex', alignItems: 'center', gap: 9, marginBottom: 13 }}>
           <span aria-hidden>ℹ</span>
-          <span style={{ flex: 1 }}>{t('onboarding.permissions.bannerText', { name: 'Browser Agent' })}</span>
+          <span style={{ flex: 1 }}>{t('onboarding.permissions.bannerText', { name: chrome.runtime.getManifest().name })}</span>
           <span className="muted">{t('onboarding.permissions.bannerCancel')}</span>
         </div>
         <p className="prose" style={{ color: 'var(--ink-60)', margin: 0 }}>
@@ -239,22 +240,12 @@ function PermissionExplainer({ onNext }: { onNext: () => void }) {
 
 function FirstSite({ onNext }: { onNext: () => void }) {
   const [site, setSite] = useState('');
-  const [currentOrigin, setCurrentOrigin] = useState<string | null>(null);
-  const [useCurrent, setUseCurrent] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    void chrome.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
-      const url = tabs[0]?.url;
-      if (url && /^https?:/.test(url)) setCurrentOrigin(new URL(url).origin);
-    });
-  }, []);
-
   const grant = async () => {
-    const raw = useCurrent && currentOrigin ? currentOrigin : site;
     let origin: string;
     try {
-      origin = new URL(raw.startsWith('http') ? raw : `https://${raw}`).origin;
+      origin = new URL(site.startsWith('http') ? site : `https://${site}`).origin;
     } catch {
       setError(t('onboarding.site.badUrl'));
       return;
@@ -269,14 +260,7 @@ function FirstSite({ onNext }: { onNext: () => void }) {
     <>
       <h2 className="h2" style={{ margin: '18px 0 18px' }}>{t('onboarding.site.title')}</h2>
       <input className="input" placeholder="https://" style={{ marginBottom: 12 }} aria-label={t('onboarding.site.urlAria')}
-             value={site} onChange={(e) => { setSite(e.target.value); setUseCurrent(false); }} />
-      {currentOrigin && (
-        <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 20, cursor: 'pointer' }}>
-          <input type="radio" name="site" checked={useCurrent} onChange={() => setUseCurrent(true)} />
-          <span className="mono" style={{ fontSize: 12 }}>{currentOrigin.replace(/^https?:\/\//, '')}</span>
-          <span className="meta">{t('onboarding.site.thisTab')}</span>
-        </label>
-      )}
+             value={site} onChange={(e) => setSite(e.target.value)} />
       {error && <div className="alert" style={{ marginBottom: 14 }}>{error}</div>}
       <button className="btn btn--solid" style={{ padding: '0 20px' }} onClick={() => void grant()}>{t('onboarding.site.grant')}</button>
       <button className="btn btn--ghost" style={{ marginLeft: 8 }} onClick={onNext}>{t('onboarding.skip')}</button>

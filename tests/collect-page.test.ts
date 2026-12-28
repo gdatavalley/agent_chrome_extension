@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import PAGE_SCRIPT from '../src/collect/page-script.js?raw';
 import { pageExpression } from '../src/collect/extract';
 import type { Candidate, CandidateField, DetectResult } from '../src/shared/types';
-import { feedPage, feedPost, invoicesPage, newsPage } from './fixtures/collect';
+import { feedPage, feedPost, invoicesPage, newsPage, splitRowsPage } from './fixtures/collect';
 
 interface Api {
   version: number;
@@ -131,6 +131,45 @@ describe('page script: invoice table', () => {
     expect(values).toContain('Northgate');
     expect(values).toContain('INV-2026-0710');
     expect(values).toContain('€1200.00');
+  });
+});
+
+describe('page script: items spread over several rows', () => {
+  const read = (c: Candidate) => api().extract(recipeOf(c)).rows;
+
+  it('joins the title row and the details row of each story', () => {
+    set(splitRowsPage());
+    const top = api().detect().candidates[0]!;
+    expect(top.count).toBe(8);
+    const rows = read(top);
+    expect(rows).toHaveLength(8);
+    expect(Object.values(rows[1]!)).toEqual(expect.arrayContaining([
+      'https://site2.example/a', 'Story number 2', '22 points', 'ann2', '2 hours ago', '6 comments',
+    ]));
+  });
+
+  it('leaves blank what one item lacks, and never takes it from the next', () => {
+    set(splitRowsPage());
+    const top = api().detect().candidates[0]!;
+    const points = top.fields.find((f) => f.samples[0] === '11 points')!;
+    expect(read(top).map((r) => r[points.id])).toEqual(['11 points', '22 points', '33 points', '', '55 points', '66 points', '77 points', '88 points']);
+    // Without its details row, a story doesn't read the following story's.
+    document.querySelectorAll('.subtext')[1]!.parentElement!.remove();
+    document.querySelectorAll('.spacer')[1]!.remove();
+    expect(read(top)[1]![points.id]).toBe('');
+    expect(read(top)[2]![points.id]).toBe('33 points');
+  });
+
+  it('joins a term and its description', () => {
+    set(`<dl class="faq">${['Shipping', 'Returns', 'Payment', 'Warranty', 'Contact'].map((t) => `<dt>${t}</dt><dd>All about ${t.toLowerCase()} here</dd>`).join('')}</dl>`);
+    const top = api().detect().candidates[0]!;
+    expect(read(top).map((r) => Object.values(r))).toContainEqual(['Returns', 'All about returns here']);
+    expect(top.count).toBe(5);
+  });
+
+  it('keeps rows that only alternate in colour as items of their own', () => {
+    set(`<table><tbody>${[...Array(8)].map((_, i) => `<tr class="row-${i % 2 ? 'b' : 'a'}"><td>Item ${i}</td><td>${i * 7}.50</td></tr>`).join('')}</tbody></table>`);
+    for (const c of api().detect().candidates) expect(c.fields.every((f) => !f.path.startsWith('+'))).toBe(true);
   });
 });
 

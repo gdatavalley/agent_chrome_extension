@@ -98,9 +98,7 @@ export const panel: { readonly [K in keyof typeof en]: string } = {
   'panel.stuck.triedDefault': 'Cercato l’elemento che serve all’attività',
   'panel.stuck.retried': 'Atteso e riprovato',
   'panel.stuck.help': 'Cosa aiuterebbe',
-  'panel.stuck.helpText': 'Mostrami dove cliccare, o descrivilo in un altro modo.',
-  'panel.stuck.showMe': 'Mostrami',
-  'panel.stuck.rephrase': 'Riformula',
+  'panel.stuck.helpText': 'Descrivilo in un altro modo, con il nome del pulsante o del link come appare nella pagina.',
 
   // Out of hosted credits. {credits} and {price} are filled in.
   'panel.credits.title': 'Hai finito i crediti',

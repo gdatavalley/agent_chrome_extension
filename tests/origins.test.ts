@@ -17,6 +17,8 @@ describe('pages no run may use (work package E)', () => {
       'https://console.cloud.google.com/apis/credentials', 'https://openrouter.ai/settings/keys',
       'https://www.openrouter.ai/', 'https://opencode.ai/auth', 'http://api.anthropic.com/',
       'blob:https://platform.openai.com/0b6d-4f',
+      // A final dot is the same place, written differently.
+      'https://platform.openai.com./api-keys', 'https://www.openrouter.ai./settings/keys',
     ]) expect(offLimits(url), url).toEqual({ kind: 'key-site', site: expect.any(String) });
     expect(offLimits('https://console.anthropic.com/x')).toEqual({ kind: 'key-site', site: 'console.anthropic.com' });
   });

@@ -2,12 +2,16 @@
 
 The product ships in English, Italian, French, Spanish, German and European
 Portuguese. English is the source (`src/i18n/en/*.ts`); each other language is
-one file (`src/i18n/it.ts` and so on) that must contain every key.
+a folder with the same files (`src/i18n/it/*.ts` and so on) that must contain
+every key.
 
 ## For reviewers
 
-1. Run `npm run i18n:sheet`. It writes one spreadsheet per language to
-   `docs/i18n/review/review-<lang>.xlsx`.
+What to send a reviewer: `how-to-review.md`, their sheet, their language's part
+of `docs/store/listing.md`, and this file.
+
+1. Run `npm run i18n:sheet` just before sending. It writes one spreadsheet per
+   language to `docs/i18n/review/review-<lang>.xlsx`.
 2. Each row is one text: where it appears, the English, the translation, and two
    empty columns, **Suggested change** and **Comment**. Fill those in; don't edit
    the translation column.

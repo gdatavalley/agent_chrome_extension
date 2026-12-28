@@ -4,7 +4,7 @@
     "description": "Product name; not translated until the name is final."
   },
   "extDescription": {
-    "message": "Um agente de IA que realiza tarefas no seu próprio navegador e mostra cada passo.",
+    "message": "Um agente de IA que faz por si tarefas repetitivas em páginas web, nos sites que autorizar. Vê cada passo.",
     "description": "Store and chrome://extensions description, 132 characters at most."
   },
   "actionTitle": {

@@ -377,7 +377,14 @@ export async function stopRun(runId: string): Promise<void> {
     await db.runs.update(runId, { state: 'stopped:user', endedAt: Date.now() });
     await detachForRun(runId);
   }
+  await closeGates(runId);
   await refreshBadge();
+}
+
+// What an ended run was still asking: a later yes must find nothing to do.
+async function closeGates(runId: string): Promise<void> {
+  await db.gates.where('runId').equals(runId).filter((g) => g.status === 'pending')
+    .modify({ status: 'stopped', resolvedAt: Date.now() });
 }
 
 export async function stopAllRuns(): Promise<void> {
@@ -409,8 +416,7 @@ export async function endInterruptedRuns(): Promise<void> {
   const cut = runs.filter((r) => loopIsLive(r) || (r.scheduled && r.state === 'paused:detached'));
   const why = msg('error.interrupted');
   for (const { id } of cut) {
-    await db.gates.where('runId').equals(id).filter((g) => g.status === 'pending')
-      .modify({ status: 'stopped', resolvedAt: Date.now() });
+    await closeGates(id);
     await db.runs.update(id, { state: 'stopped:cap', endedAt: Date.now(), error: inEnglish(why), errorMsg: why });
     await notifyIfUnattended((await db.runs.get(id))!);
   }
@@ -484,6 +490,7 @@ export async function resolveGate(gateId: string, approved: boolean): Promise<vo
   const gate = await db.gates.get(gateId);
   if (!gate) return;
   const run = await db.runs.get(gate.runId);
+  if (gate.status !== 'pending' || run?.state !== 'paused:gate') return; // already answered, or the run has ended
   await db.gates.update(gateId, { status: approved ? 'approved' : 'stopped', resolvedAt: Date.now() });
   await chrome.alarms.clear(GATE_DETACH_ALARM + gate.runId);
 
@@ -573,6 +580,11 @@ async function attachDebugger(tabId: number, runId: string): Promise<void> {
     // SW restarts lose the registry — the debugger may already be attached.
     if (!/already attached/i.test(String(err))) throw err;
   }
+  // The page goes on drawing as if it were in front. Without this Chrome stops
+  // drawing a tab the user has left, and scrolling it never returns: the run
+  // would hang whenever they switch tab or a second run opens. Ends with the
+  // debugger.
+  await chrome.debugger.sendCommand({ tabId }, 'Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
   attachedRuns.set(tabId, runId);
 }
 

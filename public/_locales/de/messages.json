@@ -4,7 +4,7 @@
     "description": "Product name; not translated until the name is final."
   },
   "extDescription": {
-    "message": "Ein KI-Agent, der Aufgaben in Ihrem eigenen Browser erledigt und jeden Schritt zeigt.",
+    "message": "Ein KI-Agent, der wiederkehrende Aufgaben auf Webseiten erledigt, nur auf Websites, die Sie erlauben. Sie sehen jeden Schritt.",
     "description": "Store and chrome://extensions description, 132 characters at most."
   },
   "actionTitle": {

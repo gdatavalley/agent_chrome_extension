@@ -25,6 +25,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.provider.hostedBody': 'Nada para configurar. As suas automatizações e os dados recolhidos ficam no seu computador. Para fazer uma tarefa, o agente envia a página em que está a trabalhar aos nossos fornecedores, através dos nossos servidores. Não a guardamos. Os nossos fornecedores não treinam com ela e podem guardá-la até 30 dias para detetar abusos.',
   // <b>…</b> is the clickable part.
   'onboarding.provider.byok': 'Já tem uma chave de API? <b>Use antes a sua própria chave</b> — a primeira execução é gratuita; depois, a licença vitalícia custa {price}, uma só vez. As suas páginas vão diretamente para o seu fornecedor, sem passar por nós.',
+  'onboarding.provider.private': 'Em ambos os casos, os campos de palavra-passe ficam de fora, e os números de cartão, os IBAN, outros números longos e as chaves de API são retirados antes de qualquer envio. Quando o agente não consegue orientar-se, envia também uma imagem da página com essas partes tapadas a preto. Os nomes e o resto do texto não são retirados.',
   'onboarding.continue': 'Continuar',
   'onboarding.skip': 'Ignorar por agora',
 
@@ -33,7 +34,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.hosted.waiting': 'À espera de confirmação…',
   'onboarding.hosted.expired': 'O código expirou. Obtenha um novo para tentar novamente.',
   'onboarding.hosted.newCode': 'Obter um novo código',
-  'onboarding.hosted.tabOpened': 'Acabou de abrir um separador — inicie sessão aí e introduza este código.',
+  'onboarding.hosted.tabOpened': 'Acabou de abrir um separador. Inicie sessão aí e confirme que mostra este mesmo código.',
   'onboarding.hosted.openAgain': 'Abrir o separador novamente',
 
   // Step 3, own key: enter and test an API key.
@@ -61,7 +62,6 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   // Step 5: grant the first site.
   'onboarding.site.title': 'Que site primeiro?',
   'onboarding.site.urlAria': 'URL do site',
-  'onboarding.site.thisTab': '(este separador)',
   'onboarding.site.badUrl': 'Isso não parece um URL de site.',
   'onboarding.site.refused': 'O Chrome recusou. Pode conceder o acesso mais tarde a partir de uma automatização.',
   'onboarding.site.grant': 'Conceder acesso',

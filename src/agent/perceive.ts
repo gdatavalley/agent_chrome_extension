@@ -4,6 +4,7 @@
 // feeds the structural fingerprint (§4.1). Password fields are never read
 // (§5.2): nodes marked protected are excluded from the menu entirely.
 import { cdpExec, type AxNode } from './cdp';
+import { oneLine, quoted } from './page-text';
 
 const INTERACTIVE_ROLES = new Set([
   'link', 'button', 'textbox', 'searchbox', 'combobox', 'listbox',
@@ -44,8 +45,7 @@ export function formatMenu(
   const lines: string[] = [];
   let size = 0;
   for (const e of elements) {
-    const name = e.name.length > limits.maxNameChars ? `${e.name.slice(0, limits.maxNameChars)}…` : e.name;
-    const line = `${e.index}. ${e.role} "${name}"`;
+    const line = `${e.index}. ${e.role} ${quoted(e.name, limits.maxNameChars)}`;
     if (size + line.length + 1 > limits.maxMenuChars) {
       lines.push(`(${elements.length - lines.length} more elements on this page are not listed)`);
       break;
@@ -99,7 +99,7 @@ export async function perceive(runId: string, tabId: number): Promise<Perception
   for (const n of nodes) {
     if (n.ignored || isProtected(n)) continue;
     const role = axString(n.role);
-    const name = axString(n.name);
+    const name = oneLine(axString(n.name));
     if (INTERACTIVE_ROLES.has(role) && (name.length > 0 || NAMELESS_OK.has(role)) && n.backendDOMNodeId) {
       elements.push({ index: elements.length + 1, role, name, backendNodeId: n.backendDOMNodeId });
     }

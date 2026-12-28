@@ -81,6 +81,38 @@ function luhn(digits: string): boolean {
   return sum % 10 === 0;
 }
 
+// The check digits of an IBAN (ISO 7064, mod 97).
+function ibanChecks(compact: string): boolean {
+  let rest = 0;
+  for (const c of compact.slice(4) + compact.slice(0, 4)) {
+    const n = parseInt(c, 36);
+    rest = (rest * (n > 9 ? 100 : 10) + n) % 97;
+  }
+  return rest === 1;
+}
+
+// A private value in a text: where it is, and whether it is certainly one (a
+// key, a card number or an IBAN whose check digits fit).
+export interface PrivateRange { start: number; end: number; sure: boolean }
+
+/** What redactText() would take out of `text`, by position: the same rules,
+ *  for covering it in a picture (agent/picture.ts). */
+export function privateRanges(text: string): PrivateRange[] {
+  const out: PrivateRange[] = [];
+  for (const re of KEY_PATTERNS) {
+    for (const m of text.matchAll(re)) out.push({ start: m.index, end: m.index + m[0].length, sure: true });
+  }
+  for (const p of PATTERNS) {
+    for (const m of text.matchAll(p.re)) {
+      const compact = m[0].replace(/[\s-]/g, '');
+      if (p.name === 'iban' && (compact.length < 15 || compact.length > 34)) continue;
+      const sure = p.name === 'iban' ? ibanChecks(compact) : p.name === 'card' && luhn(compact);
+      out.push({ start: m.index, end: m.index + m[0].length, sure });
+    }
+  }
+  return out;
+}
+
 export function redactText(input: string, extraPatterns: RegExp[] = []): string {
   // Keys first: a key's digits would otherwise be cut up by the number rules.
   let out = redactKeys(input);

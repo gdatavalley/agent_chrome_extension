@@ -9,13 +9,14 @@ import {
 } from '../../src/ui/shared';
 import { Buy, OwnKeySignIn, SignIn } from '../../src/ui/Purchase';
 import { KeyTip } from '../../src/ui/KeyTip';
+import { WhatIsSent } from '../../src/ui/WhatIsSent';
 import { BillingCheck } from '../../src/ui/BillingCheck';
 import { watchRun } from '../../src/ui/panel';
 import { send } from '../../src/shared/messages';
 import { costLabel, creditsLabel, formatUsdFixed, outcomeLabel } from '../../src/shared/run-stats';
 import { approvedOrigins } from '../../src/shared/origins';
 import {
-  DEFAULT_GUARDRAILS, conversationLimit,
+  DEFAULT_GUARDRAILS, conversationLimit, picturesOn,
   type GuardrailDefaults, type KeyRecord, type ProviderId, type Run,
 } from '../../src/shared/types';
 import { getSetting, setSetting } from '../../src/memory/db';
@@ -205,6 +206,10 @@ function Guardrails() {
       </div>
       {/* "New tabs" and "Enter iframes" come back once the agent enforces them. */}
       <Row label={t('options.guardrails.offOrigin')} on={() => void update({ allowOffOrigin: !g.allowOffOrigin })} onState={g.allowOffOrigin} />
+      <Row
+        label={t('options.guardrails.pictures')} note={t('options.guardrails.picturesNote')}
+        on={() => void update({ pictures: !picturesOn(g) })} onState={picturesOn(g)}
+      />
       <ConversationLimit value={conversationLimit(g)} onChange={(n) => void update({ conversationTokenLimit: n })} />
     </>
   );
@@ -236,12 +241,15 @@ function ConversationLimit({ value, onChange }: { value: number; onChange: (n: n
   );
 }
 
-function Row({ label, on, onState }: { label: string; on: () => void; onState: boolean }) {
+function Row({ label, note, on, onState }: { label: string; note?: string; on: () => void; onState: boolean }) {
   const value = onState ? t('options.on') : t('options.off');
   return (
-    <div className="setting-row">
-      <span>{label}</span>
-      <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+    <div className="setting-row" style={note ? { alignItems: 'flex-start' } : undefined}>
+      <span>
+        {label}
+        {note && <span className="meta" style={{ display: 'block', color: 'var(--ink-60)', maxWidth: '44ch' }}>{note}</span>}
+      </span>
+      <span style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 'none' }}>
         <span className="mono meta">{value}</span>
         <button className={`toggle${onState ? ' toggle--on' : ''}`} style={{ border: 'none' }} onClick={on} aria-label={t('options.toggleAria', { label, value })}>
           <span className="toggle__knob" />
@@ -319,6 +327,7 @@ function Keys() {
         <p className="prose" style={{ color: 'var(--ink-60)', margin: 0, maxWidth: '58ch' }}>
           {t('options.keys.creditsIntro')}
         </p>
+        <WhatIsSent mode="credits" style={{ margin: '10px 0 0' }} />
         {keys.length > 0 && (
           <p className="prose" style={{ color: 'var(--ink-60)', margin: '10px 0 0', maxWidth: '58ch' }}>
             {tn('options.keys.unused', keys.length)}
@@ -436,6 +445,7 @@ function AddKey() {
         {t('options.keys.addNote')}
       </p>
       <KeyTip spec={spec} style={{ marginTop: 8 }} />
+      <WhatIsSent mode="ownKey" style={{ margin: '8px 0 0' }} />
       {error && <div className="alert" style={{ marginTop: 12 }}>{error}</div>}
     </div>
   );
@@ -707,7 +717,7 @@ function Account() {
         <span>{t('options.account.signIn')}</span>
         <span className="mono meta">{t(signedIn ? 'options.account.signedIn' : 'options.account.signedOut')}</span>
       </div>
-      {!signedIn && <div style={{ margin: '6px 0 12px' }}><SignIn /></div>}
+      {!signedIn && <div style={{ margin: '6px 0 12px' }}><SignIn ownKey={mode === 'byok'} /></div>}
       {signedIn && <SignOut />}
       {mode === 'byok' && (
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '12px 0 0', maxWidth: '58ch' }}>

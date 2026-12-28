@@ -25,6 +25,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.provider.hostedBody': 'Nada que configurar. Tus automatizaciones y los datos recopilados se quedan en tu ordenador. Para hacer una tarea, el agente envía la página en la que trabaja a nuestros proveedores, a través de nuestros servidores. No la guardamos. Nuestros proveedores no entrenan con ella y pueden guardarla hasta 30 días para detectar abusos.',
   // <b>…</b> is the clickable part.
   'onboarding.provider.byok': '¿Ya tienes una clave de API? <b>Usa tu propia clave</b> — la primera ejecución es gratis; después, la licencia de por vida cuesta {price}, una sola vez. Tus páginas van directamente a tu proveedor, sin pasar por nosotros.',
+  'onboarding.provider.private': 'En ambos casos, los campos de contraseña quedan fuera, y los números de tarjeta, los IBAN, otros números largos y las claves de API se quitan antes de enviar nada. Cuando el agente no logra orientarse, también envía una imagen de la página con esas partes tapadas en negro. Los nombres y el resto del texto no se quitan.',
   'onboarding.continue': 'Continuar',
   'onboarding.skip': 'Omitir por ahora',
 
@@ -33,7 +34,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.hosted.waiting': 'Esperando confirmación…',
   'onboarding.hosted.expired': 'El código ha caducado. Pide uno nuevo para volver a intentarlo.',
   'onboarding.hosted.newCode': 'Pedir un código nuevo',
-  'onboarding.hosted.tabOpened': 'Se acaba de abrir una pestaña — inicia sesión allí e introduce este código.',
+  'onboarding.hosted.tabOpened': 'Se acaba de abrir una pestaña. Inicia sesión allí y comprueba que muestra este mismo código.',
   'onboarding.hosted.openAgain': 'Volver a abrir la pestaña',
 
   // Step 3, own key: enter and test an API key.
@@ -61,7 +62,6 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   // Step 5: grant the first site.
   'onboarding.site.title': '¿Con qué sitio empiezas?',
   'onboarding.site.urlAria': 'URL del sitio',
-  'onboarding.site.thisTab': '(esta pestaña)',
   'onboarding.site.badUrl': 'Eso no parece la URL de un sitio.',
   'onboarding.site.refused': 'Chrome lo ha rechazado. Puedes concederlo más adelante desde una automatización.',
   'onboarding.site.grant': 'Conceder acceso',

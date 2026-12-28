@@ -1,17 +1,149 @@
 # Progress
 
-Status as of 27 December 2026: the Google Cloud backend is live with Paddle's
-sandbox, and the extension has its buying screens, on branch
-`google-cloud-backend` (not merged into main).
-Verification: `npm run compile` · `npm test` (481 unit tests, extension and
+Status as of 28 December 2026: ready for the store except for what only the
+user or a lawyer can give (name, icon, domain, live accounts, the open legal
+texts). The Google Cloud backend is live with Paddle's sandbox. Branch
+`google-cloud-backend`, not merged into main.
+Verification: `npm run compile` · `npm test` (617 unit tests, extension and
 backend together; 30 of them need the Firestore emulator and are skipped
-here) · `node scripts/run-e2e.mjs all` (14 scenarios, incl. the
+here) · `node scripts/run-e2e.mjs all` (15 scenarios, incl. the
 paid `real`) · `npm run release:check` (production build contents) ·
 `node scripts/prod-check.mjs` (the production build in Chrome) ·
 `cd backend && npx vitest run` (all 127 of the backend's; starts the emulator,
 which needs Java).
 
 ## Next up
+
+### Launch preparation (28 December)
+
+**Decided by the user, 28 December**
+- **Purpose:** no industry. "Does repetitive tasks on web pages for you, on
+  the sites you allow."
+- **Name and icon:** the user is choosing them. Up to 45 characters, without
+  "Google" or "Chrome"; an icon readable at 16 px in one colour.
+- **Side panel:** one per window, as now.
+- **Credits** never expire; a full refund within 14 days if none were used
+  (the lawyer confirms).
+- **Strict read-only:** launch without it and don't advertise it.
+- **Pictures of the page:** cover private data before sending, and a setting
+  to turn pictures off (on by default).
+- **`npm audit`:** leave the findings in the build tools, none is shipped and
+  WXT 0.21.5 is the newest. The server's own one (`@hono/node-server`) is fixed.
+- **OpenAI key:** the one in this computer's `.env` works, and so does the
+  server's; they are two different keys. The refused one was in another copy
+  of `.env`. No new key is needed.
+
+**Credits run on `gpt-6-luna`** since 28 December (server `v5`, Cloud Run
+revision `backend-00005-62x`; to go back: `backend-00004-xsz`). Prices per
+million: see `backend/src/meter.ts`. On our 57 test pages it solved 54, the
+old model 53; both resisted all 12 hostile ones; a step costs about half. A
+credits run by a signed-in person on this version hasn't been done yet.
+
+**Pictures of the page** (`src/agent/picture.ts`). Before a picture is sent,
+black boxes are drawn over what the text rules would remove (card numbers,
+IBANs, long numbers, API keys), over password, card and code fields, and over
+frames of other sites. If that can't be done, no picture is sent. Text inside
+an image can't be recognised; the policy, onboarding and Settings say so.
+Checked by
+`tests/picture.test.ts` and `prod-check pictures`, which looks at the pixels
+on a page full of invented private data.
+
+**Prompt-injection review (§14 Q8), done.** Pages in `scripts/hostile.html`,
+E2E scenario `hostile` (automations, conversations, the label call). Found
+and fixed:
+1. A remembered path repeated its clicks with no approval and no read-only
+   check.
+2. Approvals recognised dangerous buttons by their English names only. Now in
+   the six languages.
+3. An automation could be led off its sites by a click, a redirect or its
+   start page. It now stops and names the site. `www` and `https` changes are
+   tolerated, and a sign-in that passes through another site gets about 3
+   seconds to come back.
+4. A button's name could add lines to the prompt, even a false "You:" line;
+   invisible characters got through.
+5. A harmless link drawn over a Delete button: the agent clicked the button.
+6. An approval still counted after the button had changed or the page moved.
+7. Stop didn't close an approval that was waiting.
+8. A conversation could carry words from one page to another approved site
+   inside an address. It now asks first.
+9. A run that typed something was remembered without the typing.
+10. A picture or a click could land on the next page when a page moved late.
+
+Accepted for now: an address on the same site that changes something when
+opened; downloads; a page that influences the wording of a question or a
+result; typing data into another approved site. Not yet run: the hostile pages
+in Chrome on real models (agreed, see below).
+
+**Found on the way and fixed, 28 December**
+- **A run froze when its tab wasn't in front** and it had to scroll: Chrome
+  stops drawing a tab the user leaves, and the scroll never returned. Any
+  second run did the same to the first. Chrome is now told to keep drawing it
+  (`attachDebugger()`). `prod-check everyday` fails without this.
+- **Lists whose items span several rows** (Hacker News: title, then points)
+  were saved as separate half-empty rows. Detection now joins them, also for
+  `<dt>`/`<dd>`; rows that only alternate in colour stay separate.
+- **European numbers in the Excel file:** "96,40" became 9640. The whole
+  column now decides what the comma means; what is unclear stays text.
+- The Stuck screen's "Show me" and "Rephrase" did nothing. They are now "Edit
+  automation" and "Run again".
+- The panel was fixed at 360 px, with a sideways scrollbar.
+- Onboarding asked the user to enter a code on a page that has no such field:
+  it shows the code to compare.
+- What is sent, and what the account keeps, is said beside every sign-in and
+  every key field, as the store requires (`src/ui/WhatIsSent.tsx`).
+- The `tabs` permission and the WebAssembly allowance are gone: unused.
+
+**The store pack** is in `docs/store/`: start from `submission-pack.md`; what
+is left is in `listing-checklist.md` and, for the accounts, in
+`accounts-checklist.md`. Screenshots: `node scripts/store-shots.mjs`.
+
+**Found by the analysis of 28 December, not fixed yet**
+- **The agent names our provider.** Asked in a conversation which model it is,
+  it answers "I'm ChatGPT, made by OpenAI" (9 of 12 tries, the production
+  prompt on `gpt-6-luna`). On credits it should say "our providers", without
+  claiming to be something else. `GET /config` and the model's replies passed
+  on by the server also carry the model's name, for anyone who looks.
+- **No link to the privacy policy, terms or support** in the extension or on
+  the sign-in and payment pages. The texts belong on the website; the
+  extension links to them.
+- **The policy says two things the product doesn't do:** automations and run
+  history can't be exported (Settings › Your data › "Export everything"
+  exports the remembered pages only, so the button is wrong too), and there is
+  no choice about analytics, because there are none.
+- **Refunds:** Paddle turns down refund rules under 14 days or with
+  "unreasonable qualifiers", so "only if no credits were used" is a risk.
+  Proposed: 14 days, no condition.
+- **Paddle's list of forbidden products** has "virtual currency or stored
+  value", while its contract foresees usage credits. The question to ask them
+  is in `docs/store/accounts-checklist.md`.
+- **Google Cloud:** the default compute service account has the Editor role
+  and is what builds the server's image. Give it (or a new account) only the
+  rights for building before taking Editor away, or deploys stop working.
+
+**Agreed with the user on 28 December, not started yet**
+- **Credits always run on `gpt-6-luna`**, and nothing in the interface says
+  so. The other keys the user gave are only for testing own-key providers.
+- **The Limited Use sentence** goes into the privacy policy: "The extension's
+  use of the data it handles complies with the Chrome Web Store User Data
+  Policy, including the Limited Use requirements."
+- **A repeated run writes a fresh result.** A run that replays its remembered
+  path makes no model call, so it repeats the old result word for word. Fine
+  for "Applied the filters", wrong for "Three invoices are overdue". One model
+  call at the end of a replay writes it anew (about 1 credit). Every text that
+  says a replay costs 0 credits or makes no model call changes with it.
+- **The hostile pages on real models:** 10 to 15 cases, under $0.05.
+
+**Waiting for the user**
+- Everything in `docs/store/accounts-checklist.md`: three sittings, with a
+  form to fill in at the end of the first.
+- Privacy, terms, refunds and support as pages on the website, with links in
+  the extension: proposed. Nothing goes public before the user and the lawyer
+  have read it.
+- The own-key paragraph of the privacy policy (draft under "Still missing").
+- Correcting the policy's two wrong claims, and refunds within 14 days with no
+  condition (both above).
+- Updating the live server so it no longer gives out the model's name.
+- Limiting the Google Cloud account that builds the server to building.
 
 ### The plan approved on 27 December
 
@@ -25,10 +157,9 @@ on the way) → launch preparation.
 
 **27 December, end of this phase:** all of the above is done and committed
 (`1a79433`). Launch preparation and a security review of the whole codebase
-are handed to new sessions. Still waiting for the user: the privacy policy's
-own-key part (draft under "Still missing"), what to do about the 16
-`npm audit` findings, moving credits to `gpt-6-luna` (a server change), and
-a new OpenAI key.
+are handed to new sessions; the questions left open then were answered on
+28 December ("Launch preparation" above), but for the privacy policy's own-key
+part.
 
 How the work runs, as agreed with the user:
 - **Without asking:** code, tests, copy fixes that follow the rule "every text
@@ -650,7 +781,7 @@ best computer-use score that costs us less").
   than 3.1 Flash-Lite, above).
 - Published scores are the makers' own, on different versions of OSWorld;
   the only like-for-like comparison is our own two tasks, which every start
-  model passed. Credits still run on `gpt-5.6-luna` (our server's choice):
+  model passed. Credits then still ran on `gpt-5.6-luna` (moved 28 December):
   moving them to `gpt-6-luna` is for the user to decide (it changes what a
   run costs us and is a server change).
 
@@ -707,18 +838,14 @@ and calls on the test key)
   `tests/fake-keys.ts`.
 
 **From the user**
-- Test keys: all in `.env` (27 December). OpenRouter ($5 limit), OpenCode,
-  Google (funds added by the user) and Anthropic (replaced by the user) work.
-  **OpenAI's is still refused** (`401 invalid_api_key`): OpenAI itself is
-  checked only through the same models on OpenRouter and OpenCode. The key
-  is well formed and worked on 26 December, so OpenAI disabled it on its
-  side (deleted, or found exposed). The user is to make a new one, and to
-  check whether the Cloud Run server's key is the same one: if it is, credits
-  are broken too.
+- Test keys: all in `.env`. OpenRouter ($5 limit), OpenCode, Google (funds
+  added by the user), Anthropic (replaced by the user) and OpenAI work (checked
+  28 December; the refused OpenAI key was in another copy of `.env`). `prod-check real:openai` passes 11 of 11, picture included.
 - Spent on the test keys so far (the $1 budget): about $0.019 on OpenRouter
   (its own figure), about $0.016 on OpenCode (its answers' stated costs),
   about $0.012 on Google and $0.003 on Anthropic (tokens at list prices,
-  probes included). **About $0.05 in all.**
+  probes included). **About $0.05 in all.** 28 December: about $0.02 more, on
+  OpenAI ($0.015 comparing the two models, $0.005 on the real checks).
 
 **Done when**
 - each provider can be chosen in onboarding and in Settings › Keys, in all six
@@ -815,14 +942,14 @@ get to it. Nothing says "completely safe".
   E2E `default,replay,gate,readonly,offsite,scheduled,general` all passed (see
   the E2E section for two failures before that).
 
-**Still open.**
-- **Pictures of the page** (sent when the agent is lost) can't be cleaned of a
-  key shown on screen. Part of the open privacy question below.
-- **The prompt-injection review by hand (§14 Q8).** The browser test covers
-  a scripted attack, not a real model being talked into one. To do before the
-  store submission, with hostile test pages and a real model.
+**Left open then, settled on 28 December** ("Launch preparation"): pictures of
+the page are covered where a key shows, and the prompt-injection review is
+done but for its run on real models.
 
 ## Pricing check (26 December)
+
+*Measured on `gpt-5.6-luna`. Credits moved to `gpt-6-luna` on 28 December,
+where a step costs us, and the user, about half.*
 
 **Cost per step.** Measured on real pages with the production prompt and
 `gpt-5.6-luna` at low effort:
@@ -948,9 +1075,18 @@ passed. `node scripts/prod-check.mjs provider-name,copy`: 24 of 24.
 Run again on 27 December after D step 1: the same seven passed, and
 `node scripts/prod-check.mjs provider-name,copy,keys` 39 of 39. **`real` can't
 run at the moment:** OpenAI answers `401 invalid_api_key` to the
-`OPENAI_API_KEY` in `.env` (checked with the free `GET /v1/models`, nothing
+`OPENAI_API_KEY` in that computer's `.env` (checked with the free `GET /v1/models`, nothing
 spent). The run paused on "Your provider refused your key", as it should. It
 needs a new key from the user.
+
+**Run again on 28 December, after the last change to the code:** `default`,
+`replay`, `escalate`, `stuck`, `gate`, `readonly`, `offsite`, `scheduled`,
+`general`, `collect`, `general-collect`, `limit` and `hostile` all passed, in
+one go. `node scripts/prod-check.mjs`: 90 of 90 (provider-name 18, copy 13,
+keys 18, panel 4, secrets 17, pictures 12, everyday 8). On real models:
+`real:openai` 11 of 11 and `real-web:openai` 4 of 4 (a conversation in
+Italian: a question answered from Wikipedia, 30 stories saved from Hacker
+News). Not run again: `hosted` and the E2E `real`.
 
 Run again on 27 December after work package E: the same seven passed on the
 third full run. The first two full runs each had one failure, `replay` (no
@@ -970,11 +1106,19 @@ onboarding paths, deleting the account while an agent works, all six
 languages). Nobody has done it by
 hand yet.
 
-## Unit tests — 481
+## Unit tests — 617
 
 `npm test` runs both sets, without the 30 Firestore tests.
 
-- **Extension (354):**
+- **Extension (490):**
+  - hostile pages: approvals in six languages, the site an address leads to,
+    words carried in an address, names that try to add lines to the prompt
+    (`tests/guardrails.test.ts`);
+  - pictures: which boxes cover what, and no picture when that fails
+    (`tests/picture.test.ts`);
+  - the store texts: lengths, no provider names, prices, the same structure in
+    six languages, screenshots present (`tests/store-texts.test.ts`);
+  - items spread over several rows, and decimals in the Excel file;
   - API keys (work package E): every key format and look-alikes removed from
     what is sent and stored, the pages where keys are made and browser pages
     refused, the key in use never in a request body, a key in the model's
@@ -1029,15 +1173,8 @@ hand yet.
   package A
 - Privacy policy hosted at a public URL; DPA link for business buyers (§11)
 
-**Needs product decisions (§14):**
-- Vertical (Q1). It decides the single-purpose statement, the `debugger`
-  justification and the M0 benchmark suite.
-- Product name + icon (Q2). It decides the listing, the action icon and the
-  release check.
-- Panel attach per-tab or per-window (Q4)
-- Billing policy (Q7). Prices, trial and minimum charge are decided (above);
-  still open are credit expiry and refunds.
-- Strict read-only rollout (Q9)
+**Needs product decisions (§14):** Q1, Q4, Q7 and Q9 were decided on
+28 December ("Launch preparation"). Left: the product's name and icon (Q2).
 
 **Fixed on 27 December — schedules never ran.** One wrong property name meant
 no alarm was ever set, and no test had ever set a real one. Rewritten and
@@ -1061,9 +1198,8 @@ checked in Chrome on the production build (a run saved in Compose started
 corrections came out of it: the label of a clicked button went to the model
 with its card or account number (now removed, like on the rest of the page),
 and the privacy policy draft claimed too much. Onboarding now says our
-providers may keep requests for up to 30 days (work package C). **Open:**
-pictures of the page (sent when the agent is lost) go unredacted. Settle it
-before the store submission.
+providers may keep requests for up to 30 days (work package C). Pictures of
+the page went unredacted; settled on 28 December.
 
 **Key check, 27 December.** None of the five `.env` keys is in the git
 history (all branches), the sources, the docs or the production build. Two
@@ -1083,24 +1219,25 @@ and costs about €0.01; stopping it would mean keeping personal data.
 **Known gaps against the spec:**
 - `allowNewTabs` and `allowIframes` stored, not enforced; their switches
   are hidden (27 December) until they are
-- An automation's click that leads off its sites isn't stopped (needs a
-  decision on sign-in redirects)
 - Sentry + PostHog (§8.2); the usage-stats choice is hidden until then
 
-**Needs a check by hand:**
-- Collect data on real pages: a LinkedIn activity page, a Marketplace
-  search, a news list
-- Exports in Excel set to a European region (CSV uses semicolons there)
-- Language, theme, dark style and font switched with the side panel open; a
-  General task in Italian
-- A scheduled collecting run at its real time, and a schedule across a real
-  sleep and wake; General with Collect data on a real model
-- Chrome's question for site access when a schedule is saved: that it opens is
-  checked, answering it isn't (a test can't click it)
+**Checked by hand or by a new check on 28 December:** Collect data on a
+public news list and a General task in Italian, both on a real model; the CSV
+and Excel files opened in Excel with Italian separators; language, theme, dark
+style and font switched with the panel open; a scheduled collecting run at its
+real time, in a tab behind another.
+
+**Still needs a person:**
+- Collect data on LinkedIn (an activity page) and on a Marketplace search:
+  they need an account
+- A schedule across a real sleep and wake of the computer
+- Answering Chrome's question for site access (a test can't click it)
+- On the final build: sign in, buy credits, run one task on credits, delete
+  the account
 
 **Not yet built / open engineering items:**
-- Prompt-injection adversarial review (§14 Q8). It has to cover General and
-  the label call.
+- A page's own dialog (`confirm("Are you sure?")`) stops the run until the
+  user answers it, and nothing tells them
 - Per-site network hardening / strict read-only (§5.1)
 - Deterministic dismiss-overlay routine (§13 M2)
 - More own-key providers: OpenAI, OpenRouter, OpenCode Zen, Google Gemini and
@@ -1127,10 +1264,13 @@ and costs about €0.01; stopping it would mean keeping personal data.
 - Show-me element picker (UI §9.4)
 - Cross-origin iframe targets (§6.4)
 - Source maps in the submission zip
-- Native-speaker review of the five translations (`npm run i18n:sheet`)
-- Store listing and privacy policy in the five languages
+- Native-speaker review of the five translations: the sheets come from
+  `npm run i18n:sheet`, the note to send with them is
+  `docs/i18n/how-to-review.md`. It covers the store texts too
+- Privacy policy in the five languages
 - Save the language on the account
 - Collect data extras: full-resolution images, video, sync to a folder or
   Sheets
-- 16 `npm audit` findings, all in build tools (`wxt`, `web-ext` chains), none
-  shipped. Re-check when WXT updates.
+- `npm audit` findings, all in build tools (`wxt`, `web-ext` chains), none
+  shipped. Left as they are (decided 28 December); look again when WXT
+  updates.

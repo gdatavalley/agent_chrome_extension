@@ -96,9 +96,7 @@ export const panel = {
   'panel.stuck.triedDefault': 'Looked for the element the task needs',
   'panel.stuck.retried': 'Waited and retried',
   'panel.stuck.help': 'What would help',
-  'panel.stuck.helpText': 'Show me where to click, or describe it differently.',
-  'panel.stuck.showMe': 'Show me',
-  'panel.stuck.rephrase': 'Rephrase',
+  'panel.stuck.helpText': 'Describe it differently, with the button or link named exactly as the page shows it.',
 
   // Out of hosted credits. {credits} and {price} are filled in.
   'panel.credits.title': 'You’re out of credits',

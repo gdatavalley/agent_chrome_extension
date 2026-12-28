@@ -12,8 +12,8 @@ const FAKE_COMPLETION = {
   choices: [{ message: { role: 'assistant', content: '{"action":"done","outcome":"ok"}' }, finish_reason: 'stop' }],
   usage: { prompt_tokens: 9000, completion_tokens: 60, prompt_tokens_details: { cached_tokens: 2000 } },
 };
-// 7000 uncached ($0.0014) + 2000 cached ($0.00004) + 60 out ($0.000072) = $0.001512
-const FAKE_COST_MC = 1512;
+// 7000 uncached ($0.0007) + 2000 cached ($0.00002) + 60 out ($0.00003) = $0.00075
+const FAKE_COST_MC = 750;
 
 const MESSAGES = [
   { role: 'system', content: 'You are a browser agent.' },
@@ -123,7 +123,7 @@ describe('hosted backend, end to end', () => {
     expect(res.status).toBe(200);
     expect((await res.json()).choices[0].message.content).toContain('done');
 
-    expect(upstreamCalls[0]?.model).toBe('gpt-5.6-luna');
+    expect(upstreamCalls[0]?.model).toBe('gpt-6-luna');
     expect(upstreamCalls[0]?.reasoning_effort).toBe('low');
 
     expect((await store.getBalance(userId)).balanceMc).toBe(10_000 - FAKE_COST_MC);
@@ -317,10 +317,10 @@ describe('hosted backend, end to end', () => {
 
   it('the daily spend ceiling blocks further calls', async () => {
     const store = new MemoryStore();
-    const app = makeApp(store, { quota: { requestsPerHour: 100, requestsPerDay: 100, dailyCeilingMc: 2_000 } });
+    const app = makeApp(store, { quota: { requestsPerHour: 100, requestsPerDay: 100, dailyCeilingMc: 1_000 } });
     const { access } = await signIn(app);
-    expect((await call(app, access, { messages: MESSAGES })).status).toBe(200); // 1512 spent
-    expect((await call(app, access, { messages: MESSAGES })).status).toBe(200); // 3024 spent
+    expect((await call(app, access, { messages: MESSAGES })).status).toBe(200); // 750 spent
+    expect((await call(app, access, { messages: MESSAGES })).status).toBe(200); // 1500 spent
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect((await call(app, access, { messages: MESSAGES })).status).toBe(429);
     expect(upstreamCalls).toHaveLength(2);

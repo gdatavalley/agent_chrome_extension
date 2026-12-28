@@ -66,6 +66,12 @@ export const ui = {
   // Signing in and buying (src/ui/Purchase.tsx). {price} is a formatted
   // amount, {credits} a number in the button and "3,002 credits" once paid.
   'ui.signIn.button': 'Sign in',
+  // Beside every Sign in button and key field: what leaves the computer, said
+  // before anything does (src/ui/WhatIsSent.tsx).
+  'ui.sent.credits': 'To do a task, the agent sends the page it is working on through our servers to our providers. We don’t keep it. Our providers don’t train on it, and may keep it for up to 30 days to detect abuse.',
+  'ui.sent.ownKey': 'To do a task, the agent sends the page it is working on straight to your provider, under your provider’s terms. It never goes through us.',
+  'ui.sent.private': 'Password fields are left out, and card numbers, IBANs, other long numbers and API keys are removed first. When the agent can’t find its way, it also sends a picture of the page with those parts covered in black. Names and other text aren’t removed.',
+  'ui.sent.account': 'Signing in creates an account with your email address.',
   'ui.buy.signIn': 'A purchase belongs to your account, so sign in first.',
   'ui.buy.credits': 'Buy {credits} credits — {price}',
   'ui.buy.licence': 'Buy the lifetime licence — {price}',

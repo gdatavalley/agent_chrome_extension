@@ -68,6 +68,10 @@ export const ui: { readonly [K in keyof typeof en]: string } = {
   // Signing in and buying (src/ui/Purchase.tsx). {price} is a formatted
   // amount, {credits} a number in the button and "3,002 credits" once paid.
   'ui.signIn.button': 'Se connecter',
+  'ui.sent.credits': 'Pour accomplir une tâche, l’agent envoie la page sur laquelle il travaille à nos fournisseurs, en passant par nos serveurs. Nous ne la conservons pas. Nos fournisseurs ne l’utilisent pas pour entraîner leurs modèles et peuvent la conserver jusqu’à 30 jours pour détecter les abus.',
+  'ui.sent.ownKey': 'Pour accomplir une tâche, l’agent envoie la page sur laquelle il travaille directement à votre fournisseur, selon les conditions de celui-ci. Elle ne passe jamais par nous.',
+  'ui.sent.private': 'Les champs de mot de passe sont exclus, et les numéros de carte, les IBAN, les autres numéros longs et les clés API sont retirés avant l’envoi. Quand l’agent ne s’y retrouve pas, il envoie aussi une image de la page où ces parties sont masquées en noir. Les noms et le reste du texte ne sont pas retirés.',
+  'ui.sent.account': 'La connexion crée un compte avec votre adresse e-mail.',
   'ui.buy.signIn': 'Un achat est lié à votre compte : connectez-vous d’abord.',
   'ui.buy.credits': 'Acheter {credits} crédits — {price}',
   'ui.buy.licence': 'Acheter la licence à vie — {price}',

@@ -153,7 +153,7 @@ function Row({
         </div>
         {s.ref && <div className="step__ref">{s.ref}</div>}
         {text.note && (
-          <div className="step__note" style={isEnd ? { color: 'var(--ink)', fontSize: 'var(--fs-body)' } : undefined}>{text.note}</div>
+          <div className="step__note" style={{ whiteSpace: 'pre-line', ...(isEnd ? { color: 'var(--ink)', fontSize: 'var(--fs-body)' } : {}) }}>{text.note}</div>
         )}
         {isDone && renderAfterDone?.(s)}
       </div>

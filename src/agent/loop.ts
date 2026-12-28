@@ -7,18 +7,20 @@ import { fingerprint } from '../memory/fingerprint';
 import { belongsTo } from '../memory/paths';
 import { cdpExec } from './cdp';
 import { perceive, type IndexedElement, type Perception } from './perceive';
-import { click, typeText, scroll, navigate, isSubmitControl } from './act';
+import { click, typeText, scroll, navigate, isSubmitControl, currentName, otherControlAt } from './act';
+import { oneLine, quoted } from './page-text';
+import { takePicture } from './picture';
 import { evaluate, pageMutationProbe, WAIT_RETRY_MS } from './verify';
-import { gateFor, readOnlyBlockReason } from './guardrails';
+import { carriesPageWords, gateFor, readOnlyBlockReason } from './guardrails';
 import { Escalation } from './escalation';
 import { redactKeys, redactMsgKeys, redactText } from '../llm/redact';
 import { creditsFor, usdFor } from '../shared/meter';
 import { UserError } from '../shared/messages';
-import { originAllowed, originKey, displayOrigin, isKeySite, offLimits, type OffLimits } from '../shared/origins';
+import { originAllowed, onAutomationSite, originKey, displayOrigin, isKeySite, offLimits, type OffLimits } from '../shared/origins';
 import { findConflict } from '../shared/concurrency';
 import { CREDIT_CAP_NOTE, STEP_LIMIT_PREFIX } from '../shared/run-stats';
 import {
-  conversationLimit, DEFAULT_GUARDRAILS,
+  conversationLimit, DEFAULT_GUARDRAILS, picturesOn,
   type BillingTier, type CachedSequence, type Gate, type GuardrailDefaults, type LabelAnswer,
   type PickerDecision, type PickerState, type Recipe, type Run, type RunState, type Step, type Task,
 } from '../shared/types';
@@ -38,6 +40,26 @@ import { formatTokens } from '../collect/limit';
 import { inEnglish, LANGUAGE_IN_ENGLISH, msg, plural, resolveLanguage, type Key, type Lang, type Msg, type Params } from '../i18n/core';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// One line per step, for the model. What was typed is in it: the menu names a
+// field but not its contents, so without the text the model can't tell that
+// the field is filled, and types the same thing again. `name` is the page's
+// own word for the element: one line, in quotes, like in the menu.
+export function historyLine(n: number, action: AgentAction, verb: string, target: string, name?: string): string {
+  const on = name == null ? oneLine(target) : quoted(redactText(name), 120);
+  if (action.action === 'type') return `${n}. ${verb} ${quoted(redactText(action.text), 2000)} in ${on}`;
+  return `${n}. ${verb}${on ? ` ${on}` : ''}`;
+}
+
+// The same from a stored step. A row with a ref names something on the page.
+function storedLine(s: Step): string {
+  const on = !s.target ? '' : s.ref ? quoted(redactText(s.target), 120) : oneLine(s.target);
+  return `${s.n}. ${rebuiltVerb(s.verb)}${on ? ` ${on}` : ''}${s.note ? ` (${oneLine(s.note)})` : ''}`;
+}
+
+// What was typed is never stored, so a history read back from the steps says
+// that the field is filled, not with what.
+const rebuiltVerb = (verb: string) => (verb === 'Typed' ? 'Filled in' : verb);
 
 // The run's tab is on a page no run may use (shared/origins.ts).
 function offLimitsStop(off: OffLimits): Msg {
@@ -65,6 +87,7 @@ export class AgentLoop {
   private escalation = new Escalation();
   private history: string[] = [];
   private replayTrail: Array<{ role: string; name: string }> = [];
+  private replayable = true; // only clicks are remembered: a run that typed can't be replayed
   private startFingerprint = '';
   private aborted = false;
   private detached = false;
@@ -107,12 +130,19 @@ export class AgentLoop {
     return loop;
   }
 
+  // The history goes into the prompt outside the page's own block, and a line
+  // that starts with "You:" is the user speaking. Everything else, the model's
+  // own words included, is one line that can't become two.
+  private remember(line: string): void {
+    this.history.push(oneLine(line));
+  }
+
   private async rebuildHistory(): Promise<void> {
     if (!this.general) {
       const rows = await db.steps.where('runId').equals(this.run.id).sortBy('n');
       this.history = rows
         .filter((s) => s.kind === 'action')
-        .map((s) => `${s.n}. ${s.verb}${s.target ? ` ${s.target}` : ''}${s.note ? ` (${s.note})` : ''}`);
+        .map(storedLine);
       return;
     }
     // A conversation's history is everything said and done, in order.
@@ -129,17 +159,15 @@ export class AgentLoop {
       } else if (s.kind === 'columns') {
         this.history.push('Asked the user to confirm the columns');
       } else if (s.kind === 'info' && s.verb === 'Collected') {
-        this.history.push(`Collected: ${s.note ?? ''}`);
+        this.remember(`Collected: ${s.note ?? ''}`);
       } else if (s.kind === 'action') {
-        // A row with a ref names something on the page: redacted for the
-        // model, like the page itself.
-        this.history.push(`${s.n}. ${s.verb}${s.target ? ` ${s.ref ? redactText(s.target) : s.target}` : ''}`);
+        this.remember(storedLine(s));
       } else if (s.kind === 'system' && s.verb === 'Done') {
-        this.history.push(`Done: ${s.note ?? ''}`);
+        this.remember(`Done: ${s.note ?? ''}`);
       } else if (s.kind === 'question') {
-        this.history.push(`Asked: ${s.note ?? ''}`);
+        this.remember(`Asked: ${s.note ?? ''}`);
       } else if (s.kind === 'failure' && s.verb === 'Blocked') {
-        this.history.push(`· Blocked: ${s.note ?? ''}`);
+        this.remember(`· Blocked: ${s.note ?? ''}`);
       }
     }
     await this.restoreSegmentStart(latest);
@@ -147,11 +175,14 @@ export class AgentLoop {
 
   abort(): void {
     this.aborted = true;
+    // Stopped while it asks: the question goes with it. Left open, a yes
+    // given later would still act.
+    for (const gateId of [...this.gateWaiters.keys()]) this.resolveGate(gateId, false);
   }
 
   noteDetached(): void {
     this.detached = true;
-    this.aborted = true;
+    this.abort();
   }
 
   resolveGate(gateId: string, approved: boolean): void {
@@ -194,7 +225,8 @@ export class AgentLoop {
       if (!this.general) await this.row('info', 'Reading the page…');
     }
 
-    let perception = await this.perceiveSettled(run.tabId);
+    let perception = await this.look();
+    if (!perception) return;
     if (run.stepCount === 0 && !this.general) {
       const found = plural('log.found', perception.elements.length);
       // The agent stays in its own tab: "New tabs" is hidden until it is
@@ -206,11 +238,6 @@ export class AgentLoop {
       });
       await this.rememberPageShape(perception);
     }
-
-    if (this.excluded(perception.url, guardrails.neverSendDomains)) {
-      return this.stopWith('stopped:cap', msg('stop.excluded'));
-    }
-    if (await this.parkIfOffList(perception.url)) return;
 
     if (run.stepCount === 0 && !this.general) {
       this.startFingerprint = fingerprint(perception.url, perception.roleDepths);
@@ -227,11 +254,12 @@ export class AgentLoop {
     // partial path visible in the history. Conversations have no saved path.
     if (run.stepCount === 0 && !this.general) {
       const replayed = await this.tryReplay(perception);
-      if (replayed === 'done') return;
+      if (replayed === 'done' || replayed === 'stopped') return;
       if (replayed === 'replayed') {
-        perception = await this.perceiveSettled(run.tabId);
-        if ((await this.afterReplay(perception)) === 'stop') return;
+        perception = await this.look();
+        if (!perception || (await this.afterReplay(perception)) === 'stop') return;
       }
+      if (replayed === 'failed') perception = null; // the path moved the page on
     }
 
     if (run.state !== 'running') await this.transition('running');
@@ -254,24 +282,28 @@ export class AgentLoop {
       // spends more: the step in flight has finished by now.
       if (this.overLimit()) return this.archive();
 
-      // 1–2. Perceive → prompt (§2.4). Page state goes last (§7.5).
-      const result = await this.callModel(perception);
+      // 1–2. Perceive → prompt (§2.4). Page state goes last (§7.5). Looked at
+      // afresh every step: the page may have gone somewhere by itself.
+      const seen: Perception | null = perception ?? await this.look();
+      perception = null;
+      if (!seen) return;
+      const result = await this.callModel(seen);
       if (!result) return; // paused — state + checkpoint already written
 
       const action = result.action;
       await this.account(result.usage);
+      if (this.aborted) continue; // stopped while the model was answering
 
       // Collect data: the items are on this page. In an automation that
       // collects, "done" means the same thing — it has nothing else to do.
       if (action.action === 'collect' || (action.action === 'done' && this.collecting && !this.general)) {
         if (!this.collecting) {
-          await this.collectMiss(msg('log.collectOff'), perception);
+          await this.collectMiss(msg('log.collectOff'));
         } else {
-          const next = this.needsRepair ? await this.repair() : await this.offerPicker(perception);
+          const next = this.needsRepair ? await this.repair() : await this.offerPicker(seen);
           if (next === 'stop') return;
         }
         if (await this.maybeHandOff(run)) return;
-        perception = await this.perceiveSettled(run.tabId);
         continue;
       }
 
@@ -302,11 +334,22 @@ export class AgentLoop {
 
       // 3–4. Resolve the model's index against the CURRENT menu.
       const needsElement = action.action === 'click' || action.action === 'type';
-      const el = needsElement ? perception.elements.find((e) => e.index === action.index) : undefined;
+      const el = needsElement ? seen.elements.find((e) => e.index === action.index) : undefined;
       if (needsElement && !el) {
-        await this.miss(run, `model picked #${action.index}, not in the current menu`, perception);
+        await this.miss(run, `model picked #${action.index}, not in the current menu`);
         await this.maybeEscalate();
-        perception = await this.perceiveSettled(run.tabId);
+        if (await this.maybeHandOff(run)) return;
+        continue;
+      }
+
+      // The tab can move while the model answers (the user, a redirect): look
+      // where it is now, right before acting there.
+      const here = await evaluate<string>(run.id, run.tabId, 'location.href').catch(() => undefined);
+      const off = here ? offLimits(here) : null;
+      if (off) throw new UserError(offLimitsStop(off));
+      if (here && originKey(here) !== originKey(seen.url)) {
+        await this.miss(run, 'the page moved to another site before the action');
+        await this.maybeEscalate();
         if (await this.maybeHandOff(run)) return;
         continue;
       }
@@ -328,44 +371,34 @@ export class AgentLoop {
         if (blocked) {
           const reason = inEnglish(blocked);
           await this.row('failure', 'Blocked', { target: action.url, note: reason, noteMsg: blocked });
-          this.history.push(`· Blocked: ${reason}`);
-          await this.miss(run, reason, perception);
+          this.remember(`· Blocked: ${reason}`);
+          await this.miss(run, reason);
           await this.maybeEscalate();
           if (await this.maybeHandOff(run)) return;
           continue;
         }
-      }
-      if (run.readOnly) {
-        const blocked = await readOnlyBlockReason(action, el, (e) =>
-          isSubmitControl(run.id, run.tabId!, e),
-        );
-        if (blocked) {
-          const reason = inEnglish(blocked);
-          await this.row('failure', 'Blocked', { note: reason, noteMsg: blocked });
-          this.history.push(`· Blocked: ${reason}`);
-          await this.miss(run, reason, perception);
-          await this.maybeEscalate();
-          if (await this.maybeHandOff(run)) return;
-          continue;
+        if (await this.takesPageWordsAway(action.url, seen)) {
+          const approved = await this.confirmGate('address', true, {
+            detail: msg('gate.detail.address', { site: displayOrigin(new URL(action.url).origin) }),
+            ref: action.url.slice(0, 300),
+          }, action);
+          if (!approved) return this.refused();
         }
       }
       if (el && (action.action === 'click' || action.action === 'type')) {
-        const verdict = gateFor(el);
-        if (verdict) {
-          const approved = await this.confirmGate(verdict.kind, verdict.irreversible, el, action);
-          if (!approved) return this.stopWith('stopped:user', msg('stop.atGate'));
+        const go = await this.guard(action, el);
+        if (go === 'stopped') return;
+        if (go === 'no') {
+          await this.maybeEscalate();
+          if (await this.maybeHandOff(run)) return;
+          continue;
         }
       }
 
-      // The tab can move while the model answers (the user, a redirect): look
-      // where it is now, right before acting there.
-      const here = await evaluate<string>(run.id, run.tabId, 'location.href').catch(() => undefined);
-      const off = here ? offLimits(here) : null;
-      if (off) throw new UserError(offLimitsStop(off));
-
       // 5b. Act (§2.4 step 5) with a before/after mutation probe.
       const probeBefore = await pageMutationProbe(run.id, run.tabId);
-      await this.dispatch(action, el, perception);
+      if (this.aborted) continue;
+      await this.dispatch(action, el);
       await sleep(350);
 
       // 6. Verify (§3.3: post-action verification, then wait-retry).
@@ -378,7 +411,7 @@ export class AgentLoop {
             target: 'after wait',
             ...say('log.nothingChanged'),
           });
-          await this.miss(run, 'action fired, nothing happened', perception);
+          await this.miss(run, 'action fired, nothing happened');
           await this.maybeEscalate();
           if (await this.maybeHandOff(run)) return;
           continue;
@@ -390,22 +423,123 @@ export class AgentLoop {
       run.stepCount += 1;
       const verb = VERBS[action.action] ?? 'Acted';
       const target = el?.name ?? (action.action === 'navigate' ? action.url : action.action === 'scroll' ? action.direction : '');
-      this.history.push(`${run.stepCount}. ${verb}${target ? ` ${el ? redactText(target) : target}` : ''}`);
+      this.remember(historyLine(run.stepCount, action, verb, target, el?.name));
       // Remembered by name for the replay, never with a key in it.
       if (el && action.action === 'click') this.replayTrail.push({ role: el.role, name: redactKeys(el.name) });
+      else if (action.action !== 'scroll') this.replayable = false;
       await this.row('action', verb, {
         target,
         ref: el ? `⟨${el.role} #${el.index}⟩` : undefined,
       });
       await this.checkpoint();
-      perception = await this.perceiveSettled(run.tabId);
-      // A click can take a conversation somewhere it may not go. Stop before
-      // anything from that page reaches the model.
-      if (this.excluded(perception.url, guardrails.neverSendDomains)) {
-        return this.stopWith('stopped:cap', msg('stop.excluded'));
-      }
-      if (await this.parkIfOffList(perception.url)) return;
     }
+  }
+
+  // ------------------------------------------------- where a run may be ---
+
+  // The page as it is now, or null when the run may not work there: it has
+  // then stopped or parked, and nothing from that page reaches a model, a
+  // step or a table. Every look at a page goes through here, a remembered
+  // path's too, because a click or the page itself can lead anywhere.
+  private async look(): Promise<Perception | null> {
+    const tabId = this.run.tabId!;
+    let seen = await this.perceiveSettled(tabId);
+    // Signing in often passes through another site and comes back by itself.
+    for (let i = 0; i < 4 && this.offList(seen.url) && !this.excluded(seen.url); i++) {
+      await sleep(WAIT_RETRY_MS);
+      const url = await evaluate<string>(this.run.id, tabId, 'location.href').catch(() => undefined);
+      if (url && url !== seen.url) seen = await this.perceiveSettled(tabId);
+    }
+    if (this.excluded(seen.url)) {
+      await this.stopWith('stopped:cap', msg('stop.excluded'));
+      return null;
+    }
+    if (!this.offList(seen.url)) return seen;
+    const site = displayOrigin(new URL(seen.url).origin);
+    if (this.general) {
+      await this.row('failure', 'Blocked', { target: seen.url, ...say('log.movedTo', { site }) });
+      await this.parkBlocked(seen.url);
+    } else {
+      // Not back and on: the click that led here may have done something, and
+      // doing it twice could be worse than stopping.
+      const left = say('stop.leftSites', { site });
+      await this.row('failure', 'Blocked', { target: seen.url, ...left });
+      await this.stop('stopped:cap', left.note, left.noteMsg);
+    }
+    return null;
+  }
+
+  // Blank pages belong to no site. "Other sites" in an automation's
+  // guardrails lets it go anywhere.
+  private offList(url: string): boolean {
+    if (originKey(url) == null) return false;
+    if (this.general) return !originAllowed(url, this.run.origins);
+    return !this.run.guardrails?.allowOffOrigin && !onAutomationSite(url, this.run.origins);
+  }
+
+  // ------------------------------------------------- before it is done ---
+
+  // Every click and every field typed into passes here first, whether the
+  // model picked it now or an earlier run did. 'no': not done, recorded as a
+  // miss. 'stopped': the user said no.
+  private async guard(
+    action: Extract<AgentAction, { action: 'click' | 'type' }>,
+    el: IndexedElement,
+  ): Promise<'go' | 'no' | 'stopped'> {
+    const { run } = this;
+    const tabId = run.tabId!;
+    const gone = async (): Promise<'no'> => {
+      await this.row('failure', 'Retried', { ...say('log.notWhereItWas', { name: el.name }) });
+      await this.miss(run, `${quoted(el.name, 120)} changed or is no longer there`);
+      return 'no';
+    };
+    // What is there now, and what a click at that point would really reach.
+    const at = async () => {
+      const other = await otherControlAt(run.id, tabId, el).catch(() => undefined);
+      return other === undefined ? null : { name: await currentName(run.id, tabId, el) ?? el.name, other };
+    };
+    const now = await at();
+    if (!now) return gone();
+
+    if (run.readOnly) {
+      const blocked = await readOnlyBlockReason(action, el, async (e) =>
+        !!now.other?.submit || isSubmitControl(run.id, tabId, e));
+      if (blocked) {
+        const reason = inEnglish(blocked);
+        await this.row('failure', 'Blocked', { note: reason, noteMsg: blocked });
+        this.remember(`· Blocked: ${reason}`);
+        await this.miss(run, reason);
+        return 'no';
+      }
+    }
+
+    for (const name of [now.other?.name, el.name, now.name]) {
+      const verdict = name ? gateFor({ name }) : null;
+      if (!name || !verdict) continue;
+      const approved = await this.confirmGate(verdict.kind, verdict.irreversible, {
+        detail: detailFor(verdict.kind, name), ref: `⟨${el.role} #${el.index}⟩ ${name}`,
+      }, action);
+      if (!approved) {
+        await this.refused();
+        return 'stopped';
+      }
+      // The answer can take minutes. It was a yes to this, not to whatever
+      // the page has put in its place since.
+      const then = await at();
+      if (then?.name !== now.name || then.other?.name !== now.other?.name) return gone();
+      break;
+    }
+    return 'go';
+  }
+
+  // A conversation opening another site with this page's words in the address.
+  // An automation has only the few sites the user gave it for its task.
+  private async takesPageWordsAway(url: string, seen: Perception): Promise<boolean> {
+    if (!this.general || originKey(seen.url) === originKey(url)) return false;
+    const text = await evaluate<string>(this.run.id, this.run.tabId!, 'document.body ? document.body.innerText.slice(0, 500000) : ""').catch(() => '');
+    const names = seen.elements.map((e) => e.name).join('\n');
+    const said = [this.task.title, ...this.history.filter((h) => h.startsWith('You: '))].join('\n');
+    return carriesPageWords(url, seen.url, `${seen.title}\n${names}\n${text ?? ''}`, said);
   }
 
   // ---------------------------------------------------- general mode ---
@@ -414,8 +548,8 @@ export class AgentLoop {
     return this.run.kind === 'general';
   }
 
-  private excluded(url: string, neverSend: string[]): boolean {
-    return neverSend.some((d) => d && url.includes(d));
+  private excluded(url: string): boolean {
+    return this.guardrails.neverSendDomains.some((d) => d && url.includes(d));
   }
 
   // Instruction rows the loop hasn't acted on yet, oldest first.
@@ -461,29 +595,16 @@ export class AgentLoop {
 
   private async ask(action: Extract<AgentAction, { action: 'ask' }>): Promise<void> {
     this.run.stepCount += 1;
-    this.history.push(`Asked: ${action.question}`);
+    this.remember(`Asked: ${action.question}`);
     await this.row('question', 'Asked', { note: action.question, options: action.options });
     await this.pause('paused:input');
-  }
-
-  // After a click, the tab may be on a site the conversation isn't allowed —
-  // park before doing anything there. Blank pages are fine.
-  private async parkIfOffList(url: string): Promise<boolean> {
-    if (!this.general || originKey(url) == null) return false;
-    if (originAllowed(url, this.run.origins)) return false;
-    await this.row('failure', 'Blocked', {
-      target: url,
-      ...say('log.movedTo', { site: displayOrigin(new URL(url).origin) }),
-    });
-    await this.parkBlocked(url);
-    return true;
   }
 
   // The Blocked screen (UI §9.7) reads `no-access:<pattern>`: Grant access
   // asks Chrome for exactly that, then resumes the conversation.
   private async parkBlocked(url: string): Promise<void> {
     const u = new URL(url);
-    this.history.push(`· Blocked: ${u.hostname} needs the user's approval first`);
+    this.remember(`· Blocked: ${u.hostname} needs the user's approval first`);
     this.run.state = 'queued';
     this.run.error = `no-access:${u.protocol}//${u.hostname}/*`;
     await this.checkpoint();
@@ -542,8 +663,7 @@ export class AgentLoop {
   private navigationBlockReason(url: string): Msg | null {
     if (originKey(url) == null) return msg('log.scheme', { scheme: url.split(':')[0] ?? '' });
     if (isKeySite(url)) return msg('log.keySite', { site: displayOrigin(new URL(url).origin) });
-    if (originAllowed(url, this.run.origins)) return null;
-    if (this.run.guardrails?.allowOffOrigin) return null;
+    if (!this.offList(url)) return null;
     return msg('log.notThisAutomation', { site: displayOrigin(new URL(url).origin) });
   }
 
@@ -551,8 +671,8 @@ export class AgentLoop {
     const { run, task } = this;
     try {
       // Tier 3 (§3.1): same element index, plus a screenshot of the page.
-      const screenshotBase64 = this.escalation.tier >= 3
-        ? await this.captureScreenshot()
+      const screenshotBase64 = this.escalation.tier >= 3 && await this.mayTakePictures()
+        ? await takePicture(run.id, run.tabId!, perception.url)
         : undefined;
       return await this.deps.provider.call({
         prompt: {
@@ -585,23 +705,18 @@ export class AgentLoop {
     if (err instanceof UnusableAnswer && err.usage) await this.account(err.usage).catch(() => {});
   }
 
-  private async captureScreenshot(): Promise<string | undefined> {
-    try {
-      const { data } = await cdpExec<{ data: string }>(
-        this.run.id, this.run.tabId!, 'Page.captureScreenshot',
-        { format: 'jpeg', quality: 60 },
-      );
-      return data;
-    } catch {
-      return undefined; // a failed capture never blocks the run
-    }
+  // Settings › Guardrails, read each time: switching it off counts at once.
+  private async mayTakePictures(): Promise<boolean> {
+    return picturesOn(await getSetting('guardrails', DEFAULT_GUARDRAILS));
   }
 
   // Tier 1 replay (§4.2–4.3): exact structural fingerprint match, then every
   // cached step is verified against the LIVE menu — expected role AND
   // accessible name — before it executes. One mismatch invalidates and we
-  // re-observe at tier 2.
-  private async tryReplay(perception: Perception): Promise<'done' | 'replayed' | 'failed' | 'none'> {
+  // re-observe at tier 2. Remembering a click isn't leave to repeat it: the
+  // guardrails apply as if the model had just picked it, so a run that is
+  // read only now stays read only, and Delete asks again.
+  private async tryReplay(perception: Perception): Promise<'done' | 'replayed' | 'failed' | 'stopped' | 'none'> {
     const entry = await db.pageMemory.get(this.startFingerprint);
     if (!entry || entry.ttl < Date.now()) return 'none';
     const seq = entry.successes.find((s) => this.ownsSequence(s));
@@ -615,6 +730,7 @@ export class AgentLoop {
     await this.row('info', 'Replaying a remembered path', { note: inEnglish(replay), noteMsg: replay });
 
     for (const cached of seq.steps) {
+      if (this.detached || this.aborted) return 'failed'; // the main loop ends it
       // Names were stored without keys (replayTrail), so compare them so.
       const el = perception.elements.find(
         (e) => redactKeys(e.name) === cached.name && e.role === cached.role,
@@ -623,6 +739,12 @@ export class AgentLoop {
         await this.row('failure', 'Remembered path broke', {
           ...say('log.notWhereItWas', { name: cached.name }),
         });
+        this.escalation.escalateTo(2);
+        return 'failed';
+      }
+      const go = await this.guard({ action: 'click', index: el.index }, el);
+      if (go === 'stopped') return 'stopped';
+      if (go === 'no') {
         this.escalation.escalateTo(2);
         return 'failed';
       }
@@ -642,10 +764,12 @@ export class AgentLoop {
         }
       }
       run.stepCount += 1;
-      this.history.push(`${run.stepCount}. Clicked ${redactText(el.name)}`);
+      this.remember(`${run.stepCount}. Clicked ${quoted(redactText(el.name), 120)}`);
       await this.row('action', 'Clicked', { target: el.name, ref: `⟨${el.role} #${el.index}⟩` });
       await this.checkpoint();
-      perception = await this.perceiveSettled(tabId);
+      const seen = await this.look();
+      if (!seen) return 'stopped';
+      perception = seen;
     }
 
     // Collecting: the path only leads to the list; reading it comes next.
@@ -655,7 +779,7 @@ export class AgentLoop {
   }
 
   private async saveSuccesses(action: Extract<AgentAction, { action: 'done' }>): Promise<void> {
-    if (this.replayTrail.length === 0 || !this.startFingerprint) return;
+    if (this.replayTrail.length === 0 || !this.replayable || !this.startFingerprint) return;
     const entry = await db.pageMemory.get(this.startFingerprint);
     if (!entry) return;
     const successes = entry.successes.filter((s) => !this.ownsSequence(s));
@@ -678,28 +802,30 @@ export class AgentLoop {
     return belongsTo(s, this.task);
   }
 
-  private async miss(run: Run, summary: string, _perception: Perception): Promise<void> {
-    this.escalation.noteMiss(run.stepCount, summary);
-    this.history.push(`· ${redactText(summary)}`);
+  private async miss(run: Run, summary: string): Promise<void> {
+    this.escalation.noteMiss(run.stepCount, oneLine(summary));
+    this.remember(`· ${redactText(summary)}`);
     await this.checkpoint();
   }
 
   private async maybeEscalate(): Promise<void> {
-    if (this.escalation.shouldEscalateToScreenshot()) {
+    if (!this.escalation.shouldEscalateToScreenshot()) return;
+    if (await this.mayTakePictures()) {
       this.escalation.escalateTo(3);
-      await this.row('info', 'Escalated to a screenshot', {
-        ...say('log.menuNotEnough'),
-      });
+      await this.row('info', 'Escalated to a screenshot', { ...say('log.menuNotEnough') });
+    } else if (this.escalation.misses === 1) {
+      await this.row('info', 'Retried', { ...say('log.picturesOff') });
     }
   }
 
   private async maybeHandOff(run: Run): Promise<boolean> {
-    if (!this.escalation.shouldHandOff(3)) return false; // tier 3 is the highest built tier
+    // Tier 3, a picture, is the highest there is; without pictures, tier 2.
+    if (!this.escalation.shouldHandOff(await this.mayTakePictures() ? 3 : 2)) return false;
     await this.stuck({
       action: 'stuck',
       reason: "Couldn't make progress after repeated attempts",
       tried: this.escalation.failures.slice(-3).map((f) => f.summary),
-      help: 'Show me where to click, or describe it differently.',
+      help: 'Describe it differently, with the button or link named exactly as the page shows it.',
     });
     return true;
   }
@@ -707,7 +833,7 @@ export class AgentLoop {
   private async confirmGate(
     kind: Gate['kind'],
     irreversible: boolean,
-    el: IndexedElement,
+    what: { detail: Msg; ref: string },
     action: AgentAction,
   ): Promise<boolean> {
     const gate: Gate = {
@@ -715,9 +841,9 @@ export class AgentLoop {
       runId: this.run.id,
       stepN: this.run.stepCount + 1,
       kind,
-      detail: redactKeys(inEnglish(detailFor(kind, el))),
-      detailMsg: redactMsgKeys(detailFor(kind, el)),
-      ref: redactKeys(`⟨${el.role} #${el.index}⟩ ${el.name}`),
+      detail: redactKeys(inEnglish(what.detail)),
+      detailMsg: redactMsgKeys(what.detail),
+      ref: redactKeys(what.ref),
       irreversible,
       approveLabel: inEnglish(approveLabelFor(kind, action)),
       approveMsg: approveLabelFor(kind, action),
@@ -729,7 +855,8 @@ export class AgentLoop {
     await this.row('gate', 'Needs your approval', { ref: gate.ref, note: gate.detail, noteMsg: gate.detailMsg });
     await this.transition('paused:gate');
     return new Promise<boolean>((resolve) => {
-      this.gateWaiters.set(gate.id, async (approved) => {
+      this.gateWaiters.set(gate.id, async (yes) => {
+        const approved = yes && !this.aborted;
         await db.gates.update(gate.id, { status: approved ? 'approved' : 'stopped', resolvedAt: Date.now() });
         if (approved) await this.transition('running');
         resolve(approved);
@@ -737,11 +864,14 @@ export class AgentLoop {
     });
   }
 
-  private async dispatch(
-    action: AgentAction,
-    el: IndexedElement | undefined,
-    _perception: Perception,
-  ): Promise<void> {
+  // "Stop here", or Stop on the whole run while it was asking.
+  private async refused(): Promise<void> {
+    if (this.detached) return;
+    if (this.aborted) return this.stop('stopped:user');
+    return this.stopWith('stopped:user', msg('stop.atGate'));
+  }
+
+  private async dispatch(action: AgentAction, el: IndexedElement | undefined): Promise<void> {
     const { run } = this;
     const tabId = run.tabId!;
     switch (action.action) {
@@ -764,7 +894,7 @@ export class AgentLoop {
     if (this.general) {
       // A conversation's Done answers one instruction; it records what that
       // instruction cost, and the conversation can carry on afterwards.
-      this.history.push(`Done: ${action.outcome}`);
+      this.remember(`Done: ${action.outcome}`);
       await this.row('system', 'Done', {
         note: action.outcome,
         noteMsg: extra.outcomeMsg,
@@ -824,6 +954,12 @@ export class AgentLoop {
   }
 
   private async fail(err: unknown): Promise<void> {
+    // Stop lets go of the tab at once, so a step in flight fails: that is the
+    // stop, not an error.
+    // The word that the tab was let go can arrive just after the failure.
+    if (!this.aborted) await sleep(300);
+    if (this.detached) return;
+    if (this.aborted) return this.stop('stopped:user').catch(() => {});
     // The English text is kept for the record; what the user reads is our own
     // sentence, never a program's message.
     const message = redactKeys(err instanceof Error ? err.message : String(err));
@@ -911,7 +1047,7 @@ export class AgentLoop {
       if ((await this.collectWithRecipe(recipe)) === 'done') return 'stop';
       this.needsRepair = true;
       await this.row('info', 'The page looks different', { note: this.healthReason, noteMsg: this.healthMsg });
-      this.history.push(`· The saved columns don't read this page: ${this.healthReason}`);
+      this.remember(`· The saved columns don't read this page: ${this.healthReason}`);
       return 'drive';
     }
     // Setting up: the start page may already show the items.
@@ -944,7 +1080,7 @@ export class AgentLoop {
   private async offerPicker(perception: Perception, opts: { quiet?: boolean } = {}): Promise<'stop' | 'drive'> {
     const det = await detectLists(this.run.id, this.run.tabId!).catch(() => null);
     if (!det || det.candidates.length === 0) {
-      if (!opts.quiet) await this.collectMiss(msg('log.noListHere'), perception);
+      if (!opts.quiet) await this.collectMiss(msg('log.noListHere'));
       return 'drive';
     }
     if (this.overLimit()) {
@@ -956,7 +1092,7 @@ export class AgentLoop {
     const index = labels.list - 1;
     if (index < 0 || !det.candidates[index]) {
       if (opts.quiet) this.history.push('· The start page has no list that fits the task');
-      else await this.collectMiss(msg('log.noListFits'), perception);
+      else await this.collectMiss(msg('log.noListFits'));
       return 'drive';
     }
     const site = restrictedSite(det.url);
@@ -1163,10 +1299,10 @@ export class AgentLoop {
     await this.complete({ action: 'done', outcome: inEnglish(outcomeMsg) }, { datasetId: id, outcomeMsg });
   }
 
-  private async collectMiss(reason: Msg, perception: Perception): Promise<void> {
+  private async collectMiss(reason: Msg): Promise<void> {
     const summary = inEnglish(reason);
     await this.row('failure', 'Not here', { note: summary, noteMsg: reason });
-    await this.miss(this.run, summary, perception);
+    await this.miss(this.run, summary);
     await this.maybeEscalate();
   }
 
@@ -1280,8 +1416,8 @@ function monthBucket(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-function detailFor(kind: Gate['kind'], el: IndexedElement): Msg {
-  const name = { name: el.name };
+function detailFor(kind: Gate['kind'], called: string): Msg {
+  const name = { name: called };
   switch (kind) {
     case 'payment': return msg('gate.detail.payment', name);
     case 'delete': return msg('gate.detail.delete', name);
@@ -1300,6 +1436,7 @@ function approveLabelFor(kind: Gate['kind'], action: AgentAction): Msg {
     case 'send': return msg('gate.approve.send');
     case 'upload': return msg('gate.approve.upload');
     case 'file-overwrite': return msg('gate.approve.overwrite');
+    case 'address': return msg('gate.approve.address');
     default: return msg(action.action === 'type' ? 'gate.approve.type' : 'gate.approve.do');
   }
 }

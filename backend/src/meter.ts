@@ -11,7 +11,7 @@ export interface PriceConfig {
   outputPer1M: number;
   reasoningEffort: 'low' | 'medium' | 'high';
   // Prompts above this many input tokens are priced higher for the whole
-  // request (gpt-5.6-luna: 2x input, 1.5x output past 272K). The proxy also
+  // request (gpt-6-luna: 2x input, 1.5x output past 272K). The proxy also
   // refuses prompts that could get near it; this is the second line.
   longContextThreshold?: number;
   longContextInputMultiplier?: number;
@@ -19,10 +19,10 @@ export interface PriceConfig {
 }
 
 export const DEFAULT_PRICE: PriceConfig = {
-  model: 'gpt-5.6-luna',
-  inputPer1M: 0.2,
-  cachedInputPer1M: 0.02,
-  outputPer1M: 1.2,
+  model: 'gpt-6-luna',
+  inputPer1M: 0.1,
+  cachedInputPer1M: 0.01,
+  outputPer1M: 0.5,
   reasoningEffort: 'low',
   longContextThreshold: 272_000,
   longContextInputMultiplier: 2,

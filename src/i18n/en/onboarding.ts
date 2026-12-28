@@ -24,6 +24,7 @@ export const onboarding = {
   'onboarding.provider.hostedBody': 'Nothing to set up. Your automations and collected data stay on your computer. To do a task, the agent sends the page it is working on through our servers to our providers. We don’t keep it. Our providers don’t train on it, and may keep it for up to 30 days to detect abuse.',
   // <b>…</b> is the clickable part.
   'onboarding.provider.byok': 'Already have an API key? <b>Use your own key instead</b> — the first run is free, then a lifetime licence costs {price} once. Your pages go straight to your provider, not through us.',
+  'onboarding.provider.private': 'Either way, password fields are left out, and card numbers, IBANs, other long numbers and API keys are removed before anything is sent. When the agent can’t find its way, it also sends a picture of the page with those parts covered in black. Names and other text aren’t removed.',
   'onboarding.continue': 'Continue',
   'onboarding.skip': 'Skip for now',
 
@@ -32,7 +33,7 @@ export const onboarding = {
   'onboarding.hosted.waiting': 'Waiting for confirmation…',
   'onboarding.hosted.expired': 'The code expired. Get a new one to try again.',
   'onboarding.hosted.newCode': 'Get a new code',
-  'onboarding.hosted.tabOpened': 'A tab just opened — sign in there and enter this code.',
+  'onboarding.hosted.tabOpened': 'A tab just opened. Sign in there, and check that it shows this same code.',
   'onboarding.hosted.openAgain': 'Open the tab again',
 
   // Step 3, own key: enter and test an API key.
@@ -60,7 +61,6 @@ export const onboarding = {
   // Step 5: grant the first site.
   'onboarding.site.title': 'Which site first?',
   'onboarding.site.urlAria': 'Site URL',
-  'onboarding.site.thisTab': '(this tab)',
   'onboarding.site.badUrl': 'That doesn’t look like a site URL.',
   'onboarding.site.refused': 'Chrome turned that down. You can grant it later from an automation instead.',
   'onboarding.site.grant': 'Grant access',

@@ -8,6 +8,7 @@ import { creditsLabel } from '../shared/run-stats';
 import { priceLabel, type Product } from '../shared/offers';
 import { formatNumber, t } from '../i18n/core';
 import { useBilling, useOffers } from './shared';
+import { WhatAccountKeeps, WhatIsSent } from './WhatIsSent';
 
 const PURCHASE_POLL_MS = 4000;
 const PURCHASE_WAIT_MS = 30 * 60_000;
@@ -16,8 +17,10 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 
 // Device-code sign-in (UI §6.2c). The code is the hero; success needs no
 // button press — the poll resolving IS the confirmation. With `auto` the tab
-// opens straight away (onboarding), otherwise on the button.
-export function SignIn({ auto = false, onDone }: { auto?: boolean; onDone?: () => void }) {
+// opens straight away (onboarding, which has just said what is sent),
+// otherwise on the button. With `ownKey` the account is only for the licence:
+// no page goes through our servers.
+export function SignIn({ auto = false, ownKey = false, onDone }: { auto?: boolean; ownKey?: boolean; onDone?: () => void }) {
   const [attempt, setAttempt] = useState(auto ? 1 : 0);
   const [device, setDevice] = useState<DeviceCode | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -47,7 +50,13 @@ export function SignIn({ auto = false, onDone }: { auto?: boolean; onDone?: () =
   }, [attempt]);
 
   if (attempt === 0) {
-    return <button className="btn btn--solid" onClick={() => setAttempt(1)}>{t('ui.signIn.button')}</button>;
+    return (
+      <>
+        {!ownKey && <WhatIsSent mode="credits" />}
+        <WhatAccountKeeps />
+        <button className="btn btn--solid" onClick={() => setAttempt(1)}>{t('ui.signIn.button')}</button>
+      </>
+    );
   }
   if (problem) {
     return (
@@ -79,7 +88,7 @@ export function OwnKeySignIn({ onDone }: { onDone?: () => void }) {
   return (
     <>
       <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 16px' }}>{t('panel.signIn.ownKey')}</p>
-      <SignIn onDone={onDone} />
+      <SignIn ownKey onDone={onDone} />
     </>
   );
 }
@@ -107,7 +116,7 @@ export function Buy({ product, block }: { product: Product; block?: boolean }) {
     return (
       <>
         <p className="prose" style={{ color: 'var(--ink-60)', margin: '0 0 12px' }}>{t('ui.buy.signIn')}</p>
-        <SignIn />
+        <SignIn ownKey={product === 'licence'} />
       </>
     );
   }

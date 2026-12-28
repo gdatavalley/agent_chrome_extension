@@ -37,7 +37,7 @@ const text = new Map(textFiles.map((f) => [f, readFileSync(f, 'utf8')]));
 // ------------------------------------------------------------- manifest ---
 const manifest = JSON.parse(text.get(join(OUT, 'manifest.json')));
 const EXPECTED_PERMISSIONS = [
-  'alarms', 'debugger', 'notifications', 'offscreen', 'sidePanel', 'storage', 'tabs', 'unlimitedStorage',
+  'alarms', 'debugger', 'notifications', 'offscreen', 'sidePanel', 'storage', 'unlimitedStorage',
 ];
 const perms = [...(manifest.permissions ?? [])].sort();
 if (JSON.stringify(perms) !== JSON.stringify(EXPECTED_PERMISSIONS)) {

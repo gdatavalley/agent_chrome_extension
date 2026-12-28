@@ -25,6 +25,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.provider.hostedBody': 'Nichts einzurichten. Ihre Automatisierungen und gesammelten Daten bleiben auf Ihrem Computer. Für eine Aufgabe sendet der Agent die Seite, an der er arbeitet, über unsere Server an unsere Anbieter. Wir speichern sie nicht. Unsere Anbieter trainieren nicht damit und können sie bis zu 30 Tage aufbewahren, um Missbrauch zu erkennen.',
   // <b>…</b> is the clickable part.
   'onboarding.provider.byok': 'Sie haben schon einen API-Schlüssel? <b>Stattdessen Ihren eigenen Schlüssel nutzen</b> — die erste Ausführung ist kostenlos, danach kostet die unbefristete Lizenz einmalig {price}. Ihre Seiten gehen direkt an Ihren Anbieter, nicht über uns.',
+  'onboarding.provider.private': 'In beiden Fällen bleiben Passwortfelder außen vor, und Kartennummern, IBANs, andere lange Nummern und API-Schlüssel werden entfernt, bevor etwas gesendet wird. Findet sich der Agent nicht zurecht, sendet er auch ein Bild der Seite, in dem diese Teile geschwärzt sind. Namen und der übrige Text werden nicht entfernt.',
   'onboarding.continue': 'Weiter',
   'onboarding.skip': 'Vorerst überspringen',
 
@@ -33,7 +34,7 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   'onboarding.hosted.waiting': 'Warten auf Bestätigung…',
   'onboarding.hosted.expired': 'Der Code ist abgelaufen. Fordern Sie einen neuen an, um es erneut zu versuchen.',
   'onboarding.hosted.newCode': 'Neuen Code anfordern',
-  'onboarding.hosted.tabOpened': 'Gerade wurde ein Tab geöffnet — melden Sie sich dort an und geben Sie diesen Code ein.',
+  'onboarding.hosted.tabOpened': 'Gerade wurde ein Tab geöffnet. Melden Sie sich dort an und prüfen Sie, ob er denselben Code zeigt.',
   'onboarding.hosted.openAgain': 'Tab erneut öffnen',
 
   // Step 3, own key: enter and test an API key.
@@ -61,7 +62,6 @@ export const onboarding: { readonly [K in keyof typeof en]: string } = {
   // Step 5: grant the first site.
   'onboarding.site.title': 'Welche Website zuerst?',
   'onboarding.site.urlAria': 'Website-URL',
-  'onboarding.site.thisTab': '(dieser Tab)',
   'onboarding.site.badUrl': 'Das sieht nicht nach einer Website-URL aus.',
   'onboarding.site.refused': 'Chrome hat das abgelehnt. Sie können den Zugriff stattdessen später über eine Automatisierung gewähren.',
   'onboarding.site.grant': 'Zugriff gewähren',

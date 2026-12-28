@@ -24,14 +24,47 @@ export function csvDelimiter(lang: Lang): ',' | ';' {
   return lang === 'en' ? ',' : ';';
 }
 
-// "1,234" and "-12.5" become numbers in Excel; "1.2K" and empty cells don't.
-export function excelValue(kind: string, value: string | undefined): string | number | null {
-  if (value == null || value === '') return null;
-  if (kind === 'number') {
-    const n = value.replace(/,/g, '');
-    if (/^-?\d+(\.\d+)?$/.test(n)) return Number(n);
+// Which mark a column writes decimals with: "96,40" on an Italian page is
+// 96.4, "1,234" on an English one is 1234. One value can't always tell, so the
+// whole column is asked. Null when it can't tell either ("1,859" next to
+// "1,799": thousands of likes, or euros a litre?).
+function decimalMark(values: readonly string[]): ',' | '.' | null {
+  const sure = new Set<',' | '.'>();
+  const likely = new Set<',' | '.'>();
+  const other = (mark: ',' | '.') => (mark === ',' ? '.' : ',');
+  const whole = values.some((v) => /^-?\d{1,3}$/.test(v));
+  for (const v of values) {
+    const marks = v.match(/[.,]/g) as Array<',' | '.'> | null;
+    if (!marks) continue;
+    const last = marks[marks.length - 1]!;
+    if (new Set(marks).size === 2) sure.add(last); // 1.234,56
+    else if (marks.length > 1) sure.add(other(last)); // 1.234.567
+    else {
+      const [before = '', after = ''] = v.replace('-', '').split(last);
+      if (after.length !== 3 || before === '0' || before.length > 3) sure.add(last); // 96,40
+      else if (before.length > 1 || whole) likely.add(other(last)); // 12,034, or 1,234 next to 987
+    }
   }
-  return value;
+  const found = sure.size > 0 ? sure : likely;
+  return found.size === 1 ? [...found][0]! : null;
+}
+
+// The cells of one column in the Excel file. Numbers become numbers when it is
+// certain what they say; anything else stays the text the page showed: "1.2K",
+// a code like 00123, and digits past what Excel can hold.
+export function excelColumn(kind: string, values: ReadonlyArray<string | undefined>): Array<string | number | null> {
+  const text = values.map((v) => (v == null || v === '' ? null : v));
+  if (kind !== 'number') return text;
+  const plain = (v: string) => v.trim().replace(/(\d)[\s\u00a0\u202f](?=\d{3}(\D|$))/g, '$1'); // 1 280,00
+  const isNumber = (v: string) => /^-?\d[\d.,]*$/.test(v) && !/^-?0\d/.test(v) && v.replace(/\D/g, '').length <= 15;
+  const mark = decimalMark(text.filter((v) => v != null).map(plain).filter(isNumber));
+  return text.map((v) => {
+    if (v == null) return null;
+    const p = plain(v);
+    if (!isNumber(p) || (mark == null && /[.,]/.test(p))) return v;
+    const n = mark === ',' ? p.replace(/\./g, '').replace(',', '.') : p.replace(/,/g, '');
+    return /^-?\d+(\.\d+)?$/.test(n) ? Number(n) : v;
+  });
 }
 
 // Pages often put machine dates in `datetime` attributes

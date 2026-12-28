@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { db, useLiveQuery, shortWhen, clockTime } from './shared';
 import { send } from '../shared/messages';
-import { csvDelimiter, dateLabel, excelValue, exportFileName, newRows, toCsv } from '../collect/export';
+import { csvDelimiter, dateLabel, excelColumn, exportFileName, newRows, toCsv } from '../collect/export';
 import { language, t, tn } from '../i18n/core';
 import type { DataRow, Dataset, FieldKind, MediaRecord } from '../shared/types';
 
@@ -95,9 +95,10 @@ export function DataTable({ dataset, title }: { dataset: Dataset; title: string 
 
   const excel = () => run('excel', async () => {
     const { default: writeXlsxFile } = await import('write-excel-file/browser');
+    const cells = cols.map((c) => excelColumn(c.kind, rows.map((r) => r.values[c.id])));
     const data = [
       cols.map((c) => ({ value: c.name, fontWeight: 'bold' as const })),
-      ...rows.map((r) => cols.map((c) => excelValue(c.kind, r.values[c.id]))),
+      ...rows.map((_, i) => cells.map((column) => column[i]!)),
     ];
     const blob = await writeXlsxFile(data, { sheet: t('data.sheet'), columns: cols.map((c) => ({ width: c.kind === 'text' ? 60 : 24 })) }).toBlob();
     download(blob, exportFileName(title, 'xlsx'));

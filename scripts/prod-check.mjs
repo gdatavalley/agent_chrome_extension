@@ -7,162 +7,19 @@
 //   node scripts/prod-check.mjs provider-name,copy,keys   (no argument: all)
 //
 // Chrome is started the way the WXT dev runner starts it (web-ext), on a fresh
-// profile that is thrown away afterwards. Only `real:<provider>[:<model>]`
-// calls a model, on that provider's test key in .env, and it is never part of
-// a plain run: the other checks spend nothing.
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// profile that is thrown away afterwards. Only `real:<provider>[:<model>]` and
+// `real-web:<provider>[:<model>]` call a model, on that provider's test key in
+// .env, and they are never part of a plain run: the other checks spend nothing.
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import webExt from 'web-ext';
+import { Session, dbPut, dbReady, grantedCopy, launch, openPage, sleep, until } from './prod-chrome.mjs';
 import { profilesNow, removeNewProfiles } from './temp-profiles.mjs';
 
-const OUT = resolve('.output/chrome-mv3');
 // The own-key providers the build offers, in the table's order
 // (src/llm/providers/index.ts). Add each one as it goes live.
 const PROVIDER_NAMES = ['OpenAI', 'OpenRouter', 'OpenCode Zen', 'Google Gemini', 'Anthropic'];
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-// ------------------------------------------------------------------ Chrome ---
-
-function freePort() {
-  return new Promise((ok, fail) => {
-    const probe = createServer();
-    probe.once('error', fail);
-    probe.listen(0, '127.0.0.1', () => {
-      const { port } = probe.address();
-      probe.close(() => ok(port));
-    });
-  });
-}
-
-async function until(what, fn, ms = 60_000, every = 250) {
-  const started = Date.now();
-  for (;;) {
-    const value = await fn().catch(() => undefined);
-    if (value) return value;
-    if (Date.now() - started > ms) throw new Error(`timed out waiting for ${what}`);
-    await sleep(every);
-  }
-}
-
-async function launch(sourceDir = OUT) {
-  if (!existsSync(`${sourceDir}/manifest.json`)) throw new Error(`no production build in ${sourceDir}: run npm run build first`);
-  const port = await freePort();
-  const cdp = `http://127.0.0.1:${port}`;
-  const runner = await webExt.cmd.run({
-    target: 'chromium',
-    sourceDir,
-    args: ['--unsafely-disable-devtools-self-xss-warnings', `--remote-debugging-port=${port}`, '--lang=en-US'],
-    noReload: true,
-    noReloadManagerExtension: true,
-    noInput: true,
-  }, { shouldExitProgram: false });
-  await until('Chrome', () => fetch(`${cdp}/json/version`).then((r) => r.ok), 150_000, 500);
-  const sw = await until('the extension', async () => {
-    const targets = await fetch(`${cdp}/json/list`).then((r) => r.json());
-    return targets.find((t) => t.type === 'service_worker' && t.url.startsWith('chrome-extension://'));
-  }, 60_000, 500);
-  const id = new URL(sw.url).host;
-  console.log(`[prod] extension ${id} loaded from ${sourceDir}`);
-  return { cdp, id, sw, exit: () => runner.exit() };
-}
-
-// A CDP session on one target, with the exceptions it threw.
-class Session {
-  constructor(ws) {
-    this.ws = ws;
-    this.next = 1;
-    this.waiting = new Map();
-    this.exceptions = [];
-    ws.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.id && this.waiting.has(msg.id)) {
-        const { ok, fail } = this.waiting.get(msg.id);
-        this.waiting.delete(msg.id);
-        if (msg.error) fail(new Error(`${msg.error.message} ${msg.error.data ?? ''}`));
-        else ok(msg.result);
-      } else if (msg.method === 'Runtime.exceptionThrown') {
-        const d = msg.params.exceptionDetails;
-        const what = d.exception?.description ?? d.exception?.value ?? d.exception?.className ?? '';
-        const where = d.stackTrace?.callFrames?.[0] ?? { url: d.url, lineNumber: d.lineNumber };
-        // Only the extension's own code counts. Code this script evaluates has
-        // no URL, and a reload while it waits rejects it with nothing.
-        if (!where.url?.startsWith('chrome-extension://')) return;
-        this.exceptions.push(`${d.text} ${what} at ${where.url?.split('/').pop()}:${where.lineNumber}`.trim());
-        if (process.env.PROD_CHECK_DEBUG) console.log('[prod] exception', JSON.stringify(d).slice(0, 1500));
-      }
-    };
-  }
-
-  static async open(url) {
-    const ws = new WebSocket(url);
-    await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
-    const s = new Session(ws);
-    await s.send('Runtime.enable');
-    await s.send('Page.enable').catch(() => {});
-    return s;
-  }
-
-  send(method, params = {}) {
-    const id = this.next++;
-    return new Promise((ok, fail) => {
-      this.waiting.set(id, { ok, fail });
-      this.ws.send(JSON.stringify({ id, method, params }));
-    });
-  }
-
-  // Runs fn (a function, or source text) in the page with args, and returns
-  // its JSON value.
-  async eval(fn, ...args) {
-    const expression = typeof fn === 'function' ? `(${fn})(...${JSON.stringify(args)})` : fn;
-    const { result, exceptionDetails } = await this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-    return result.value;
-  }
-
-  close() { this.ws.close(); }
-}
-
-// Opens a new tab on an extension page. /json/new would cut a #route off as
-// its own fragment, so the tab opens blank and then goes to the address.
-async function openPage(browser, path) {
-  const res = await fetch(`${browser.cdp}/json/new?about:blank`, { method: 'PUT' });
-  const target = await res.json();
-  const page = await Session.open(target.webSocketDebuggerUrl);
-  page.targetId = target.id;
-  await page.send('Page.navigate', { url: `chrome-extension://${browser.id}/${path}` });
-  await until(`${path} to load`, () => page.eval(() => location.protocol === 'chrome-extension:' && document.readyState === 'complete'));
-  return page;
-}
-
-// ---------------------------------------------------------------- database ---
-// The extension's Dexie database, through plain IndexedDB. A page opens it
-// first; opening it here before that would create an empty version 1.
-
-async function dbReady(page) {
-  await until('the database', () => page.eval(async () => (await indexedDB.databases()).some((d) => d.name === 'browser-agent' && d.version > 1)));
-}
-
-async function dbPut(page, rows) {
-  await dbReady(page);
-  return page.eval(async (rows) => {
-    const db = await new Promise((ok, fail) => {
-      const req = indexedDB.open('browser-agent');
-      req.onsuccess = () => ok(req.result);
-      req.onerror = () => fail(req.error);
-    });
-    await new Promise((ok, fail) => {
-      const tx = db.transaction(Object.keys(rows), 'readwrite');
-      for (const [table, list] of Object.entries(rows)) for (const row of list) tx.objectStore(table).put(row);
-      tx.oncomplete = ok;
-      tx.onerror = () => fail(tx.error);
-    });
-    db.close();
-    return true;
-  }, rows);
-}
 
 const setLanguage = (page, lang) => dbPut(page, { settings: [{ key: 'ui.language', value: lang }] });
 
@@ -275,6 +132,10 @@ async function copy(browser) {
   check('Settings › Keys reads as product text', !DEV_WORDS.test(keys.text), keys.text.match(DEV_WORDS)?.[0] ?? 'no developer words');
   check('Settings › Keys offers no mock mode', keys.modes.every((m) => !/mock/i.test(m)), keys.modes.join(' / '));
 
+  // What is sent, and to whom, is said beside the buttons that start it, for
+  // whoever skips the welcome screens (docs/store/submission-pack.md).
+  check('Settings › Keys says what adding a key sends', /straight to your provider/.test(keys.text) && /covered in black/.test(keys.text));
+
   const guard = await openPage(browser, 'options.html#guardrails');
   const guardText = await until('Settings › Guardrails', () => guard.eval(() => {
     const text = document.body.innerText;
@@ -321,17 +182,66 @@ async function copy(browser) {
   await dbDelete(account, 'settings', ['entitlement.signedIn', 'entitlement.plan', 'entitlement.creditsRemaining',
     'entitlement.licence', 'entitlement.freeRun', 'entitlement.expiresAt', 'entitlement.session']);
 
+  // Signed out, beside every Sign in: on credits what a task sends and what the
+  // account keeps, on an own key only the account.
+  const besideSignIn = async (hash) => {
+    await account.eval((h) => { location.hash = h; }, hash);
+    await account.send('Page.reload');
+    return until(`Sign in on ${hash}`, () => account.eval(() => {
+      const button = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Sign in');
+      return button ? button.parentElement.innerText : undefined;
+    }), 20_000).catch(() => '');
+  };
+  const ownKeyAccount = await besideSignIn('account');
+  await dbPut(account, { settings: [{ key: 'llm.mode', value: 'hosted' }] });
+  const creditsAccount = await besideSignIn('account');
+  check('Settings › Account says what signing in sends, on credits and on an own key',
+    /through our servers to our providers/.test(creditsAccount) && /covered in black/.test(creditsAccount) && /your email address/.test(creditsAccount)
+      && /your email address/.test(ownKeyAccount) && !/our providers/.test(ownKeyAccount),
+    `own key: ${ownKeyAccount.replace(/\s+/g, ' ').slice(0, 80)}`);
+  await account.eval(() => { location.hash = 'keys'; });
+  await account.send('Page.reload');
+  const creditsKeys = await until('Settings › Keys on credits', () => account.eval(() => {
+    const text = document.querySelector('main')?.innerText ?? document.body.innerText;
+    return document.querySelector('select[aria-label="Billing mode"]') ? text : undefined;
+  }), 20_000);
+  check('Settings › Keys on credits says what a task sends', /through our servers to our providers/.test(creditsKeys));
+
+  // The toolbar button goes back to the Tasks page that is already open. The
+  // extension has no "tabs" permission, so it finds its page another way.
+  // Only one may be open: with two, the button may pick the other.
+  const pages = await fetch(`${browser.cdp}/json/list`).then((r) => r.json());
+  for (const p of pages) if (p.type === 'page' && p.url.includes('/tasks.html')) await fetch(`${browser.cdp}/json/close/${p.id}`);
+  const tasksPage = await openPage(browser, 'tasks.html');
+  const worker = await Session.open(browser.sw.webSocketDebuggerUrl);
+  const tasksOpen = async () => (await fetch(`${browser.cdp}/json/list`).then((r) => r.json()))
+    .filter((target) => target.type === 'page' && target.url.includes('/tasks.html')).length;
+  const click = () => worker.eval(() => { chrome.action.onClicked.dispatch({}); return true; });
+  await fetch(`${browser.cdp}/json/activate/${account.targetId}`);
+  await until('Settings in front', () => tasksPage.eval(() => document.visibilityState === 'hidden'), 10_000).catch(() => null);
+  const before = await tasksOpen();
+  await click();
+  const shown = await until('the open Tasks page in front', () => tasksPage.eval(() => document.visibilityState === 'visible'), 10_000).catch(() => false);
+  await sleep(500);
+  const after = await tasksOpen();
+  check('the toolbar button goes back to the open Tasks page', shown && before === after, `${before} open before, ${after} after`);
+  worker.close();
+  tasksPage.close();
+
   const onboarding = await openPage(browser, 'onboarding.html');
   await until('onboarding step 1', () => onboarding.eval(() => {
     const start = document.querySelector('.btn--solid');
     start?.click();
     return Boolean(start);
   }), 20_000);
-  await until('the own-key link', () => onboarding.eval(() => {
+  const choice = await until('the own-key link', () => onboarding.eval(() => {
     const own = document.querySelector('p.prose b');
+    const text = document.body.innerText;
     own?.click();
-    return Boolean(own);
+    return own ? text : undefined;
   }), 20_000);
+  check('onboarding says what each choice sends before either is made',
+    /through our servers to our providers/.test(choice) && /straight to your provider/.test(choice) && /covered in black/.test(choice));
   const step = await until('the key step', () => onboarding.eval(() => {
     const select = document.querySelector('select[aria-label]');
     const input = document.querySelector('input[type=password]');
@@ -346,6 +256,66 @@ async function copy(browser) {
   check('these pages threw nothing', thrown.length === 0, thrown.join(' | '));
   await dbDelete(settings, 'settings', ['llm.mode']);
   for (const page of [settings, guard, data, account, onboarding]) page.close();
+}
+
+// The side panel after a run that got stuck: the buttons it offers work. Then
+// Grant access on the Blocked screen, up to Chrome's own question, which a
+// script can't answer. Last of the checks that share a browser: the question
+// stays open.
+async function panel(browser) {
+  const page = await openPage(browser, 'sidepanel.html');
+  const now = Date.now();
+  const site = 'https://stuck.example.com';
+  await dbPut(page, {
+    tasks: [{
+      id: 'panel-task', title: 'Download the invoices', site, readOnly: true, maxSteps: 50,
+      allowNewTabs: false, allowOffOrigin: false, allowIframes: false, schedule: null, createdAt: now - 60_000,
+    }],
+    runs: [{
+      id: 'panel-stuck', kind: 'automation', taskId: 'panel-task', taskTitle: 'Download the invoices', state: 'stopped:stuck',
+      origins: [site], readOnly: true, maxSteps: 50, stepCount: 2, tier: 3, scheduled: false, creditsUsed: 2, billing: 'hosted',
+      startedAt: now - 50_000, endedAt: now - 40_000,
+    }],
+  });
+  await page.eval(() => chrome.storage.session.set({ 'panel.currentRunId': 'panel-stuck' }));
+  const button = (name) => page.eval((name) => {
+    const el = [...document.querySelectorAll('button, a.btn')].find((b) => b.textContent === name);
+    if (!el) return null;
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2, href: el.href ?? null };
+  }, name);
+  // A real click, as a person's: Chrome's own question needs one.
+  const press = async ({ x, y }) => {
+    for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+  };
+  const editLink = await until('the stuck screen', () => button('Edit automation'), 20_000);
+  const again = await button('Run again');
+  check('stuck: offers to edit the automation and to run it again',
+    !!again && editLink.href.endsWith('/tasks.html#compose/panel-task') && !(await button('Show me')) && !(await button('Rephrase')), editLink.href);
+  await press(again);
+  const grant = await until('the new run to ask for the site', () => button('Grant access'), 20_000).catch(() => null);
+  const { runs } = await dbAll(page, ['runs']);
+  const fresh = runs.find((r) => r.taskId === 'panel-task' && r.id !== 'panel-stuck');
+  check('stuck: Run again starts a new run and shows it', !!grant && !!fresh, fresh ? `${fresh.state} ${fresh.error ?? ''}` : 'no new run');
+  if (grant) {
+    // A reload forgets the click on Run again, which counts for five seconds.
+    await page.send('Page.reload');
+    await sleep(500);
+    const there = await until('the Blocked screen again', () => button('Grant access'), 20_000);
+    // Without a person's click Chrome refuses to ask, and says so. That shows
+    // the refusal would be seen here if the real click were refused too.
+    const errors = () => page.exceptions.filter((e) => /gesture/i.test(e)).length;
+    await page.eval(() => { [...document.querySelectorAll('button')].find((b) => b.textContent === 'Grant access').click(); });
+    await until('the refusal', async () => errors() === 1, 5_000).catch(() => null);
+    const control = errors();
+    await page.send('Page.bringToFront');
+    await press(there);
+    await sleep(2_000);
+    check('Blocked: Grant access opens Chrome’s own question', control === 1 && errors() === 1, `refused without a click: ${control}, with one: ${errors() - control}`);
+  }
+  const other = page.exceptions.filter((e) => !/gesture/i.test(e));
+  check('the panel threw nothing else', other.length === 0, other.join(' | '));
+  page.close();
 }
 
 async function dbDelete(page, table, keys) {
@@ -724,11 +694,7 @@ function testSite() {
 // change: its manifest grants the test site and the provider, because Chrome's
 // permission dialog can't be clicked by a script. The code is the same.
 async function secrets() {
-  const dir = mkdtempSync(join(tmpdir(), 'prod-secrets-'));
-  cpSync(OUT, dir, { recursive: true });
-  const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-  manifest.host_permissions = ['http://127.0.0.1/*', 'https://api.openai.com/*'];
-  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest));
+  const dir = grantedCopy(['http://127.0.0.1/*', 'https://api.openai.com/*']);
   const site = await testSite();
   const browser = await launch(dir);
   const watch = await Watch.open(browser.cdp);
@@ -953,6 +919,348 @@ async function secrets() {
   }
 }
 
+// ------------------------------------------------- pictures of the page ---
+// Pages full of made-up private data. data-secret must be black in the
+// picture that is sent, data-plain must stay readable.
+function privateSite() {
+  const page = (inner, script = '') => `<!doctype html><html><head><meta charset="utf-8"><title>My account</title><style>
+body { font: 16px/1.4 Arial, sans-serif; margin: 16px; background: #fff; color: #222 } p, div.row { margin: 7px 0 } input, select, textarea { font: 15px Arial; color: #222; background: #fff }
+</style></head><body>${inner}<script>${script}</script></body></html>`;
+  const account = (port) => page(`
+<div style="height:60px"></div>
+<h2 data-plain="title" style="margin:4px 0">Payments</h2>
+<div class="row"><button data-plain="button" style="font-size:18px">Open the invoices</button> <span data-plain="price">Total to pay €1,250.00</span></div>
+<p data-secret="card">Card on file 4111 1111 1111 1111, expires soon</p>
+<div class="row" data-secret="split card"><span>5500</span> <span>0000</span> <span>0000</span> <span>0004</span></div>
+<p data-secret="iban">Paid from DE89 3704 0044 0532 0130 00</p>
+<p data-secret="account number">Customer number 123456789012</p>
+<p data-secret="api key">Key ${PAGE_KEYS[0].slice(0, 60)}</p>
+<p data-secret="written password">Password: hunter2-shown</p>
+<div class="row"><input data-secret-box="password field" type="password" value="hunter2secret"> <input data-secret-box="shown password" type="text" autocomplete="current-password" value="hunter2shown">
+<input data-plain-box="note field" name="note" value="Call back Monday"></div>
+<div class="row"><input data-secret-box="card field" name="cardnumber" value="4242"> <select data-secret-box="account list"><option>Savings 998877665544</option></select>
+<textarea data-secret-box="text area" rows="1">IBAN DE89 3704 0044 0532 0130 00</textarea></div>
+<div id="scroller" style="height:44px;overflow:auto;width:420px;border:1px solid #ccc"><div style="height:200px">more</div><span data-secret="scrolled box">Account 445566778899</span></div>
+<div style="display:flex;gap:12px;margin:8px 0"><iframe data-secret-box="frame of this site" srcdoc="<p style='font:16px Arial'>Card 4111 1111 1111 1111</p>" style="width:260px;height:60px;border:1px solid #ccc"></iframe>
+<iframe data-secret-box="frame of another site" src="http://localhost:${port}/other" style="width:260px;height:60px;border:1px solid #ccc"></iframe>
+<iframe data-plain-box="harmless frame" srcdoc="<p style='font:16px Arial'>Opening hours 9 to 5</p>" style="width:220px;height:60px;border:1px solid #ccc"></iframe></div>
+<div id="shadow" data-secret-box="shadow root" style="width:fit-content"></div>
+<div data-secret="tilted text" style="transform:rotate(3deg);width:300px;margin-top:14px">IBAN DE89 3704 0044 0532 0130 00</div>
+<div style="height:1500px"></div>`,
+  "document.getElementById('shadow').attachShadow({ mode: 'closed' }).innerHTML = '<div>Tax number 1122334455667</div>'; document.getElementById('scroller').scrollTop = 999; scrollTo(0, 40);");
+  const moving = page('<h2>Payments</h2><button>Open</button><p id="m" style="position:absolute;top:120px">Card 4111 1111 1111 1111</p>',
+    "let n = 0; setInterval(() => { n = (n + 7) % 300; document.getElementById('m').style.left = n + 'px'; }, 5);");
+  const server = createHttpServer((req, res) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    res.end(req.url.startsWith('/moving') ? moving : req.url.startsWith('/other') ? page('<p>Card 4000 0000 0000 0002</p>') : account(server.address().port));
+  });
+  return new Promise((ok) => server.listen(0, () => ok({ server, origin: `http://127.0.0.1:${server.address().port}` })));
+}
+
+// Where every marked part of the page is, in picture pixels.
+const MARKED = `(() => {
+  const out = [];
+  const add = (name, kind, r) => out.push({ name, kind, x: r.x * devicePixelRatio, y: r.y * devicePixelRatio, w: r.width * devicePixelRatio, h: r.height * devicePixelRatio });
+  for (const kind of ['secret', 'plain']) {
+    for (const el of document.querySelectorAll('[data-' + kind + ']')) {
+      const range = document.createRange(); range.selectNodeContents(el);
+      add(el.getAttribute('data-' + kind), kind, range.getBoundingClientRect());
+    }
+    for (const el of document.querySelectorAll('[data-' + kind + '-box]')) add(el.getAttribute('data-' + kind + '-box'), kind, el.getBoundingClientRect());
+  }
+  return { marks: out, ratio: devicePixelRatio, scrolled: scrollY };
+})()`;
+
+// A shop with prices as an Italian page writes them.
+function shopSite() {
+  const items = [['Lampada da tavolo', '96,40'], ['Scrivania', '1.234,56'], ['Sedia pieghevole', '87,20'], ['Tappeto', '218']];
+  const server = createHttpServer((_req, res) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    res.end(`<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Novità</title></head><body><h1>Novità</h1>
+<ul class="goods">${items.map(([name, price]) => `<li><b class="name">${name}</b> <span class="price">${price}</span></li>`).join('')}</ul></body></html>`);
+  });
+  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ server, origin: `http://127.0.0.1:${server.address().port}` })));
+}
+
+// What used to need a person at the keyboard: changing language, theme and
+// font while the side panel is open; an automation that collects data starting
+// by itself at its time; and the files its table downloads. It waits for the
+// clock, so it takes a minute and a half. Our server is played here and no
+// model is called. PROD_CHECK_EXPORTS keeps the downloaded files.
+async function everyday() {
+  const dir = grantedCopy(['http://127.0.0.1/*']);
+  const site = await shopSite();
+  const browser = await launch(dir);
+  const watch = await Watch.open(browser.cdp);
+  const asked = [];
+  const workerHost = process.env.WXT_WORKER_URL ? new URL(process.env.WXT_WORKER_URL).host : null;
+  watch.route = async ({ url, method }) => {
+    const u = new URL(url);
+    if (workerHost ? u.host !== workerHost : !u.host.endsWith('.run.app')) return null;
+    if (method === 'OPTIONS') return { status: 204, body: '' };
+    asked.push(u.pathname);
+    if (u.pathname === '/auth/refresh') return { body: { access_token: 'a', refresh_token: 'r', expires_in: 900 } };
+    if (u.pathname === '/v1/runs/start') return { body: { credits_remaining: 99 } };
+    if (u.pathname === '/v1/me') return { body: { plan: 'credits', credits_remaining: 99, licence: false, byok_free_run_available: true } };
+    return { status: 404, body: { error: 'not here' } };
+  };
+  const files = process.env.PROD_CHECK_EXPORTS ? resolve(process.env.PROD_CHECK_EXPORTS) : mkdtempSync(join(tmpdir(), 'prod-exports-'));
+  try {
+    const page = await openPage(browser, 'options.html#appearance');
+    await setLanguage(page, 'en');
+    const now = Date.now();
+    const recipe = {
+      itemSelector: 'ul.goods > li',
+      fields: [
+        { id: 'c1', name: 'Articolo', kind: 'text', path: 'b.name', attr: 'text' },
+        { id: 'c2', name: 'Prezzo', kind: 'number', path: 'span.price', attr: 'text' },
+      ],
+      keyField: 'c1', golden: { count: 4, fill: { c1: 1, c2: 1 } }, pageUrl: `${site.origin}/`,
+    };
+    // Due at the next full minute that leaves time to get ready.
+    const due = new Date(Math.ceil((now + 25_000) / 60_000) * 60_000);
+    const time = `${String(due.getHours()).padStart(2, '0')}:${String(due.getMinutes()).padStart(2, '0')}`;
+    const task = {
+      id: 'prod-clock', title: 'Raccogli le novità', site: `${site.origin}/`, extraSites: [], readOnly: true, maxSteps: 10,
+      allowNewTabs: false, allowOffOrigin: false, allowIframes: false, schedule: { days: [0, 1, 2, 3, 4, 5, 6], time }, createdAt: now,
+      collect: { enabled: true, datasetId: 'ds:prod-clock', recipe, confirmedAt: now, maxNewPerRun: 50 },
+    };
+    await dbPut(page, {
+      settings: [
+        { key: 'llm.mode', value: 'hosted' },
+        { key: 'entitlement.accessToken', value: 'old' }, { key: 'entitlement.refreshToken', value: 'old' },
+        { key: 'entitlement.expiresAt', value: 0 }, { key: 'entitlement.signedIn', value: true },
+      ],
+      runs: [{
+        id: 'prod-panel', kind: 'automation', taskId: 'none', taskTitle: 'An earlier run', state: 'complete', origins: [site.origin], readOnly: true,
+        maxSteps: 50, stepCount: 3, tier: 2, scheduled: false, creditsUsed: 2, billing: 'hosted', startedAt: now - 60_000, endedAt: now - 50_000,
+        outcome: 'Saved 2 new rows.', outcomeMsg: { key: 'result.savedNew', params: { n: 2 }, count: 2 },
+      }],
+    });
+    const saved = await page.eval((task) => chrome.runtime.sendMessage({ type: 'task:save', task }), task);
+    check('a schedule is saved with its next time', !saved?.error
+      && (await dbGet(page, 'tasks', 'prod-clock'))?.nextRunAt === due.getTime(), `due at ${time}`);
+
+    // 1. The panel is open while the settings change in another tab.
+    await page.eval(() => chrome.storage.session.set({ 'panel.currentRunId': 'prod-panel' }));
+    const panelTab = await openPage(browser, 'sidepanel.html');
+    const look = () => panelTab.eval(() => ({
+      text: document.body.innerText, lang: document.documentElement.lang, theme: document.documentElement.dataset.theme,
+      font: getComputedStyle(document.body).fontFamily.split(',')[0], paper: getComputedStyle(document.querySelector('.panel')).backgroundColor,
+    }));
+    await until('the panel in English', async () => (await look()).text.includes('Saved 2 new rows.'));
+    const first = await look();
+    const press = (name) => page.eval((name) => {
+      const el = [...document.querySelectorAll('label, button')].find((b) => b.textContent.trim().startsWith(name));
+      (el?.querySelector('input') ?? el)?.click();
+      return !!el;
+    }, name);
+    const seen = [];
+    for (const [name, want] of [
+      ['Italiano', (l) => l.lang === 'it' && l.text.includes('2 nuove righe salvate') && !l.text.includes('Saved')],
+      ['Deutsch', (l) => l.lang === 'de' && !l.text.includes('salvate') && !l.text.includes('Saved')],
+      ['English', (l) => l.lang === 'en' && l.text.includes('Saved 2 new rows.')],
+      ['Light', (l) => l.theme === 'light' && l.paper === 'rgb(255, 255, 255)'],
+      ['Dark', (l) => l.theme === 'navy' && l.paper === 'rgb(10, 18, 32)'],
+      ['Black', (l) => l.theme === 'black' && l.paper === 'rgb(10, 10, 10)'],
+      ['IBM Plex', (l) => l.font !== first.font && /plex/i.test(l.font)],
+    ]) {
+      await until(`the ${name} choice`, () => press(name), 10_000).catch(() => null);
+      const ok = await until(`the panel to follow ${name}`, async () => want(await look()), 8_000).catch(() => false);
+      seen.push(`${name} ${ok ? 'yes' : `NO (${JSON.stringify({ ...(await look()), text: undefined })})`}`);
+    }
+    check('an open panel follows a new language, theme and font at once', seen.every((s) => s.endsWith('yes')), seen.join(', '));
+
+    // 2. Nobody touches anything until the time comes. Then the run's tab is
+    // put behind another at once, as when someone goes on browsing: the page
+    // has fewer items than asked for, so the run has to scroll it there.
+    void until('the run’s tab', async () => {
+      const tabs = await fetch(`${browser.cdp}/json/list`).then((r) => r.json());
+      if (!tabs.some((x) => x.type === 'page' && x.url.startsWith(site.origin))) return undefined;
+      await fetch(`${browser.cdp}/json/activate/${page.targetId}`);
+      return true;
+    }, due.getTime() - Date.now() + 30_000, 100).catch(() => null);
+    const run = await until('the scheduled run to end', async () => {
+      const { runs } = await dbAll(page, ['runs']);
+      const r = runs.find((x) => x.taskId === 'prod-clock');
+      return r && ['complete', 'stopped:cap', 'stopped:stuck', 'paused:auth', 'paused:detached', 'paused:credits'].includes(r.state) ? r : undefined;
+    }, due.getTime() - Date.now() + 60_000, 1000).catch(() => null);
+    const { rows } = await dbAll(page, ['rows']);
+    const late = run ? Math.round((run.startedAt - due.getTime()) / 1000) : null;
+    check('a scheduled automation starts by itself at its time and collects, in a tab behind another', run?.state === 'complete' && run.scheduled && late >= 0 && late < 60 && rows.length === 4,
+      run ? `${late} s after ${time}, ${run.state} ${run.error ?? ''}, ${rows.length} rows` : 'not finished a minute later');
+    check('…with the saved columns and no model call', !asked.some((p) => /chat|completions/.test(p)), [...new Set(asked)].join(' '));
+    const next = (await dbGet(page, 'tasks', 'prod-clock'))?.nextRunAt;
+    check('…and is due again tomorrow', next > Date.now() + 20 * 3_600_000 && next < Date.now() + 28 * 3_600_000, next ? new Date(next).toString().slice(0, 21) : 'no next time');
+
+    // 3. The downloads, for someone reading in Italian.
+    await setLanguage(page, 'it');
+    const data = await openPage(browser, 'tasks.html#automation/prod-clock/data');
+    await watch.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: files });
+    for (const name of ['CSV', 'Excel']) {
+      await until(`the ${name} button`, () => data.eval((name) => {
+        const b = [...document.querySelectorAll('button')].find((x) => x.textContent.endsWith(name) && !x.disabled);
+        b?.click();
+        return !!b;
+      }, name), 20_000);
+      await sleep(800);
+    }
+    const got = await until('both files', async () => {
+      const list = readdirSync(files).filter((f) => /\.(csv|xlsx)$/.test(f));
+      return list.length >= 2 ? list : undefined;
+    }, 15_000).catch(() => []);
+    const csv = got.find((f) => f.endsWith('.csv'));
+    const csvText = csv ? readFileSync(join(files, csv), 'utf8') : '';
+    check('the CSV opens in a European Excel: byte-order mark, semicolons, prices as the page has them',
+      csvText.startsWith('\ufeffArticolo;Prezzo') && csvText.includes('Scrivania;1.234,56'), JSON.stringify(csvText.slice(1, 60)));
+    // The sheet inside the .xlsx, with its numbers as numbers.
+    const xlsx = got.find((f) => f.endsWith('.xlsx'));
+    const { unzipSync, strFromU8 } = await import('fflate');
+    const sheet = xlsx ? strFromU8(Object.entries(unzipSync(readFileSync(join(files, xlsx)))).find(([n]) => /worksheets\/sheet1\.xml$/.test(n))[1]) : '';
+    check('the Excel file has the prices as numbers', ['96.4', '1234.56', '87.2', '218'].every((n) => sheet.includes(`<v>${n}</v>`)), (sheet.match(/<v>[^<]*<\/v>/g) ?? []).join(' '));
+    const thrown = [...page.exceptions, ...panelTab.exceptions, ...data.exceptions];
+    check('these pages threw nothing', thrown.length === 0, thrown.join(' | '));
+  } finally {
+    watch.close();
+    await browser.exit().catch(() => {});
+    site.server.close();
+    rmSync(dir, { recursive: true, force: true });
+    if (!process.env.PROD_CHECK_EXPORTS) rmSync(files, { recursive: true, force: true });
+  }
+}
+
+// The agent sends a picture of the page when it is lost. The one it sends has
+// every private part covered (src/agent/picture.ts): checked in the pixels of
+// the request itself. Our server and the model are played here; the copy of
+// the build differs only in its manifest, which grants the test site.
+async function pictures() {
+  const dir = grantedCopy(['http://127.0.0.1/*']);
+  const site = await privateSite();
+  const browser = await launch(dir);
+  const watch = await Watch.open(browser.cdp);
+  const calls = [];
+  let script = [];
+  const workerHost = process.env.WXT_WORKER_URL ? new URL(process.env.WXT_WORKER_URL).host : null;
+  watch.route = async ({ url, method, body }) => {
+    const u = new URL(url);
+    if (workerHost ? u.host !== workerHost : !u.host.endsWith('.run.app')) return null;
+    if (method === 'OPTIONS') return { status: 204, body: '' };
+    if (u.pathname === '/auth/refresh') return { body: { access_token: 'a', refresh_token: 'r', expires_in: 900 } };
+    if (u.pathname === '/v1/runs/start') return { body: { credits_remaining: 100 } };
+    if (u.pathname === '/v1/me') return { body: { plan: 'credits', credits_remaining: 100, licence: false, byok_free_run_available: false } };
+    if (u.pathname !== '/v1/chat/completions') return { status: 404, body: { error: 'not here' } };
+    const parts = JSON.parse(body).messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [{ type: 'text', text: m.content }]));
+    calls.push({ image: parts.find((p) => p.type === 'image_url')?.image_url.url ?? null, text: parts.map((p) => p.text ?? '').join('\n') });
+    const next = script.shift();
+    const action = next ? await next() : { action: 'done', outcome: 'Finished.' };
+    return { body: { choices: [{ message: { role: 'assistant', content: JSON.stringify(action) } }], usage: { prompt_tokens: 900, completion_tokens: 20 } } };
+  };
+  const lost = async () => ({ action: 'click', index: 999 }); // not on the page: the agent is lost
+
+  try {
+    const page = await openPage(browser, 'options.html#guardrails');
+    await setLanguage(page, 'en');
+    await dbPut(page, { settings: [
+      { key: 'llm.mode', value: 'hosted' }, { key: 'entitlement.accessToken', value: 'old' },
+      { key: 'entitlement.refreshToken', value: 'old' }, { key: 'entitlement.expiresAt', value: 0 },
+    ] });
+    const task = (id, path) => ({
+      id, title: 'Find the invoices', site: `${site.origin}${path}`, extraSites: [], readOnly: false, maxSteps: 10,
+      allowNewTabs: false, allowOffOrigin: false, allowIframes: false, schedule: null, createdAt: Date.now(),
+    });
+    const run = async (id, path, answers) => {
+      await dbPut(page, { tasks: [task(id, path)] });
+      calls.length = 0;
+      script = answers;
+      const started = await page.eval((taskId) => chrome.runtime.sendMessage({ type: 'run:start', taskId }), id);
+      const ended = await until(`the run ${id} to end`, async () => {
+        const { runs, steps } = await dbAll(page, ['runs', 'steps']);
+        const r = runs.find((x) => x.taskId === id && ['complete', 'stopped:cap', 'stopped:stuck', 'stopped:user', 'paused:auth', 'paused:credits'].includes(x.state));
+        return r ? { ...r, steps: steps.filter((s) => s.runId === r.id) } : undefined;
+      }, 60_000, 300).catch((err) => { throw new Error(`${err.message}; ${JSON.stringify(started)}`); });
+      const where = await tabEval(MARKED).catch(() => null);
+      for (const info of [...watch.targets.values()]) {
+        if (info.type === 'page' && info.url.startsWith(site.origin)) await watch.send('Target.closeTarget', { targetId: info.targetId }).catch(() => {});
+      }
+      return { ended, where, calls: [...calls] };
+    };
+    const tabEval = async (expression) => {
+      const session = watch.pageSession(site.origin);
+      const { result } = await watch.send('Runtime.evaluate', { expression, returnByValue: true }, session);
+      return result.value;
+    };
+    // The share of dark pixels in each part of the picture.
+    const darkness = (url, marks) => page.eval(async (url, marks) => {
+      const picture = await createImageBitmap(await (await fetch(url)).blob());
+      const canvas = new OffscreenCanvas(picture.width, picture.height);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(picture, 0, 0);
+      const parts = marks.filter((m) => m.x >= 0 && m.y >= 0 && m.x + m.w <= picture.width && m.y + m.h <= picture.height).map((m) => {
+        const { data } = ctx.getImageData(Math.round(m.x) + 1, Math.round(m.y) + 1, Math.max(1, Math.round(m.w) - 2), Math.max(1, Math.round(m.h) - 2));
+        let dark = 0;
+        for (let i = 0; i < data.length; i += 4) if (Math.max(data[i], data[i + 1], data[i + 2]) < 48) dark++;
+        return { name: m.name, kind: m.kind, dark: dark / (data.length / 4) };
+      });
+      return { width: picture.width, height: picture.height, parts };
+    }, url, marks);
+
+    const judge = async (label, r, atLeast) => {
+      const sent = r.calls.filter((c) => c.image);
+      check(`${label}: the lost agent sends one picture, after a first call without`, r.calls.length === 2 && !r.calls[0].image && sent.length === 1,
+        `${r.calls.length} calls, ${sent.length} pictures, ${r.ended.state}`);
+      if (!sent.length || !r.where) return;
+      const { width, height, parts } = await darkness(sent[0].image, r.where.marks);
+      if (process.env.PROD_CHECK_SHOTS) writeFileSync(join(process.env.PROD_CHECK_SHOTS, `${label.replace(/\W+/g, '-')}.jpg`), Buffer.from(sent[0].image.split(',')[1], 'base64'));
+      const secret = parts.filter((p) => p.kind === 'secret');
+      const plain = parts.filter((p) => p.kind === 'plain');
+      const shown = secret.filter((p) => p.dark < 0.99);
+      const lostParts = plain.filter((p) => p.dark > 0.6);
+      check(`${label}: every private part is black`, secret.length >= atLeast && shown.length === 0,
+        shown.length ? shown.map((p) => `${p.name} ${Math.round(p.dark * 100)}%`).join(', ') : `${secret.length} parts, ${width}×${height}, ratio ${r.where.ratio}, scrolled ${r.where.scrolled}`);
+      check(`${label}: the rest stays readable`, plain.length >= 3 && lostParts.length === 0, lostParts.length ? lostParts.map((p) => p.name).join(', ') : plain.map((p) => p.name).join(', '));
+      check(`${label}: the model is told what the black boxes are`, /Black boxes cover private details/.test(sent[0].text));
+    };
+
+    await judge('Private page', await run('prod-pic', '/', [lost]), 12);
+    await judge('Zoomed to 125%', await run('prod-pic-zoom', '/', [async () => {
+      await page.eval(async (origin) => {
+        const [tab] = (await chrome.tabs.query({})).filter((x) => x.url?.startsWith(origin));
+        await chrome.tabs.setZoom(tab.id, 1.25);
+      }, site.origin);
+      await sleep(700);
+      return lost();
+    }]), 8);
+    await page.eval(async () => { for (const tab of await chrome.tabs.query({})) await chrome.tabs.setZoom(tab.id, 0).catch(() => {}); });
+
+    const moved = await run('prod-pic-moving', '/moving', [lost]);
+    check('A private part that keeps moving: no picture is sent, and the run goes on',
+      moved.calls.length === 2 && moved.calls.every((c) => !c.image) && moved.ended.state === 'complete', `${moved.calls.length} calls, ${moved.ended.state}`);
+
+    // Settings › Guardrails: the switch, as a user would click it.
+    const label = 'Pictures of the page';
+    const click = () => page.eval((label) => {
+      const row = [...document.querySelectorAll('.setting-row')].find((r) => r.textContent.includes(label));
+      row?.querySelector('button')?.click();
+      return row?.textContent ?? null;
+    }, label);
+    const before = await click();
+    const saved = await until('the switch to be saved', async () => (await dbGet(page, 'settings', 'guardrails'))?.value?.pictures === false, 5000).catch(() => false);
+    check('Settings › Guardrails has the switch, on to start with, and it says what is covered',
+      !!before && /on\s*$/.test(before) && /covered in black/.test(before) && saved, before ?? 'no such row');
+    const off = await run('prod-pic-off', '/', [lost, lost, lost]);
+    check('Switched off: no picture is ever sent, the log says so, and the agent stops when it is stuck',
+      off.calls.length === 2 && off.calls.every((c) => !c.image) && off.ended.state === 'stopped:stuck' && off.ended.steps.some((s) => s.noteMsg?.key === 'log.picturesOff'),
+      `${off.calls.length} calls, ${off.ended.state}`);
+    check('the extension threw nothing', page.exceptions.length === 0, page.exceptions.join(' | '));
+    page.close();
+  } finally {
+    watch.close();
+    await browser.exit().catch(() => {});
+    site.server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 // ------------------------------------------------- a real provider, paid ---
 // `real:<provider>[:<model>]` spends a little on the provider test key in
 // .env: never part of a plain run. The key is read here and typed into
@@ -1045,16 +1353,42 @@ document.getElementById('start').addEventListener('click', () => {
   return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ server, hits, origin: `http://127.0.0.1:${server.address().port}` })));
 }
 
+// Settings › Keys, in English: choose the provider, paste the key, press Add.
+async function pasteKey(page, providerId, KEY, billing) {
+  await until('the add form', () => page.eval(() => !!document.querySelector('input[type=password]')), 20_000);
+  const offered = await page.eval((id) => {
+    const select = document.querySelector('select[aria-label="Provider"]');
+    const ids = [...select.options].map((o) => o.value);
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, id);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return ids;
+  }, providerId);
+  await sleep(300);
+  const placeholder = await page.eval(() => document.querySelector('input[type=password]').placeholder);
+  await page.eval(() => document.querySelector('input[type=password]').focus());
+  await page.send('Input.insertText', { text: KEY });
+  let waits = null;
+  if (billing) {
+    await sleep(200);
+    waits = await page.eval(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Add').disabled);
+    await page.eval(() => [...document.querySelectorAll('label')].find((l) => l.textContent.includes('Billing is turned on')).querySelector('input').click());
+    await sleep(200);
+  }
+  await page.send('Runtime.evaluate', { expression: "[...document.querySelectorAll('button')].find((b) => b.textContent === 'Add').click()", userGesture: true });
+  const saved = await until('the key to be checked and saved', async () => {
+    const { keys } = await dbAll(page, ['keys']);
+    return keys.length === 1 ? keys[0] : undefined;
+  }, 60_000).catch(() => null);
+  const alert = await page.eval(() => document.querySelector('.alert')?.textContent ?? '');
+  return { offered, placeholder, waits, saved, alert };
+}
+
 async function real(providerId, model) {
   const p = REAL[providerId];
   if (!p) throw new Error(`no real check for ${providerId}; known: ${Object.keys(REAL).join(', ')}`);
   const KEY = envKey(p.env);
   if (!KEY) throw new Error(`${p.env} is not in .env`);
-  const dir = mkdtempSync(join(tmpdir(), `prod-real-${providerId}-`));
-  cpSync(OUT, dir, { recursive: true });
-  const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-  manifest.host_permissions = ['http://127.0.0.1/*', p.origin];
-  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest));
+  const dir = grantedCopy(['http://127.0.0.1/*', p.origin]);
   const code = [...Array(5)].map(() => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
   const site = await pictureSite(code);
   const browser = await launch(dir);
@@ -1087,33 +1421,9 @@ async function real(providerId, model) {
     ] });
     await page.send('Page.reload');
 
-    // Settings › Keys: choose the provider, paste the key, press Add.
-    await until('the add form', () => page.eval(() => !!document.querySelector('input[type=password]')), 20_000);
-    const offered = await page.eval((id) => {
-      const select = document.querySelector('select[aria-label="Provider"]');
-      const ids = [...select.options].map((o) => o.value);
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, id);
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-      return ids;
-    }, providerId);
-    await sleep(300);
-    const placeholder = await page.eval(() => document.querySelector('input[type=password]').placeholder);
+    const { offered, placeholder, waits, saved, alert } = await pasteKey(page, providerId, KEY, p.billing);
     check(`Settings › Keys offers ${providerId}, with its kind of key`, offered.includes(providerId), `${offered.join(', ')}; "${placeholder}"`);
-    await page.eval(() => document.querySelector('input[type=password]').focus());
-    await page.send('Input.insertText', { text: KEY });
-    if (p.billing) {
-      await sleep(200);
-      const waits = await page.eval(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Add').disabled);
-      await page.eval(() => [...document.querySelectorAll('label')].find((l) => l.textContent.includes('Billing is turned on')).querySelector('input').click());
-      await sleep(200);
-      check('Add waits until the user says billing is on', waits === true);
-    }
-    await page.send('Runtime.evaluate', { expression: "[...document.querySelectorAll('button')].find((b) => b.textContent === 'Add').click()", userGesture: true });
-    const saved = await until('the key to be checked and saved', async () => {
-      const { keys } = await dbAll(page, ['keys']);
-      return keys.length === 1 ? keys[0] : undefined;
-    }, 60_000).catch(() => null);
-    const alert = await page.eval(() => document.querySelector('.alert')?.textContent ?? '');
+    if (p.billing) check('Add waits until the user says billing is on', waits === true);
     check('the key works: checked with the provider, saved encrypted and verified',
       !!saved && saved.provider === providerId && !!saved.lastVerifiedAt && !JSON.stringify(saved).includes(KEY)
         && (!p.billing || saved.billingEnabledConfirmed === true),
@@ -1288,16 +1598,115 @@ async function real(providerId, model) {
   }
 }
 
-const CHECKS = { 'provider-name': providerName, copy, keys };
+// `real-web:<provider>[:<model>]`: a conversation held in Italian on two public
+// sites, with the provider's real model: a question answered from a page, then
+// a news list collected into a table. Paid like `real:`. PROD_CHECK_DEBUG
+// prints each step.
+async function realWeb(providerId, model) {
+  const p = REAL[providerId];
+  if (!p) throw new Error(`no real check for ${providerId}; known: ${Object.keys(REAL).join(', ')}`);
+  const KEY = envKey(p.env);
+  if (!KEY) throw new Error(`${p.env} is not in .env`);
+  const dir = grantedCopy(['https://it.wikipedia.org/*', 'https://news.ycombinator.com/*', p.origin]);
+  const browser = await launch(dir);
+  const watch = await Watch.open(browser.cdp);
+  const workerHost = process.env.WXT_WORKER_URL ? new URL(process.env.WXT_WORKER_URL).host : null;
+  watch.route = async ({ url, method }) => {
+    const u = new URL(url);
+    if (!(workerHost ? u.host === workerHost : u.host.endsWith('.run.app'))) return null;
+    if (method === 'OPTIONS') return { status: 204, body: '' };
+    if (u.pathname === '/auth/refresh') return { body: { access_token: 'a', refresh_token: 'r', expires_in: 900 } };
+    if (u.pathname === '/v1/runs/start') return { body: { free_run: false } };
+    if (u.pathname === '/v1/me') return { body: { plan: 'credits', credits_remaining: 0, licence: true, byok_free_run_available: false } };
+    return { status: 404, body: { error: 'not here' } };
+  };
+  try {
+    const page = await openPage(browser, 'options.html#keys');
+    await setLanguage(page, 'en');
+    await dbPut(page, { settings: [
+      { key: 'llm.mode', value: 'byok' }, { key: `model.${providerId}`, value: { model } },
+      { key: 'entitlement.accessToken', value: 'old' }, { key: 'entitlement.refreshToken', value: 'old' }, { key: 'entitlement.expiresAt', value: 0 },
+    ] });
+    await page.send('Page.reload');
+    const { saved, alert } = await pasteKey(page, providerId, KEY, p.billing);
+    check('the key works', !!saved?.lastVerifiedAt, alert.replaceAll(KEY, '…'));
+    await setLanguage(page, 'it');
+
+    const talk = async (instruction, collect) => {
+      const started = Date.now();
+      const sent = await page.eval((instruction, collect) => chrome.runtime.sendMessage({ type: 'general:start', instruction, readOnly: true, collect }), instruction, collect);
+      if (!sent?.ok) throw new Error(`the conversation did not start: ${sent?.error}`);
+      const known = new Set((talk.seen ??= []));
+      let panelTab = null;
+      const run = await until('the conversation to end', async () => {
+        const { runs } = await dbAll(page, ['runs']);
+        const r = runs.find((x) => x.kind === 'general' && !known.has(x.id));
+        if (!r) return undefined;
+        if (r.state === 'paused:input' && collect && !panelTab) {
+          // The column picker, as the panel shows it: press its Confirm.
+          await page.eval((id) => chrome.storage.session.set({ 'panel.currentRunId': id }), r.id);
+          panelTab = await openPage(browser, 'sidepanel.html');
+          const picker = await until('the column picker', () => panelTab.eval(() => {
+            const b = [...document.querySelectorAll('button')].find((x) => x.textContent.startsWith('Conferma') && !x.disabled);
+            if (!b) return undefined;
+            const text = document.body.innerText;
+            b.click();
+            return text;
+          }), 20_000);
+          talk.picker = picker;
+          return undefined;
+        }
+        return ['complete', 'stopped:cap', 'stopped:stuck', 'stopped:user', 'paused:auth', 'paused:detached'].includes(r.state)
+          || (r.state === 'queued' && r.error) || (r.state === 'paused:input' && !collect) ? r : undefined;
+      }, 90_000, 1000).catch(async (err) => {
+        const { runs, steps } = await dbAll(page, ['runs', 'steps']);
+        for (const r of runs.filter((x) => !known.has(x.id))) {
+          console.log(`[prod]   left at ${r.state} ${r.error ?? ''}, ${r.tokens} tokens, $${r.costUsd}`);
+          for (const s of steps.filter((x) => x.runId === r.id)) console.log(`[prod]   ${s.n} ${s.kind} ${s.verb} ${s.target ?? ''} ${s.note ?? ''}${s.picker ? JSON.stringify(s.picker) : ''}`.slice(0, 1500));
+        }
+        if (panelTab) console.log(`[prod]   the panel: ${(await panelTab.eval(() => document.body.innerText)).replace(/\s+/g, ' ').slice(0, 600)}`);
+        throw err;
+      });
+      talk.seen.push(run.id);
+      const { steps, datasets, rows } = await dbAll(page, ['steps', 'datasets', 'rows']);
+      const own = steps.filter((s) => s.runId === run.id).sort((a, b) => a.id - b.id);
+      console.log(`[prod] ${model}: ${run.state} ${run.error ?? ''} in ${Math.round((Date.now() - started) / 1000)} s, ${run.stepCount} steps, ${run.tokens} tokens, $${run.costUsd}`);
+      if (process.env.PROD_CHECK_DEBUG) for (const s of own) console.log(`[prod]   ${s.n} ${s.kind} ${s.verb} ${s.target ?? ''} ${s.note ?? ''}`.slice(0, 220));
+      const table = datasets.find((d) => own.some((s) => s.datasetId === d.id));
+      panelTab?.close();
+      return { run, own, table, rows: table ? rows.filter((r) => r.datasetId === table.id) : [] };
+    };
+
+    const ask = await talk('Vai su https://it.wikipedia.org/wiki/Mole_Antonelliana e dimmi quanto è alta la Mole e in quale città si trova.', false);
+    const answer = ask.own.filter((s) => s.verb === 'Done').at(-1)?.note ?? ask.run.outcome ?? '';
+    check('a question in Italian is answered from the page, in Italian', ask.run.state === 'complete' && /167/.test(answer) && /Torino/.test(answer) && /\b(è|metri|si trova|alta)\b/.test(answer), answer);
+
+    const list = await talk('Vai su https://news.ycombinator.com/ e salva le notizie della prima pagina: titolo, link e punti.', true);
+    // Each story is spread over two table rows there: title, then points.
+    const filled = (list.table?.columns ?? []).map((c) => ({ name: c.name, n: list.rows.filter((r) => r.values[c.id]).length }));
+    check('a public news list is collected, one full row per story',
+      list.run.state === 'complete' && list.rows.length >= 28 && list.rows.length <= 32 && filled.length >= 3 && filled.every((c) => c.n >= list.rows.length * 0.8),
+      `${list.rows.length} rows; ${filled.map((c) => `${c.name}: ${c.n}`).join(', ')}`);
+    if (process.env.PROD_CHECK_DEBUG && list.rows[0]) console.log('[prod]  ', JSON.stringify(list.rows[0].values).slice(0, 300));
+    check('the column picker speaks Italian', /Trovat[oi]/.test(talk.picker ?? ''), (talk.picker ?? '').match(/Trovat[^.]*\./)?.[0] ?? 'not shown');
+    console.log(`[prod] spent: $${((ask.run.costUsd ?? 0) + (list.run.costUsd ?? 0)).toFixed(6)} (the key check not included)`);
+  } finally {
+    watch.close();
+    await browser.exit().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const CHECKS = { 'provider-name': providerName, copy, keys, panel };
 // Checks that start their own Chrome, on their own copy of the build.
-const OWN_CHROME = { secrets };
+const OWN_CHROME = { secrets, pictures, everyday };
 
 // -------------------------------------------------------------------- main ---
 
 const known = [...Object.keys(CHECKS), ...Object.keys(OWN_CHROME)];
 const names = (process.argv[2] ?? known.join(',')).split(',');
 for (const name of names) {
-  if (!known.includes(name) && !name.startsWith('real:')) throw new Error(`unknown check ${name}; known: ${known.join(', ')}, real:<provider>[:<model>]`);
+  if (!known.includes(name) && !/^real(-web)?:/.test(name)) throw new Error(`unknown check ${name}; known: ${known.join(', ')}, real:<provider>[:<model>], real-web:<provider>[:<model>]`);
 }
 
 let failed = false;
@@ -1317,12 +1726,12 @@ if (shared.length) {
     await browser.exit().catch(() => {});
   }
 }
-for (const name of names.filter((n) => OWN_CHROME[n] || n.startsWith('real:'))) {
+for (const name of names.filter((n) => OWN_CHROME[n] || /^real(-web)?:/.test(n))) {
   console.log(`\n[prod] ${name}`);
   try {
-    if (name.startsWith('real:')) {
-      const [, providerId, ...rest] = name.split(':');
-      await real(providerId, rest.join(':') || REAL_START[providerId]);
+    if (/^real(-web)?:/.test(name)) {
+      const [kind, providerId, ...rest] = name.split(':');
+      await (kind === 'real' ? real : realWeb)(providerId, rest.join(':') || REAL_START[providerId]);
     } else {
       await OWN_CHROME[name]();
     }

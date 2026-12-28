@@ -40,14 +40,13 @@ export default defineBackground(() => {
   // icon does nothing" when you were already looking at Tasks.
   const openTasks = async () => {
     const url = chrome.runtime.getURL('tasks.html');
-    // Query broadly and compare: tabs.query match patterns are unreliable
-    // here, the same reason permissionPattern() exists.
-    const open = (await chrome.tabs.query({})).find((t) => t.url?.startsWith(url));
-    if (open?.id != null) {
-      await chrome.tabs.update(open.id, { active: true });
-      if (open.windowId != null) {
-        await chrome.windows.update(open.windowId, { focused: true }).catch(() => {});
-      }
+    // The extension's own pages, asked of the runtime: chrome.tabs would need
+    // the "tabs" permission to tell which tab shows what.
+    const tabs = await chrome.runtime.getContexts({ contextTypes: ['TAB' as chrome.runtime.ContextType] });
+    const open = tabs.find((c) => c.documentUrl?.startsWith(url));
+    if (open) {
+      await chrome.tabs.update(open.tabId, { active: true });
+      await chrome.windows.update(open.windowId, { focused: true }).catch(() => {});
       return;
     }
     await chrome.tabs.create({ url });
@@ -151,13 +150,6 @@ async function route(msg: Request & { type: string }): Promise<unknown> {
       return out;
     }
     case 'gate:resolve': return resolveGate(msg.gateId, msg.approved);
-    case 'run:show-me': {
-      // Full element-picker overlay lands with the content-reader work; for
-      // now Show me resumes the run so the loop retries with fresh context.
-      const out = await resumeRun(msg.runId);
-      if (out.error) throw failure(out);
-      return out;
-    }
     case 'keys:add': return addKey(msg.provider, msg.key, msg.billingEnabledConfirmed);
     case 'keys:test': return testKey(msg.keyId);
     case 'keys:delete': return deleteKey(msg.keyId);
@@ -582,7 +574,10 @@ async function devCommand(cmd: Extract<Request, { type: 'dev:command' }>['comman
     return { runId };
   }
   if (cmd.kind === 'approveGates') {
-    const pending = await db.gates.where('status').equals('pending').toArray();
+    // With a runId: that run's questions, answered or not (a yes that comes late).
+    const pending = cmd.runId
+      ? await db.gates.where('runId').equals(cmd.runId).toArray()
+      : await db.gates.where('status').equals('pending').toArray();
     for (const g of pending) await resolveGate(g.id, true);
     return { approved: pending.length };
   }

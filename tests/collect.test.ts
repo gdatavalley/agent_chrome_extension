@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_COLLECT_LIMITS, hashValues, normaliseKey, rowKey, RowCollector } from '../src/collect/dedupe';
 import { checkHealth, fillRates, goldenFrom } from '../src/collect/health';
-import { csvCell, dateLabel, excelValue, exportFileName, guardFormula, newRows, toCsv } from '../src/collect/export';
+import { csvCell, dateLabel, excelColumn, exportFileName, guardFormula, newRows, toCsv } from '../src/collect/export';
 import { firstRestricted, restrictedReminder, restrictedSite } from '../src/collect/restricted';
 import { conversationUsage, formatTokens } from '../src/collect/limit';
 import { alignColumnIds, buildRecipe, initialColumns, keyOptions, labelNames, pickKey, repairRecipe, visibleColumns } from '../src/collect/recipe';
@@ -342,12 +342,24 @@ describe('the picker\'s "Spot repeats by"', () => {
 
 describe('Excel cells', () => {
   it('writes numbers as numbers, everything else as text', () => {
-    expect(excelValue('number', '1,234')).toBe(1234);
-    expect(excelValue('number', '-12.5')).toBe(-12.5);
-    expect(excelValue('number', '1.2K')).toBe('1.2K');
-    expect(excelValue('text', '42')).toBe('42');
-    expect(excelValue('text', '')).toBeNull();
-    expect(excelValue('date', undefined)).toBeNull();
+    expect(excelColumn('number', ['1,234', '987', '-12', '1.2K'])).toEqual([1234, 987, -12, '1.2K']);
+    expect(excelColumn('number', ['-12.5'])).toEqual([-12.5]);
+    expect(excelColumn('text', ['42', ''])).toEqual(['42', null]);
+    expect(excelColumn('date', [undefined])).toEqual([null]);
+  });
+
+  it('reads decimals as the page writes them', () => {
+    expect(excelColumn('number', ['96,40', '1.234,56', '1.280', '7'])).toEqual([96.4, 1234.56, 1280, 7]); // Italy, Germany, Spain
+    expect(excelColumn('number', ['96.40', '1,234.56', '1,280', '7'])).toEqual([96.4, 1234.56, 1280, 7]); // UK, US
+    expect(excelColumn('number', ['1 280,00', '1\u202f540,75', '87,20'])).toEqual([1280, 1540.75, 87.2]); // France
+    expect(excelColumn('number', ['1.234.567', '12.034'])).toEqual([1234567, 12034]);
+    expect(excelColumn('number', ['0,859', '1,859'])).toEqual([0.859, 1.859]);
+  });
+
+  it('leaves as text what it can\'t be sure of, and codes', () => {
+    expect(excelColumn('number', ['1,859', '1,799'])).toEqual(['1,859', '1,799']);
+    expect(excelColumn('number', ['96,40', '96.40', '12'])).toEqual(['96,40', '96.40', 12]); // two styles in one column
+    expect(excelColumn('number', ['00123', '1234567890123456'])).toEqual(['00123', '1234567890123456']);
   });
 });
 

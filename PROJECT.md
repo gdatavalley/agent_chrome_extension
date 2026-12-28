@@ -42,7 +42,9 @@ entrypoints/            WXT entrypoints (one per surface)
   onboarding/           6-step first-run flow incl. device-code hosted path; language picker on step 1
 src/
   agent/                loop.ts (THE AGENT LOOP, automations and conversations), cdp.ts (SW proxy
-                        client), perceive.ts, act.ts, verify.ts, guardrails.ts, escalation.ts,
+                        client), perceive.ts, page-text.ts (page words as one safe line of the
+                        prompt), act.ts, verify.ts, guardrails.ts, escalation.ts, picture.ts
+                        (the picture of the page, private parts covered),
                         general.ts (stand-in Task for a conversation)
   background/           run-controller.ts (start/resume/stop, startGeneral/sendInstruction),
                         scheduler.ts, offscreen.ts, account.ts (delete account, erase this computer)
@@ -81,7 +83,8 @@ src/
                         Ledger.tsx (the one step list), segments.ts (fold by instruction),
                         panel.ts (open/watch the side panel from a click), ColumnPicker.tsx,
                         DataTable.tsx (table + exports), InfoButton.tsx, Purchase.tsx (sign-in
-                        and buy buttons), KeyTip.tsx (the advice under every key box)
+                        and buy buttons), WhatIsSent.tsx (what goes where, beside every
+                        sign-in and key box), KeyTip.tsx (the advice under every key box)
 backend/                SEPARATE PACKAGE — hono app (hosted tier, spec §8)
   src/                  app.ts (routes), auth.ts (JWT + refresh), store.ts (Store interface +
                         MemoryStore, millicredits), firestore-store.ts (production store),
@@ -96,12 +99,16 @@ public/                 _locales/ (manifest name, description, toolbar title per
                         prefs-boot.js (applies theme/font/lang before first paint)
 scripts/                i18n-sheet.mjs (translation review sheets → docs/i18n/review/),
                         run-e2e.mjs (E2E), serve.mjs (harness server + spike.html portal +
-                        feed.html, the Collect data fixture), spike-collect.mjs (Phase 1 spike),
+                        feed.html, the Collect data fixture; hostile.html + hostile.mjs, pages that
+                        try to mislead the agent), spike-collect.mjs (Phase 1 spike),
                         sw-console.mjs / ext-errors.mjs (debugging), run-spike.mjs (M0 spike),
                         release-check.mjs (what a production build may contain),
-                        prod-check.mjs (the production build in real Chrome, through its pages)
-docs/store/             CWS submission docs
-docs/i18n/              glossary.md (terms per language, copy rules, reviewer brief)
+                        prod-check.mjs (the production build in real Chrome, through its pages),
+                        prod-chrome.mjs (its Chrome helpers), store-shots.mjs + .data.mjs (the
+                        store screenshots, six languages, invented data)
+docs/store/             the store submission: start from submission-pack.md
+docs/i18n/              glossary.md (terms per language, copy rules, reviewer brief),
+                        how-to-review.md (the note to send to a reviewer)
 Instructions/           the specs + feasibility review — read them
 ```
 
@@ -119,7 +126,7 @@ when you make another one.
 | Monthly plans, 500 trial credits, Paddle or LemonSqueezy (§9) | **One-time purchases through Paddle:** 3,000 credits for €6.99 / $6.99 (US), and a lifetime licence for own-key use at €15.99 / $15.99. A new account gets 10 credits and one free own-key run. Every credits-mode run takes 1 credit when it starts, on top of its steps, so runs with no model call (replays, Collect data) aren't free forever. The loop host claims the start from `/v1/runs/start` once per run (`Run.claimed`). Own-key spending stays in US dollars, as OpenAI bills. |
 | Credits rounded up per call; conditional debit refuses an unaffordable call (§9.2, §8.3) | **Exact billing in millicredits** (1 credit = 1,000 mc = $0.001), on the server and in the extension's meter. A call is refused while the balance is ≤ 0. Once made it is charged in full, so the balance can go below zero by at most one call, and the next top-up pays it. The long-context price step (past 272K input tokens) is charged too. |
 | The proxy pins the model on the client's request (§8.3) | The proxy **rebuilds** the request from the fields the agent needs (`backend/src/proxy.ts`): our model and effort, `stream:false`, 8K output cap, `store:false`, and `prompt_cache_options` set so that OpenAI doesn't bill for storing prompts (the meter doesn't count that; every call carries its full context). It refuses prompts over 250K characters (which keeps every call under the 272K-token price step), more than 2 images, and remote image URLs. A reply without `usage` is charged a deliberately high estimate. |
-| §7.1 model pinned | `DEFAULT_MODEL` (`gpt-5.6-luna`) is a config default (§7.6). BYOK users can edit the model id and reasoning effort (`off` omits the parameter, for models that reject it), in Settings › Models. That tab is hidden on credits and stays empty until there is a key; a key whose account lacks the chosen model is therefore saved as unverified, so the user can pick another. Hosted pins both server-side from `/config`. |
+| §7.1 model pinned | `DEFAULT_MODEL` (`gpt-6-luna`) is a config default (§7.6). BYOK users can edit the model id and reasoning effort (`off` omits the parameter, for models that reject it), in Settings › Models. That tab is hidden on credits and stays empty until there is a key; a key whose account lacks the chosen model is therefore saved as unverified, so the user can pick another. Hosted pins both server-side from `/config`. |
 | Max steps 25 (UI spec Guardrails + Compose) | Default 50, editable in Guardrails; Compose inherits the saved profile. |
 | One site per task; same-origin refusal (§3.4) | `Run.origins: string[]` — Compose takes "Start on" plus "Also allowed" origins; concurrency refuses on **any** origin overlap. |
 | UI spec navigation | Additions: ⚙ beside the General heading → Options, and "← General and automations" in Options, so Settings is reachable with no active run. The action icon focuses an open Tasks tab rather than opening another. |
@@ -129,7 +136,7 @@ when you make another one.
 | Every run has a task with sites, a step cap and a credit cap | A conversation has no task (`taskId: ''`; `general.ts` builds a stand-in). Sites: a snapshot of every approved site (`approvedOrigins()` over `permissions.getAll()`, minus the key sites and our server), refreshed on each new instruction. No step limit (`maxSteps: 0`). The Guardrails credit cap applies per instruction. Read only is off by default. Confirm gates and read-only enforcement are unchanged. |
 | Run states (§3) | New `paused:input`: the agent asked a question with the new `ask` action (`{action:'ask', question, options?}`). It holds no slot and no site lock, and the debugger is detached until the answer. Automations treat `ask` as stuck. New `paused:licence`: own key, free run used, no licence. `paused:credits`, `paused:licence` and `paused:auth` (sign-in, or a key problem when `run.error` starts with `key:`) are set from `PausedError.kind` in one place, `src/llm/paused.ts`. New step kinds: `instruction` ("you" rows) and `question`. |
 | Concurrency locks a run's sites (§3.4) | A conversation locks only the site it is on now (`Run.activeOrigin`); waiting or finished conversations lock nothing. An automation can't start on a site a conversation is using, and a conversation can't navigate onto a site a live automation holds. Rules in `src/shared/concurrency.ts`. |
-| Leaving the allowed sites (§5) | An automation's navigate to a site off its list is a Blocked failure row. A conversation that navigates, or is taken by a click, to an unapproved site parks on the Blocked screen (state `queued`, `error: no-access:<pattern>`) before acting there. |
+| Leaving the allowed sites (§5) | An automation's navigate to a site off its list is a Blocked failure row. If a click, a redirect or its start page leads off its sites, it waits about 3 seconds (a sign-in may pass through another site and come back) and then stops, naming the site; `www` and `https` differences don't count. A conversation that navigates, or is taken by a click, to an unapproved site parks on the Blocked screen (state `queued`, `error: no-access:<pattern>`) before acting there. An address that would carry words from one site to another asks for approval first (gate kind `address`). |
 | Ledger (UI spec §9) | In a conversation, finished instructions fold to their Done row ("Show steps 01 to 09"); the Done row carries "Save as automation" (`#compose-from/…`). The history page uses a compact one-line-per-step ledger. One component, `src/ui/Ledger.tsx`. |
 | Per-run full ledger in Settings (earlier departure) | Each automation has a history page (`tasks.html#automation/<id>`): setup, remembered path with Forget, four summary figures, a filterable runs table including missed scheduled runs (from `schedule:missed` audit rows), and the selected run's details beside its steps. Settings › Runs links there; a General row opens the conversation in the side panel. |
 | Prompt (§7.5) | Conversations use `GENERAL_SYSTEM_PROMPT` and a "Latest instruction" task line; earlier instructions and their results go into the history message, so the cache order holds. Automation prompts are byte-identical to before. |
@@ -146,7 +153,9 @@ when you make another one.
 | IBM Plex Sans / Plex Mono (UI spec §2.2) | A **font choice**: Space Grotesk + Space Mono (default, the closest free match to the Approach family), Bricolage Grotesque, IBM Plex, Atkinson Hyperlegible. Fontsource, latin and latin-ext only; `[data-font]` swaps `--font-ui`/`--font-data`, and Chrome downloads only the font in use. |
 | Use `chrome.i18n` for strings (general spec) | **Own dictionaries** (`src/i18n/`) in en, it, fr, es, de and pt-PT, because `chrome.i18n` follows Chrome's language and can't switch inside the extension. `chrome.i18n` is used only for the manifest (`public/_locales`). The language follows Chrome until the user picks one. Text written by the agent's code is stored as a `Msg` (key + params) next to its English, so it shows in the reader's language; the model's history stays English. The model's instructions stay English and add one line asking for answers in the user's language, so prompt caching is shared. CSV exports use `;` outside English, as Excel expects there. Runs recorded before this change stay in English. |
 | Access token in memory only, refresh token encrypted (§8.1b) | **Both encrypted** with `shared/crypto.ts`, in one setting (`entitlement.session`, `llm/session.ts`). The offscreen document and the pages each need the access token, and a service-worker restart would lose one kept in memory. |
-| Manifest permissions (§6.3) | `scripting` removed: nothing used it. The collect page script runs through `Runtime.evaluate` in an isolated world (`Page.createIsolatedWorld`) over the existing CDP proxy, so page scripts can't tamper with it. |
+| A picture of the page at tier 3 (§2.5) | Private parts are covered in black first (`agent/picture.ts`, the same rules as `redactText()`); if that fails, none is sent. Settings › Guardrails can turn pictures off (`pictures` in the `guardrails` setting, on by default); the agent then stops at text only. |
+| Stuck screen: "Show me" and "Rephrase" (UI spec §9.4) | "Edit automation", "Run again" and "Done": the first two did nothing. The element picker isn't built. |
+| Manifest permissions (§6.3) | `tabs` removed: `tab.url` is readable on granted sites and our own pages without it. The CSP allows no WebAssembly. `scripting` removed: nothing used it. The collect page script runs through `Runtime.evaluate` in an isolated world (`Page.createIsolatedWorld`) over the existing CDP proxy, so page scripts can't tamper with it. |
 
 ## The customer side: live in test mode
 
@@ -190,10 +199,9 @@ the launch list are in **PROGRESS.md › Work package A**.
   nothing acts on them, so their switches are hidden (27 December) and the
   start of a run always says "no new tabs": the agent stays in its tab.
   `allowOffOrigin` is enforced.
-- **An automation that clicks its way off its sites isn't stopped.** Explicit
-  navigations are checked in code; a click that lands elsewhere (a sign-in
-  redirect, an outbound link) is not. Conversations do park on Blocked in that
-  case. Deciding how sign-in redirects should behave comes first.
+- **A replayed run repeats the first run's result.** It makes no model call,
+  so a result that states a value can be out of date. Waiting for the user's
+  decision (PROGRESS.md, "Launch preparation").
 - Everything else (strict read-only §5.1, dismiss-overlay routine, Show-me
   picker, more own-key providers, iframes, translation review) is tracked in
   `PROGRESS.md`.
@@ -214,9 +222,13 @@ the launch list are in **PROGRESS.md › Work package A**.
 5. **Guardrails live in code, never in the prompt.** Read-only blocks input
    primitives (§5.1); confirm gates pause the run for named-dangerous
    actions (§5.3); the loop checks every navigation against the run's sites
-   (`originAllowed()` in `shared/origins.ts`) before it happens. The prompt
+   (`originAllowed()` in `shared/origins.ts`) before it happens, and where
+   the page is after every action. The same checks apply to a remembered path.
+   Dangerous button names are recognised in all six languages, and a click is
+   checked against what is really in front at that point. The prompt
    may *mention* the sites; it never enforces them. Never auto-approve
-   anything.
+   anything. Page words enter the prompt through `page-text.ts` only, one line
+   each, so a page can't write a line of its own.
 6. **Never log or store prompt content / page text** (§8.4). Redact before
    prompt construction (§5.2). Password fields are excluded at perception.
    One exception, chosen by the user: rows saved by Collect data, on this
@@ -286,7 +298,8 @@ the launch list are in **PROGRESS.md › Work package A**.
       instructions and automation descriptions. The router also removes the
       key in use from every request body by value, whatever its format.
     - **Sign-in tokens** are encrypted like keys (`llm/session.ts`).
-    - What can't be filtered: a picture of the page (the tier-3 screenshot).
+    - In a picture of the page, keys and private data are covered like in the
+      text. Text inside an image can't be recognised.
     Tests: `tests/redact.test.ts`, `origins.test.ts`, `providers.test.ts`,
     `entitlement.test.ts`; the backend's "sends our own key to the provider
     only"; and `node scripts/prod-check.mjs secrets` on the production build.
@@ -462,12 +475,16 @@ npm run build            # production build → .output/chrome-mv3 (no mock; set
 npm run release:check    # what that build contains: no dev code, keys, extra permissions
 npm run zip              # build + zip + release check --release (store-only items too)
 npm run compile          # tsc --noEmit (must stay clean)
-npm test                 # 443 unit tests: tests/ + backend/src/*.test.ts (vitest; skips 30 Firestore ones)
+npm test                 # 617 unit tests: tests/ + backend/src/*.test.ts (vitest; skips 30 Firestore ones)
 node scripts/prod-check.mjs       # after npm run build (with WXT_WORKER_URL): the production build in
                                   # Chrome, fresh profile, through its pages and database. Checks:
-                                  # provider-name, copy, keys, secrets (any comma-separated subset).
-                                  # No model call: `secrets` plays the provider and our server itself
-node scripts/run-e2e.mjs all      # 14 scenarios on real Chrome, incl. the paid `real` (see below)
+                                  # provider-name, copy, keys, panel, secrets, pictures, everyday (any
+                                  # comma-separated subset; `everyday` waits for a real schedule, ~90 s).
+                                  # No model call: the checks play the provider and our server
+node scripts/prod-check.mjs real:openai       # PAID, ~$0.001: two tasks on that provider's .env key
+node scripts/prod-check.mjs real-web:openai   # PAID, ~$0.001: a conversation in Italian on public sites
+node scripts/store-shots.mjs      # store screenshots from the production build → docs/store/screenshots/
+node scripts/run-e2e.mjs all      # 15 scenarios on real Chrome, incl. the paid `real` (see below)
 node scripts/run-e2e.mjs default,replay,general   # any comma-separated subset
 node scripts/run-e2e.mjs real     # live OpenAI run (needs .env key; spends on it, ~$0.001)
 node scripts/run-e2e.mjs hosted   # full backend flow (spawns the local backend, which calls
@@ -562,6 +579,14 @@ check fails.
   calls `webExt.cmd.run` as WXT does). CDP's `/json/new?<url>` cuts a `#route`
   off as its own fragment: open the tab, then `Page.navigate`. Exceptions with
   no URL come from code the checker evaluated, not from the extension.
+- **Chrome doesn't draw a tab that isn't in front.** `Input.dispatchMouseEvent`
+  with `mouseWheel` never returns there, so a run would hang as soon as the user
+  switched tab. `attachDebugger()` turns on
+  `Emulation.setFocusEmulationEnabled`, which keeps the tab drawing until the
+  debugger detaches. Clicks, typing and screenshots worked without it.
+- **Two production checks at once need a temp folder each** (set `TEMP` and
+  `TMP`): their clean-up removes every new test profile it finds. E2E uses a
+  fixed port, so only one at a time.
 - **A script can't click Chrome's permission dialog.** `prod-check.mjs
   secrets` therefore runs a copy of the production build whose manifest grants
   the test site and `api.openai.com`; the code is the same. To see every
@@ -642,8 +667,7 @@ no lost costs, idempotent top-ups), and it has been live on Google Cloud
 since then, with payments in Paddle's sandbox (PROGRESS.md, work package A).
 The extension can sell credits and the licence since 27 December; what is left
 is in work package B. Production builds contain no mock or dev code,
-checked by `npm run release:check`. Submission is blocked on those, the
-vertical (§14 Q1), name and icon (Q2), and the prompt-injection review
-(Q8), which now has to cover General (a conversation reads pages on every
-approved site with no step limit, so a hostile page has more room to steer
-it) and the label call (page samples that name the columns).
+checked by `npm run release:check`. The prompt-injection review (§14 Q8) was
+done on 28 December and the store texts are written. Submission waits for the
+name and icon (Q2), the domain, Paddle's live account and the legal texts
+(`docs/store/listing-checklist.md`).

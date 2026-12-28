@@ -35,6 +35,8 @@ export const options = {
   'options.guardrails.readOnly': 'Read only',
   'options.guardrails.maxSteps': 'Max steps',
   'options.guardrails.offOrigin': 'Other sites',
+  'options.guardrails.pictures': 'Pictures of the page',
+  'options.guardrails.picturesNote': 'When the page’s text isn’t enough to find its way, the agent sends a picture of what the tab shows. Password fields, card numbers, long numbers, API keys and parts that come from other sites are covered in black first. Text inside photos or scans can’t be covered.',
   'options.guardrails.limit': 'Conversation limit',
   'options.guardrails.limitNote': 'A General conversation is archived once it has used this many tokens, and you start a new one. Each step resends the conversation so far, so a long one costs more per step.',
 
