@@ -113,7 +113,7 @@ type ErrorBody = { error?: { code?: unknown; type?: unknown; status?: unknown; p
 
 // readError: the provider's reader for errors only its message explains
 // (ProviderSpec.readError). It gets the message; nothing here keeps it.
-async function callFailed(res: Response, readError?: ProviderSpec['readError']): Promise<CallFailed> {
+async function callFailed(res: Response, { readError, optional = [] }: Pick<ProviderSpec, 'readError' | 'optional'>): Promise<CallFailed> {
   let code: string | undefined;
   try {
     const parsed = JSON.parse(await res.text()) as ErrorBody | ErrorBody[];
@@ -127,7 +127,7 @@ async function callFailed(res: Response, readError?: ProviderSpec['readError']):
     const meta = err?.metadata && typeof err.metadata === 'object' ? err.metadata : {};
     const budget = 'limit_usd' in meta || 'spend_usd' in meta;
     const moderation = 'flagged_input' in meta || 'reasons' in meta;
-    code = param && MODEL_FIELDS.has(param) ? `unsupported:${param}`
+    code = param && (MODEL_FIELDS.has(param) || optional.includes(param)) ? `unsupported:${param}`
       : budget ? 'budget'
         : moderation ? 'moderation'
           : readError?.(res.status, message) ?? word(err?.code) ?? word(err?.type) ?? word(err?.status);
@@ -155,6 +155,7 @@ interface Target {
   // How this address takes the reasoning effort (ProviderSpec.effort).
   effort?(effort: Effort): Record<string, unknown>;
   readError?: ProviderSpec['readError'];
+  optional?: ProviderSpec['optional'];
   // The user's key: it goes in the headers and never in a body, whatever
   // the page or the instruction put there.
   secret?: string;
@@ -190,7 +191,7 @@ async function completion(
     if (signal?.aborted) throw err;
     throw new UserError(msg('error.call.network'));
   }
-  if (!res.ok) throw await callFailed(res, target.readError);
+  if (!res.ok) throw await callFailed(res, target);
   const data = await res.json().catch(() => {
     throw new Unreadable();
   });
@@ -258,7 +259,7 @@ async function anthropicCompletion(
     if (signal?.aborted) throw err;
     throw new UserError(msg('error.call.network'));
   }
-  if (!res.ok) throw await callFailed(res, target.readError);
+  if (!res.ok) throw await callFailed(res, target);
   const data = await res.json().catch(() => {
     throw new Unreadable();
   });
@@ -385,16 +386,37 @@ async function withRetries<T>(call: () => Promise<T>, wait: Wait): Promise<T> {
 // to spec.url and nowhere else.
 export function ownKeyProvider(spec: ProviderSpec, apiKey: string, options: { wait?: Wait } = {}): Provider {
   const target: Target = {
-    url: spec.url, headers: spec.headers(apiKey), body: spec.body, effort: spec.effort, readError: spec.readError, secret: apiKey,
+    url: spec.url, headers: spec.headers(apiKey), body: spec.body, effort: spec.effort, readError: spec.readError,
+    optional: spec.optional, secret: apiKey,
   };
   const send: Send = spec.format === 'anthropic' ? anthropicCompletion : completion;
   const wait = options.wait ?? sleep;
-  const own = <T>(model: string, call: () => Promise<T>): Promise<T> =>
-    withRetries(call, wait).catch((err: unknown) => ownKeyFailure(spec, model, err));
+  // What a model has refused is left out from then on, for the whole run.
+  const refusedBy = new Map<string, Set<string>>();
+  const targetFor = (model: string): Target => {
+    const without = refusedBy.get(model);
+    return without
+      ? { ...target, body: Object.fromEntries(Object.entries(target.body ?? {}).filter(([field]) => !without.has(field))) }
+      : target;
+  };
+  const accepted = async <T>(model: string, call: (to: Target) => Promise<T>): Promise<T> => {
+    for (;;) {
+      try {
+        return await call(targetFor(model));
+      } catch (err) {
+        const field = err instanceof CallFailed ? spec.optional?.find((f) => err.code === `unsupported:${f}`) : undefined;
+        const without = refusedBy.get(model) ?? new Set<string>();
+        if (!field || without.has(field)) throw err;
+        refusedBy.set(model, without.add(field));
+      }
+    }
+  };
+  const own = <T>(model: string, call: (to: Target) => Promise<T>): Promise<T> =>
+    withRetries(() => accepted(model, call), wait).catch((err: unknown) => ownKeyFailure(spec, model, err));
   return {
     id: spec.id,
-    call: (args) => own(args.model.model, () => chatCompletions(target, args, send)),
-    label: (args) => own(args.model.model, () => labelCompletions(target, args, send)),
+    call: (args) => own(args.model.model, (to) => chatCompletions(to, args, send)),
+    label: (args) => own(args.model.model, (to) => labelCompletions(to, args, send)),
   };
 }
 
@@ -412,7 +434,7 @@ export async function pingProvider(spec: ProviderSpec, apiKey: string, model: st
   } catch {
     throw new UserError(msg('error.call.network'));
   }
-  if (!res.ok) throw await callFailed(res, spec.readError);
+  if (!res.ok) throw await callFailed(res, spec);
 }
 
 // accessToken is asked before every call: a token lasts 15 minutes and a run

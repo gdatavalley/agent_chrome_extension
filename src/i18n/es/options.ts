@@ -105,7 +105,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.data.sites_one': '{n} sitio',
   'options.data.sites_other': '{n} sitios',
   'options.data.forget': 'Olvidar',
-  'options.data.export': 'Exportar todo',
+  'options.data.export': 'Exportar las páginas memorizadas',
   'options.data.deleteAll': 'Eliminar todas las páginas memorizadas',
   'options.data.deleteAllConfirm': '¿Eliminar todas las páginas memorizadas? El agente las volverá a aprender en las próximas ejecuciones.',
   'options.data.neverStored': 'Lo que nunca se guarda',

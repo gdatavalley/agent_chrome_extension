@@ -11,7 +11,7 @@ export const STEP_LIMIT_PREFIX = 'Stopped after ';
 export const CREDIT_CAP_NOTE = 'Hit the per-run credit cap.';
 
 // A completed run that never escalated past tier 1 replayed a remembered path
-// end to end — zero model calls.
+// end to end; the model only wrote the result.
 export function wasReplayed(run: Run): boolean {
   return run.state === 'complete' && run.tier === 1;
 }

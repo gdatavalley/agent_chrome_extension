@@ -33,3 +33,6 @@ e2e-shots/
 
 # Translation review sheets (npm run i18n:sheet)
 docs/i18n/review/
+
+# The website before it is published (website/build.mjs)
+website/dist/

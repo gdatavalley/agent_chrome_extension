@@ -249,9 +249,10 @@ export class AgentLoop {
       if ((await this.collectEntry(perception)) === 'stop') return;
     }
 
-    // Tier 1 (§3.1): replay a remembered path for this exact page shape —
-    // zero model calls. Anything breaking falls through to tier 2 with the
-    // partial path visible in the history. Conversations have no saved path.
+    // Tier 1 (§3.1): replay a remembered path for this exact page shape. No
+    // model call on the way, and one at the end for the result. Anything
+    // breaking falls through to tier 2 with the partial path visible in the
+    // history. Conversations have no saved path.
     if (run.stepCount === 0 && !this.general) {
       const replayed = await this.tryReplay(perception);
       if (replayed === 'done' || replayed === 'stopped') return;
@@ -262,6 +263,7 @@ export class AgentLoop {
       if (replayed === 'failed') perception = null; // the path moved the page on
     }
 
+    if (this.detached) return; // before the state below replaces paused:detached
     if (run.state !== 'running') await this.transition('running');
 
     while (true) {
@@ -667,7 +669,7 @@ export class AgentLoop {
     return msg('log.notThisAutomation', { site: displayOrigin(new URL(url).origin) });
   }
 
-  private async callModel(perception: Perception): Promise<ModelResult | null> {
+  private async callModel(perception: Perception, opts: { result?: boolean } = {}): Promise<ModelResult | null> {
     const { run, task } = this;
     try {
       // Tier 3 (§3.1): same element index, plus a screenshot of the page.
@@ -682,10 +684,13 @@ export class AgentLoop {
           maxSteps: task.maxSteps,
           general: this.general,
           collect: this.collecting,
+          credits: this.deps.mode === 'hosted',
+          result: opts.result,
           language: LANGUAGE_IN_ENGLISH[this.lang],
           history: this.history,
           failureRecord: redactText(this.escalation.failurePrompt()),
-          menu: redactText(perception.menu),
+          // Only the result needs the page's text; a step picks from the menu.
+          menu: redactText(opts.result ? perception.readable : perception.menu),
           screenshotBase64,
         },
         model: this.deps.model,
@@ -764,6 +769,9 @@ export class AgentLoop {
         }
       }
       run.stepCount += 1;
+      // Kept for saveSuccesses(): if the agent has to finish the path, what is
+      // remembered is all of it, not only the part it added.
+      this.replayTrail.push(cached);
       this.remember(`${run.stepCount}. Clicked ${quoted(redactText(el.name), 120)}`);
       await this.row('action', 'Clicked', { target: el.name, ref: `⟨${el.role} #${el.index}⟩` });
       await this.checkpoint();
@@ -774,8 +782,44 @@ export class AgentLoop {
 
     // Collecting: the path only leads to the list; reading it comes next.
     if (this.collecting) return 'replayed';
-    await this.complete({ action: 'done', outcome: seq.outcome, files: seq.files });
-    return 'done';
+    return this.replayResult(perception);
+  }
+
+  // The path is done; what the page says today is the result. The words of
+  // the first run could be wrong by now ("Three invoices are overdue"), so
+  // the model writes them anew, in one call. If the page shows that something
+  // is still missing, the agent takes over from here.
+  private async replayResult(perception: Perception): Promise<'done' | 'failed' | 'stopped'> {
+    const { run } = this;
+    if (this.detached || this.aborted) return 'failed'; // the main loop ends it
+    // The steps are done whatever happens to this call: a result that can't be
+    // written doesn't undo them, and running again would repeat them.
+    const without = async (): Promise<'done'> => {
+      const m = msg('log.replayNoResult');
+      await this.complete({ action: 'done', outcome: inEnglish(m) }, { outcomeMsg: m });
+      return 'done';
+    };
+    const cap = run.guardrails?.maxCredits;
+    if (cap != null && run.creditsUsed >= cap) return without();
+    let result: ModelResult | null;
+    try {
+      result = await this.callModel(perception, { result: true });
+    } catch (err) {
+      if (this.aborted || !(err instanceof UserError)) throw err;
+      return without();
+    }
+    if (!result) return 'stopped'; // paused: resuming goes on from the last step
+    await this.account(result.usage);
+    if (this.detached || this.aborted) return 'failed';
+    const { action } = result;
+    if (action.action === 'done') {
+      await this.complete(action);
+      return 'done';
+    }
+    await this.row('info', 'Remembered path broke', { ...say('log.replayNotEnough') });
+    if (action.action === 'stuck') this.remember(`· Still missing: ${redactText(action.reason)}`);
+    this.escalation.escalateTo(2);
+    return 'failed';
   }
 
   private async saveSuccesses(action: Extract<AgentAction, { action: 'done' }>): Promise<void> {

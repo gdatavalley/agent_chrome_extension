@@ -13,7 +13,7 @@
 //   POST /webhooks/paddle      — payments and refunds
 //   GET  /offers               — what is for sale (public)
 //   POST /v1/chat/completions  — OpenAI proxy with atomic debit (§8.3)
-//   GET  /config               — remote model/price config (§7.6)
+//   GET  /config               — what a call costs (§7.6), without the model's name
 //   POST /test/*               — dev-only helpers (ENVIRONMENT !== production)
 //
 // Logging discipline (§8.4): metadata only. Prompt content is NEVER logged.
@@ -23,7 +23,9 @@ import { cors } from 'hono/cors';
 import type { Store } from './store.js';
 import { issueTokenPair, rotateRefreshToken, verifyAccessToken } from './auth.js';
 import { IpLimiter, clientAddress } from './iplimit.js';
-import { DEFAULT_PRICE, MC_PER_CREDIT, millicreditsFor, toCredits, toMillicredits, type PriceConfig } from './meter.js';
+import {
+  DEFAULT_PRICE, MC_PER_CREDIT, millicreditsFor, toCredits, toMillicredits, type PriceConfig, type UsageObject,
+} from './meter.js';
 import { OFFERS, applyPaddleEvent, createCheckout, validSignature, type PaddleConfig, type PaddleEvent } from './paddle.js';
 import { RateLimiter, DEFAULT_QUOTA, type QuotaConfig } from './ratelimit.js';
 import { DEFAULT_LIMITS, estimateUsage, readUsage, sanitizeMessages, upstreamBody, type ProxyLimits } from './proxy.js';
@@ -63,6 +65,22 @@ function userCode(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
   const raw = [...bytes].map((b) => alphabet[b % alphabet.length]).join('');
   return `${raw.slice(0, 4)}-${raw.slice(4)}`;
+}
+
+/** The two things the extension reads from the provider's reply. The rest,
+ *  the model's name and the provider's own ids included, stays here. */
+function answerFor(data: Record<string, unknown>, usage: UsageObject) {
+  const choice = (data.choices as Array<{ message?: { content?: unknown } }> | undefined)?.[0];
+  const cached = usage.prompt_tokens_details?.cached_tokens;
+  return {
+    choices: [{ message: { role: 'assistant', content: choice?.message?.content ?? '' } }],
+    // The extension meters from this usage, so it is the one we charged.
+    usage: {
+      prompt_tokens: usage.prompt_tokens,
+      completion_tokens: usage.completion_tokens,
+      ...(cached ? { prompt_tokens_details: { cached_tokens: cached } } : {}),
+    },
+  };
 }
 
 export function createApp(cfg: BackendConfig) {
@@ -209,7 +227,11 @@ export function createApp(cfg: BackendConfig) {
     return c.json({ credits_remaining: toCredits(left) });
   });
 
-  app.get('/config', (c) => c.json(price));
+  // Public. Which model runs credits mode is ours to know (PROJECT.md rule 13).
+  app.get('/config', (c) => {
+    const { model: _, ...prices } = price;
+    return c.json(prices);
+  });
 
   // ---------------------------------------------------------- payments ---
   app.get('/offers', (c) => c.json(OFFERS));
@@ -310,9 +332,7 @@ export function createApp(cfg: BackendConfig) {
     });
 
     if (!data) return c.json({ error: 'upstream reply could not be read' }, 502);
-    // The extension meters from this usage, so it must match what we charged.
-    if (!reported) data.usage = usage;
-    return c.json(data);
+    return c.json(answerFor(data, usage));
   });
 
   // ------------------------------------------------------------ dev-only ---

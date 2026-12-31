@@ -34,3 +34,5 @@ button:disabled { opacity: 0.6; cursor: default; }
 .or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .alert { color: var(--alert); margin: 12px 0 0; }
+#legal { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 32px; font-size: 14px; }
+#legal a { color: var(--soft); }

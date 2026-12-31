@@ -9,6 +9,8 @@ import { MemoryStore } from './store';
 
 const FAKE_COMPLETION = {
   id: 'chatcmpl-test',
+  model: 'gpt-6-luna-2026-11-05',
+  system_fingerprint: 'fp_test',
   choices: [{ message: { role: 'assistant', content: '{"action":"done","outcome":"ok"}' }, finish_reason: 'stop' }],
   usage: { prompt_tokens: 9000, completion_tokens: 60, prompt_tokens_details: { cached_tokens: 2000 } },
 };
@@ -131,6 +133,22 @@ describe('hosted backend, end to end', () => {
     expect(ledger).toHaveLength(1);
     expect(ledger[0]?.costMc).toBe(FAKE_COST_MC);
     expect(ledger[0]?.estimated).toBeUndefined();
+  });
+
+  it('never says which model runs credits mode', async () => {
+    const app = makeApp(new MemoryStore());
+    const { access } = await signIn(app);
+    const config = await (await app.request('http://x/config')).text();
+    expect(JSON.parse(config)).toMatchObject({ inputPer1M: 0.1, cachedInputPer1M: 0.01, outputPer1M: 0.5, reasoningEffort: 'low' });
+    const res = await call(app, access, { messages: MESSAGES });
+    const reply = await res.text();
+    expect(JSON.parse(reply)).toEqual({
+      choices: [{ message: { role: 'assistant', content: FAKE_COMPLETION.choices[0]!.message.content } }],
+      usage: FAKE_COMPLETION.usage,
+    });
+    for (const [what, sent] of [['config', config], ['reply', reply], ['headers', JSON.stringify([...res.headers])]]) {
+      expect(sent, what).not.toMatch(/gpt|luna|openai|chatcmpl|fp_test/i);
+    }
   });
 
   it('forwards only the fields the agent needs, whatever the client sends', async () => {

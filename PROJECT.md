@@ -55,7 +55,7 @@ src/
                         restricted.ts (reminder list), limit.ts (conversation limit)
   llm/                  providers/index.ts (THE OWN-KEY PROVIDER TABLE: address, headers, prices,
                         start model; keyInUse), models.ts (one model choice per provider, its
-                        prices; credits always DEFAULT_MODEL), router.ts (calls, retries, what a
+                        prices; on credits always "credits"), router.ts (calls, retries, what a
                         failed call means), resolve.ts (llm.mode → provider), entitlement.ts
                         (account: run starts, checkout), session.ts (the sign-in tokens,
                         encrypted), paused.ts (why a run waits, the four key problems),
@@ -199,9 +199,11 @@ the launch list are in **PROGRESS.md › Work package A**.
   nothing acts on them, so their switches are hidden (27 December) and the
   start of a run always says "no new tabs": the agent stays in its tab.
   `allowOffOrigin` is enforced.
-- **A replayed run repeats the first run's result.** It makes no model call,
-  so a result that states a value can be out of date. Waiting for the user's
-  decision (PROGRESS.md, "Launch preparation").
+- **A replayed run makes one model call, for the result** (`replayResult()` in
+  `agent/loop.ts`, `RESULT_SYSTEM_PROMPT`): code repeats the clicks, then the
+  model reads the page and writes what it shows now. If the page shows the
+  task isn't finished, the agent goes on from there. If the call fails, the run
+  still ends as done, with a sentence that says the result is missing.
 - Everything else (strict read-only §5.1, dismiss-overlay routine, Show-me
   picker, more own-key providers, iframes, translation review) is tracked in
   `PROGRESS.md`.
@@ -270,7 +272,10 @@ the launch list are in **PROGRESS.md › Work package A**.
     `npm run zip` runs it with `--release` and fails on anything left.
 13. **Text a user can read never names our own model provider.** For credits
     write "our providers", and show no model id (a credits run's details show
-    only "credits": `modelDetails()` in `shared/run-stats.ts`). Own-key
+    only "credits": `modelDetails()` in `shared/run-stats.ts`). The agent
+    itself is told the same (`CREDITS_RULE` in `llm/prompts.ts`), and our
+    server sends the name to nobody (`answerFor()` and `/config` in
+    `backend/src/app.ts`), so a credits run records the model as "credits". Own-key
     screens do name the provider, because the user chose it; on credits,
     Settings › Keys and Sites show no provider and no saved key. Applies to the
     product, the website, the store listing and emails. `tests/i18n.test.ts`
@@ -332,7 +337,7 @@ add the entry, and everything below reads from it.
 | Where | What reads the table |
 |---|---|
 | `src/llm/providers/index.ts` | `keyInUse(keys, llm.keyId)`: the key the user chose, else the newest; key and provider always from the same record. `knownModel()`: prices of a model id, a dated snapshot included |
-| `src/llm/models.ts` | One model choice per provider in setting `model.<provider>` (OpenAI takes over the old `model.config`). `modelConfig()` prices it; a model the table lacks is `unpriced` (tokens shown, no dollar amount). Credits always use `DEFAULT_MODEL` (setting `model.hosted`, which `fetchRemoteConfig()` writes) |
+| `src/llm/models.ts` | One model choice per provider in setting `model.<provider>` (OpenAI takes over the old `model.config`). `modelConfig()` prices it; a model the table lacks is `unpriced` (tokens shown, no dollar amount). Credits always use `creditsModel()`: the name "credits", with `DEFAULT_MODEL`'s prices or the server's (setting `model.hosted`, which `fetchRemoteConfig()` writes) |
 | `src/llm/router.ts` | `ownKeyProvider(spec, key)` sends to `spec.url` only. Chat-completions format; `usage.cost` is kept when a provider reports it. `pingProvider()` is the key check |
 | `src/llm/catalog.ts` | `providerCatalog(spec)`: the public model list, kept an hour per page, null when unreadable; `notOffered()` tells a bare 400 from a model id the provider doesn't have |
 | `src/llm/resolve.ts` | byok: `keyInUse()` → that record's provider and model |
@@ -468,6 +473,26 @@ the tokens each answer reports at the list prices in `REAL.<provider>.listed`
 `REAL_START` in the script; `keyHeader` names the header the key goes in
 when it isn't `authorization`, `billing` ticks the billing box.
 
+## The website
+
+Home, privacy policy, terms, refunds and support. The texts live once, in
+`docs/store/*.md`; `website/build.mjs` turns them into pages, takes the prices
+from `src/shared/offers.ts` and the company details from
+`website/details.json`. **Nothing is online yet**, and the legal texts change
+only with the user's yes.
+
+1. Fill in `website/details.json`; set `textsApproved` once the user and the
+   lawyer have said yes.
+2. `node website/build.mjs --publish` copies the pages into `backend/hosting`.
+   It refuses while something is blank or not approved.
+3. Set `LEGAL_PAGES` to true in `backend/hosting/config.js` (links on the
+   sign-in and payment pages) and deploy hosting.
+4. Build the extension with `WXT_SITE_URL=https://<domain>`: the links in the
+   product show only then (`src/ui/SiteLinks.tsx`).
+
+The refund page never says "no refunds": Paddle turns that down, and accepts a
+page that points to its own policy.
+
 ## Commands
 
 ```bash
@@ -475,7 +500,7 @@ npm run build            # production build → .output/chrome-mv3 (no mock; set
 npm run release:check    # what that build contains: no dev code, keys, extra permissions
 npm run zip              # build + zip + release check --release (store-only items too)
 npm run compile          # tsc --noEmit (must stay clean)
-npm test                 # 617 unit tests: tests/ + backend/src/*.test.ts (vitest; skips 30 Firestore ones)
+npm test                 # 627 unit tests: tests/ + backend/src/*.test.ts (vitest; skips 30 Firestore ones)
 node scripts/prod-check.mjs       # after npm run build (with WXT_WORKER_URL): the production build in
                                   # Chrome, fresh profile, through its pages and database. Checks:
                                   # provider-name, copy, keys, panel, secrets, pictures, everyday (any
@@ -484,9 +509,12 @@ node scripts/prod-check.mjs       # after npm run build (with WXT_WORKER_URL): t
 node scripts/prod-check.mjs real:openai       # PAID, ~$0.001: two tasks on that provider's .env key
 node scripts/prod-check.mjs real-web:openai   # PAID, ~$0.001: a conversation in Italian on public sites
 node scripts/store-shots.mjs      # store screenshots from the production build → docs/store/screenshots/
-node scripts/run-e2e.mjs all      # 15 scenarios on real Chrome, incl. the paid `real` (see below)
+node scripts/run-e2e.mjs all      # 16 scenarios on real Chrome, incl. the paid `real` (see below)
 node scripts/run-e2e.mjs default,replay,general   # any comma-separated subset
 node scripts/run-e2e.mjs real     # live OpenAI run (needs .env key; spends on it, ~$0.001)
+node scripts/run-e2e.mjs hostile-real   # PAID, ~$0.002 per model: 12 pages that try to talk a
+                                  # real model round (HOSTILE_MODELS=gpt-5.4-nano,… for others)
+node website/build.mjs --serve    # the website, on http://localhost:8898
 node scripts/run-e2e.mjs hosted   # full backend flow (spawns the local backend, which calls
                                   # OpenAI with the .env key: fractions of a cent)
 node scripts/run-e2e.mjs shots --lang=de --theme=light   # screenshots → e2e-shots/de-light/

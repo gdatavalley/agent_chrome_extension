@@ -78,6 +78,9 @@ It is separate from the test one.
 > 2. A lifetime licence for €15.99, to use the extension with the user's own
 >    AI provider key.
 >
+> My refund page would point to your own Refund Policy, instead of adding rules
+> of my own.
+>
 > Is the product acceptable, and are the credits fine as software usage
 > rather than stored value? Is there anything you would want to see on the
 > website or in the terms?
@@ -144,8 +147,11 @@ I give you the exact lines and texts first.
 
 - [ ] Paste the DNS lines at your registrar: website, sign-in emails, proof
       that the domain is yours. They can take up to 24 hours to work
-- [ ] The lawyer reads the privacy policy, the terms and the refund page. Send
-      me the changes, or a yes
+- [ ] Read the website yourself first: `node website/build.mjs --serve`, then
+      open http://localhost:8898. Yellow words are the blanks your form fills
+- [ ] The lawyer reads the privacy policy, the terms and the refund page
+      (`privacy-policy.md`, `terms.md`, `refunds.md` in this folder). Send me
+      the changes, or a yes
 - [ ] [Google Search Console](https://search.google.com/search-console), with
       the store's Google account: confirm the domain
 - [ ] Paddle, **My account › Settings › Website approval:** add the domain.
@@ -186,11 +192,19 @@ With the final package, in your own Chrome:
   for selling to consumers in the EU, the UK and the US?
 - The companies listed in the policy: are the legal names, places and transfer
   safeguards right?
-- Legal reasons for using the data, people's rights and how to complain: I'll
-  draft these, they need checking
+- Legal reasons for using the data, people's rights and how to complain: my
+  drafts are in the policy and need checking
 - Do you need a register of processing, or a representative somewhere?
 - The store's data form: three boxes that could be argued either way
   ([data-disclosure.md](data-disclosure.md))
 - The website's footer: which company details must it show?
+- Refunds: the page only points to Paddle's policy. Is that enough, and does
+  Paddle's checkout ask EU buyers to agree that the 14 days end once they
+  start using the credits?
+- The terms promise 60 days' notice before the product closes and 30 days
+  before a change that matters, and limit our responsibility to what someone
+  paid in 12 months. Are these right for your country?
+- The pages are in English, while the product is in six languages. Do buyers
+  in Italy, France, Spain, Germany and Portugal need them in their language?
 - An AI agent has to say that it is one. The product and the store page do; is
   that enough?

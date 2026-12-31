@@ -8,6 +8,7 @@ import {
   creditHeadline, creditSubline, type Billing,
 } from '../../src/ui/shared';
 import { Buy, OwnKeySignIn, SignIn } from '../../src/ui/Purchase';
+import { SiteLinks } from '../../src/ui/SiteLinks';
 import { KeyTip } from '../../src/ui/KeyTip';
 import { WhatIsSent } from '../../src/ui/WhatIsSent';
 import { BillingCheck } from '../../src/ui/BillingCheck';
@@ -446,6 +447,7 @@ function AddKey() {
       </p>
       <KeyTip spec={spec} style={{ marginTop: 8 }} />
       <WhatIsSent mode="ownKey" style={{ margin: '8px 0 0' }} />
+      <SiteLinks pages={['privacy']} />
       {error && <div className="alert" style={{ marginTop: 12 }}>{error}</div>}
     </div>
   );
@@ -724,6 +726,7 @@ function Account() {
           {t('options.account.byokNote')}
         </p>
       )}
+      <SiteLinks pages={['privacy', 'terms', 'refunds', 'support']} style={{ marginTop: 18 }} />
       <DeleteAccount {...billing} />
     </>
   );

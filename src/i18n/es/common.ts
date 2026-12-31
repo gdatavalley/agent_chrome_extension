@@ -129,6 +129,8 @@ export const common: { readonly [K in keyof typeof en]: string } = {
   'log.replay_other': '{n} pasos de una ejecución anterior',
   'log.notWhereItWas': '"{name}" ya no está donde estaba — volviendo a leer la página',
   'log.didNothing': '"{name}" no ha hecho nada esta vez — volviendo a leer la página',
+  'log.replayNotEnough': 'la página muestra que queda algo por hacer — se continúa desde aquí',
+  'log.replayNoResult': 'Se han repetido los pasos de la ejecución anterior. Esta vez no se ha podido escribir el resultado: compruébalo en la página.',
   'log.menuNotEnough': 'la lista de elementos de la página no ha bastado; en la imagen, los datos privados están tapados',
   'log.picturesOff': 'las imágenes de la página están desactivadas, así que lo intenta de nuevo sin imagen',
   'log.items_one': '{n} elemento en esta página',

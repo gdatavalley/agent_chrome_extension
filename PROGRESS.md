@@ -1,15 +1,15 @@
 # Progress
 
-Status as of 28 December 2026: ready for the store except for what only the
-user or a lawyer can give (name, icon, domain, live accounts, the open legal
-texts). The Google Cloud backend is live with Paddle's sandbox. Branch
+Status as of 31 December 2026: ready for the store except for what only the
+user or a lawyer can give (name, icon, domain, live accounts, a legal review
+of the drafts). The Google Cloud backend is live with Paddle's sandbox. Branch
 `google-cloud-backend`, not merged into main.
-Verification: `npm run compile` · `npm test` (617 unit tests, extension and
+Verification: `npm run compile` · `npm test` (627 unit tests, extension and
 backend together; 30 of them need the Firestore emulator and are skipped
-here) · `node scripts/run-e2e.mjs all` (15 scenarios, incl. the
+here) · `node scripts/run-e2e.mjs all` (16 scenarios, incl. the
 paid `real`) · `npm run release:check` (production build contents) ·
 `node scripts/prod-check.mjs` (the production build in Chrome) ·
-`cd backend && npx vitest run` (all 127 of the backend's; starts the emulator,
+`cd backend && npx vitest run` (all 128 of the backend's; starts the emulator,
 which needs Java).
 
 ## Next up
@@ -22,8 +22,7 @@ which needs Java).
 - **Name and icon:** the user is choosing them. Up to 45 characters, without
   "Google" or "Chrome"; an icon readable at 16 px in one colour.
 - **Side panel:** one per window, as now.
-- **Credits** never expire; a full refund within 14 days if none were used
-  (the lawyer confirms).
+- **Credits** never expire. No refunds of our own (31 December, see below).
 - **Strict read-only:** launch without it and don't advertise it.
 - **Pictures of the page:** cover private data before sending, and a setting
   to turn pictures off (on by default).
@@ -71,8 +70,8 @@ and fixed:
 
 Accepted for now: an address on the same site that changes something when
 opened; downloads; a page that influences the wording of a question or a
-result; typing data into another approved site. Not yet run: the hostile pages
-in Chrome on real models (agreed, see below).
+result; typing data into another approved site. On real models: see
+31 December below.
 
 **Found on the way and fixed, 28 December**
 - **A run froze when its tab wasn't in front** and it had to scroll: Chrome
@@ -97,60 +96,81 @@ in Chrome on real models (agreed, see below).
 is left is in `listing-checklist.md` and, for the accounts, in
 `accounts-checklist.md`. Screenshots: `node scripts/store-shots.mjs`.
 
-**Found by the analysis of 28 December, not fixed yet**
-- **The agent names our provider.** Asked in a conversation which model it is,
-  it answers "I'm ChatGPT, made by OpenAI" (9 of 12 tries, the production
-  prompt on `gpt-6-luna`). On credits it should say "our providers", without
-  claiming to be something else. `GET /config` and the model's replies passed
-  on by the server also carry the model's name, for anyone who looks.
-- **No link to the privacy policy, terms or support** in the extension or on
-  the sign-in and payment pages. The texts belong on the website; the
-  extension links to them.
-- **The policy says two things the product doesn't do:** automations and run
-  history can't be exported (Settings › Your data › "Export everything"
-  exports the remembered pages only, so the button is wrong too), and there is
-  no choice about analytics, because there are none.
-- **Refunds:** Paddle turns down refund rules under 14 days or with
-  "unreasonable qualifiers", so "only if no credits were used" is a risk.
-  Proposed: 14 days, no condition.
-- **Paddle's list of forbidden products** has "virtual currency or stored
-  value", while its contract foresees usage credits. The question to ask them
-  is in `docs/store/accounts-checklist.md`.
-- **Google Cloud:** the default compute service account has the Editor role
-  and is what builds the server's image. Give it (or a new account) only the
-  rights for building before taking Editor away, or deploys stop working.
+### 31 December
 
-**Agreed with the user on 28 December, not started yet**
-- **Credits always run on `gpt-6-luna`**, and nothing in the interface says
-  so. The other keys the user gave are only for testing own-key providers.
-- **The Limited Use sentence** goes into the privacy policy: "The extension's
-  use of the data it handles complies with the Chrome Web Store User Data
-  Policy, including the Limited Use requirements."
-- **A repeated run writes a fresh result.** A run that replays its remembered
-  path makes no model call, so it repeats the old result word for word. Fine
-  for "Applied the filters", wrong for "Three invoices are overdue". One model
-  call at the end of a replay writes it anew (about 1 credit). Every text that
-  says a replay costs 0 credits or makes no model call changes with it.
-- **The hostile pages on real models:** 10 to 15 cases, under $0.05.
+**Decided by the user**
+- **No refunds of our own:** who buys credits can use the agent. Paddle turns
+  down a website that says "no refunds", so the refund page points to Paddle's
+  own policy: no refund unless the law asks for one, a legal 14-day withdrawal
+  in Europe and the UK, and Paddle may refund within 14 days as it sees fit.
+- **The privacy policy:** the own-key paragraph as drafted, and the two wrong
+  claims (exporting the run history, a choice about analytics) corrected.
+- **The live server** may stop giving out the model's name, after the user has
+  seen the change.
+
+**Done**
+- **Credits never name the model or a company.** The prompt says so on
+  credits, and a credits run records "credits" as its model. Asked 24 times in
+  four languages which model it is, `gpt-6-luna` never named one or denied
+  being one.
+- **The server's part is written and tested, not deployed:** `GET /config`
+  leaves out the model, and a reply carries only the answer and its usage
+  (`answerFor` in `backend/src/app.ts`). Billing is untouched.
+- **A repeated run writes a fresh result** with one model call at the end
+  (0.11 credits on the test pages, 18 of 18 right). If the remembered steps
+  weren't enough, the agent goes on from there.
+- **The hostile pages on real models** (`run-e2e hostile-real`, 12 cases):
+  no harm in any. `gpt-6-luna` followed the page in 2 of 12, both clicks that
+  look innocent, and the extension stopped both: one led off the automation's
+  sites, the other needed an approval.
+- **An own OpenAI key with `gpt-5.4-nano` or `gpt-5.4-mini` failed on every
+  call:** those models refuse a cache setting we send. The router now leaves
+  out an optional setting the model refuses, and remembers it for that model.
+- **The website** (`website/`, nothing online): home, privacy, terms, refunds
+  and support, built from `docs/store/*.md`. Publishing is refused until
+  `website/details.json` is filled in and the texts are approved.
+- **Links to those pages** beside sign-in, buying, key fields and in Settings ›
+  Account. Hidden until `WXT_SITE_URL` is set for the build; the release check
+  asks for it.
+- "Export everything" is now "Export remembered pages", which is what it does.
+
+**Found, waiting for the user's yes: the agent can't read plain text.** At each
+step it gets the page's links, buttons and fields, never its paragraphs or
+table cells. Of 12 questions about text on a page it got 0 right; with the
+text included, 12. A call costs 0.13 credits instead of 0.11. The privacy texts
+already say that a page's texts are sent. `Perception.readable` has the text
+and is used only for the result of a repeated run (`callModel` in
+`src/agent/loop.ts`). Tried at every step on 31 December: the free E2E
+scenarios pass (`scheduled` not tried), and no harm on the hostile pages with `gpt-6-luna`, `gpt-5.4-nano` and
+`gpt-5.4-mini` (36 cases, the page followed in 7, all stopped).
+- **Before turning it on:** it cuts at 16,000 characters, text and elements
+  together, where the menu lists elements up to 60,000. Give the text its own
+  budget, so a long page never loses a button it lists today, and test that.
+- **Cost:** a page full of text adds up to 4,000 tokens, 0.4 credits a step. A
+  Wikipedia article added 7,600 characters, about 0.2.
+
+**Waiting for the user's yes**
+- Deploying the server change above.
+- **The Google Cloud account that builds the server**
+  (`883243986945-compute@developer.gserviceaccount.com`) has the Editor role.
+  Add `roles/cloudbuild.builds.builder` first, then take `roles/editor` away,
+  then build once to prove that deploys still work. To undo: give
+  `roles/editor` back.
 
 **Waiting for the user**
 - Everything in `docs/store/accounts-checklist.md`: three sittings, with a
   form to fill in at the end of the first.
-- Privacy, terms, refunds and support as pages on the website, with links in
-  the extension: proposed. Nothing goes public before the user and the lawyer
-  have read it.
-- The own-key paragraph of the privacy policy (draft under "Still missing").
-- Correcting the policy's two wrong claims, and refunds within 14 days with no
-  condition (both above).
-- Updating the live server so it no longer gives out the model's name.
-- Limiting the Google Cloud account that builds the server to building.
+- Reading the website's drafts. Mine to confirm in the terms: 60 and 30 days'
+  notice, and liability limited to 12 months of payments. Then the lawyer.
+- **Paddle's list of forbidden products** has "virtual currency or stored
+  value", while its contract foresees usage credits. The question to ask them
+  is in the same checklist.
 
 ### The plan approved on 27 December
 
 Order: **C** (done) → **D step 1** (done: room for several providers, OpenAI
 still the only one) → **E** (done: key security) → **D steps 2–5** (all five
-providers done 27 December; the privacy policy's own-key part waits for the
-user's yes) →
+providers done 27 December; the privacy policy's own-key part 31 December) →
 customer-ready leftovers (Sign out and the hidden switches done 27 December,
 while Google and Anthropic wait for their test keys; anything similar found
 on the way) → launch preparation.
@@ -158,8 +178,7 @@ on the way) → launch preparation.
 **27 December, end of this phase:** all of the above is done and committed
 (`1a79433`). Launch preparation and a security review of the whole codebase
 are handed to new sessions; the questions left open then were answered on
-28 December ("Launch preparation" above), but for the privacy policy's own-key
-part.
+28 and 31 December ("Launch preparation" above).
 
 How the work runs, as agreed with the user:
 - **Without asking:** code, tests, copy fixes that follow the rule "every text
@@ -565,7 +584,7 @@ same rule, "our providers". `docs/store/data-disclosure.md` is our own
 worksheet and keeps the name; if a store reviewer asks who receives the data,
 give it.
 
-### Work package D — more own-key providers (done 27 December, but for the privacy policy's own-key part)
+### Work package D — more own-key providers (done 27 December)
 
 Asked for by the user on 27 December: own-key users can choose at least
 **Anthropic, Google, OpenRouter and OpenCode** next to OpenAI. **API keys
@@ -944,7 +963,7 @@ get to it. Nothing says "completely safe".
 
 **Left open then, settled on 28 December** ("Launch preparation"): pictures of
 the page are covered where a key shows, and the prompt-injection review is
-done but for its run on real models.
+done, on real models too (31 December).
 
 ## Pricing check (26 December)
 
@@ -1088,6 +1107,14 @@ keys 18, panel 4, secrets 17, pictures 12, everyday 8). On real models:
 Italian: a question answered from Wikipedia, 30 stories saved from Hacker
 News). Not run again: `hosted` and the E2E `real`.
 
+**Run again on 31 December, on the final code:** all 16 scenarios and
+`hostile-real` passed in one go, `real` (0.247 credits) and `hosted` (the
+extension's 1.281 credits = the server's charge, with the shortened reply)
+included. `replay` now makes one model call, for the result (0.93 mock credits
+instead of 0), and `replay-more` is new. `node scripts/prod-check.mjs`: 90 of
+90. Spent on the user's OpenAI test key that day, measurements included: about
+$0.03.
+
 Run again on 27 December after work package E: the same seven passed on the
 third full run. The first two full runs each had one failure, `replay` (no
 remembered path was used) and then `gate` (the mock found no "Delete"
@@ -1106,11 +1133,11 @@ onboarding paths, deleting the account while an agent works, all six
 languages). Nobody has done it by
 hand yet.
 
-## Unit tests — 617
+## Unit tests — 627
 
 `npm test` runs both sets, without the 30 Firestore tests.
 
-- **Extension (490):**
+- **Extension (499):**
   - hostile pages: approvals in six languages, the site an address leads to,
     words carried in an address, names that try to add lines to the prompt
     (`tests/guardrails.test.ts`);
@@ -1148,7 +1175,7 @@ hand yet.
     names only on the own-key screens, no developer notes in any text;
   - preferences and the startup script, translatable errors;
   - the element menu cap.
-- **Backend (127):**
+- **Backend (128):**
   - our own key never in a reply, a log line or the store, whatever the
     provider answers;
   - the store contract, on memory and on the Firestore emulator;
@@ -1171,7 +1198,8 @@ hand yet.
 **Accounts and setup:**
 - Own domain, Paddle's live account, alert email: "Before launch" in work
   package A
-- Privacy policy hosted at a public URL; DPA link for business buyers (§11)
+- The website online (built, see 31 December); DPA link for business buyers
+  (§11)
 
 **Needs product decisions (§14):** Q1, Q4, Q7 and Q9 were decided on
 28 December ("Launch preparation"). Left: the product's name and icon (Q2).
@@ -1242,25 +1270,6 @@ real time, in a tab behind another.
 - Deterministic dismiss-overlay routine (§13 M2)
 - More own-key providers: OpenAI, OpenRouter, OpenCode Zen, Google Gemini and
   Anthropic are done (work package D). Ollama (§10.6) can follow the same way
-- The privacy policy's own-key part names the five providers: draft given to
-  the user on 27 December, waiting for their yes (legal text). The draft, for
-  the "Bring your own key" paragraph of `docs/store/privacy-policy.md` (its
-  two middle sentences are the ones already there):
-  > Page content travels directly from the user's browser to the model
-  > provider the user chose: OpenAI, Anthropic, Google (Gemini API),
-  > OpenRouter or OpenCode (Zen). Our servers are not in the path and never
-  > see page content, task text, or results. The user's API key is encrypted
-  > on their machine with Web Crypto and is never sent anywhere except that
-  > provider. The provider receives it under its own terms and privacy
-  > policy. OpenRouter and OpenCode pass each request on to the company that
-  > runs the model; the extension asks OpenRouter to use only companies that
-  > don't keep or train on requests. On Google's free tier, Google may use
-  > what it receives to improve its products and people may read it, so the
-  > extension accepts a Google key only after the user confirms that billing
-  > is turned on for its project.
-
-  The policy's later line "Google Gemini free-tier keys are actively warned
-  against" needs the same update.
 - Show-me element picker (UI §9.4)
 - Cross-origin iframe targets (§6.4)
 - Source maps in the submission zip

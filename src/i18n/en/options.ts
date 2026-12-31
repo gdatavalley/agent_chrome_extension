@@ -103,7 +103,7 @@ export const options = {
   'options.data.sites_one': '{n} site',
   'options.data.sites_other': '{n} sites',
   'options.data.forget': 'Forget',
-  'options.data.export': 'Export everything',
+  'options.data.export': 'Export remembered pages',
   'options.data.deleteAll': 'Delete all remembered pages',
   'options.data.deleteAllConfirm': 'Delete all remembered pages? The agent re-learns them on the next runs.',
   'options.data.neverStored': 'What’s never stored',

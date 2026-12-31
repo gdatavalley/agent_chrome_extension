@@ -127,6 +127,8 @@ export const common = {
   'log.replay_other': '{n} steps from an earlier run',
   'log.notWhereItWas': '"{name}" is not where it was — reading the page again',
   'log.didNothing': '"{name}" did nothing this time — reading the page again',
+  'log.replayNotEnough': 'the page shows there is more to do — carrying on from here',
+  'log.replayNoResult': 'The steps from the earlier run were repeated. The result couldn’t be written this time, so check it on the page.',
   'log.menuNotEnough': 'the page’s element list wasn’t enough; private details are covered in the picture',
   'log.picturesOff': 'pictures of the page are off, so it tries again without one',
   'log.items_one': '{n} item on this page',

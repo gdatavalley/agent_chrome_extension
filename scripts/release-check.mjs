@@ -106,6 +106,23 @@ if (!workerUrl) {
   fail(`WXT_WORKER_URL (${workerUrl}) is set but not in the build: rebuild with it set`);
 }
 
+// -------------------------------------------------------------- website ---
+// Without the address the links to the privacy policy, terms, refunds and
+// support don't show. For a release the pages must also be online.
+const siteUrl = (process.env.WXT_SITE_URL ?? '').replace(/\/+$/, '');
+if (!siteUrl) {
+  warn('WXT_SITE_URL was not set for this build: no links to the privacy policy, terms, refunds and support');
+} else if (!/^https:\/\//.test(siteUrl)) {
+  warn(`WXT_SITE_URL must be a public https address, got ${siteUrl}`);
+} else if (![...text.values()].some((s) => s.includes(siteUrl))) {
+  fail(`WXT_SITE_URL (${siteUrl}) is set but not in the build: rebuild with it set`);
+} else if (RELEASE) {
+  await Promise.all(['privacy', 'terms', 'refunds', 'support'].map(async (page) => {
+    const ok = await fetch(`${siteUrl}/${page}`).then((r) => r.ok).catch(() => false);
+    if (!ok) fail(`${siteUrl}/${page} doesn't open`);
+  }));
+}
+
 // --------------------------------------------------------------- report ---
 const bytes = files.reduce((n, f) => n + statSync(f).size, 0);
 console.log(`Release check: ${files.length} files, ${(bytes / 1024 / 1024).toFixed(2)} MB in ${OUT}`);

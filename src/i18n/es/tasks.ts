@@ -212,8 +212,6 @@ export const tasks: { readonly [K in keyof typeof en]: string } = {
   'tasks.runs.manual': 'manual',
   'tasks.runs.watch': 'Ver',
   'tasks.runs.done': 'Hecho',
-  // {outcome} is the run's result sentence, e.g. "Saved 2 new rows."
-  'tasks.runs.noModelCalls': '{outcome}, sin llamadas al modelo',
 
   // The selected run's details.
   'tasks.run.title': 'Ejecución del {date}, {time}',

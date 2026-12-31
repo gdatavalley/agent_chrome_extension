@@ -1,6 +1,6 @@
 // The model the agent uses on the user's own key: one choice per provider,
-// priced from the provider table. Credits runs always use DEFAULT_MODEL,
-// because our server picks their model whatever is chosen here.
+// priced from the provider table. On credits our server picks the model,
+// whatever is chosen or sent from here.
 import { getSetting, setSetting } from '../memory/db';
 import { DEFAULT_MODEL, type ModelConfig, type ProviderId } from '../shared/types';
 import { knownModel, PROVIDERS } from './providers';
@@ -45,7 +45,11 @@ export async function ownKeyModel(provider: ProviderId): Promise<ModelConfig> {
 }
 
 // Credits: what the run is priced at here. The server charges with its own
-// copy of the same prices.
+// copy of the same prices, and doesn't say which model it runs, so a run on
+// credits records and sends this word in its place (PROJECT.md rule 13).
+export const CREDITS_MODEL = 'credits';
+
 export async function creditsModel(): Promise<ModelConfig> {
-  return getSetting<ModelConfig>('model.hosted', DEFAULT_MODEL);
+  const prices = await getSetting<Partial<ModelConfig>>('model.hosted', {});
+  return { ...DEFAULT_MODEL, ...prices, model: CREDITS_MODEL };
 }

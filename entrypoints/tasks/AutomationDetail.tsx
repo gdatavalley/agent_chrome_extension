@@ -17,7 +17,6 @@ import { displayOrigin } from '../../src/shared/origins';
 import { latestPath } from '../../src/memory/paths';
 import {
   costLabel, formatCredits, formatTokens, formatUsd, isLive, modelDetails, outcomeLabel, stepsLabel, stepStats, summarizeRuns,
-  wasReplayed,
 } from '../../src/shared/run-stats';
 import type { AuditEvent, Run, Step, Task } from '../../src/shared/types';
 import { formatNumber, t, tn } from '../../src/i18n/core';
@@ -355,10 +354,7 @@ function RunRow({ taskId, run, selected }: { taskId: string; run: Run; selected:
 }
 
 function resultText(run: Run): string {
-  if (run.state === 'complete') {
-    const outcome = outcomeText(run) || t('tasks.runs.done');
-    return wasReplayed(run) ? t('tasks.runs.noModelCalls', { outcome }) : outcome;
-  }
+  if (run.state === 'complete') return outcomeText(run) || t('tasks.runs.done');
   if (run.state === 'stopped:user') return '';
   return run.error && !run.error.startsWith('no-access:') ? errorText(run) : '';
 }

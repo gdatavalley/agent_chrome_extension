@@ -497,6 +497,8 @@ async function keys(browser) {
   check('these pages threw nothing', thrown.length === 0 && page.exceptions.length === 0, [...thrown, ...page.exceptions].join(' | '));
   await dbDelete(page, 'settings', ['llm.mode', 'llm.keyId', 'model.openai']);
   await dbDelete(page, 'keys', ['prod-key-a', 'prod-key-b']);
+  // Paused runs count towards the three that can be in progress at once.
+  await dbDelete(page, 'runs', Object.keys(expected).map((p) => `prod-key-${p}`));
   await setLanguage(page, null);
   page.close();
 }

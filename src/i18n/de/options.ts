@@ -105,7 +105,7 @@ export const options: { readonly [K in keyof typeof en]: string } = {
   'options.data.sites_one': '{n} Website',
   'options.data.sites_other': '{n} Websites',
   'options.data.forget': 'Vergessen',
-  'options.data.export': 'Alles exportieren',
+  'options.data.export': 'Gemerkte Seiten exportieren',
   'options.data.deleteAll': 'Alle gemerkten Seiten löschen',
   'options.data.deleteAllConfirm': 'Alle gemerkten Seiten löschen? Der Agent lernt sie bei den nächsten Ausführungen neu.',
   'options.data.neverStored': 'Was nie gespeichert wird',

@@ -81,4 +81,8 @@ export const ui: { readonly [K in keyof typeof en]: string } = {
   'ui.buy.openAgain': 'Riapri la pagina di pagamento',
   'ui.buy.paid': 'Pagamento ricevuto. Hai {credits}.',
   'ui.buy.licensed': 'La tua licenza è attiva.',
+  'ui.links.privacy': 'Informativa sulla privacy',
+  'ui.links.terms': 'Termini di servizio',
+  'ui.links.refunds': 'Rimborsi',
+  'ui.links.support': 'Assistenza',
 };

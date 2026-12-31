@@ -27,6 +27,10 @@ export interface Perception {
   title: string;
   elements: IndexedElement[];
   menu: string;
+  // The menu again with the page's plain text in its place, for a model that
+  // has to say what the page shows. Page text: it goes to a model and nowhere
+  // else (PROJECT.md rule 6).
+  readable: string;
   roleDepths: Array<{ role: string; depth: number }>;
   rawNodes: number;
   latencyMs: number;
@@ -54,6 +58,70 @@ export function formatMenu(
     size += line.length + 1;
   }
   return lines.join('\n');
+}
+
+// What a person reads on the page, top to bottom: its text in lines, with the
+// numbered elements where they stand, so a button belongs to its row. Text
+// inside an element is already in its name, and what was typed into a field
+// is left out with it. Each line is quoted like a name, so no text can look
+// like an element or like the user speaking.
+const LINE_ROLES = new Set([
+  'row', 'paragraph', 'heading', 'listitem', 'LineBreak', 'table', 'list', 'article', 'region', 'main', 'navigation',
+  'banner', 'contentinfo', 'complementary', 'form', 'dialog', 'alert', 'status', 'figure', 'blockquote', 'term', 'definition',
+  'LayoutTableRow', 'DescriptionListTerm', 'DescriptionListDetail',
+]);
+export const READABLE_LIMITS = { maxLineChars: 500, maxChars: 16_000 };
+
+export function formatReadable(
+  nodes: readonly AxNode[],
+  elements: readonly IndexedElement[],
+  limits: { maxLineChars: number; maxChars: number } = READABLE_LIMITS,
+): string {
+  const byId = new Map(nodes.map((n) => [n.nodeId, n]));
+  const children = new Set(nodes.flatMap((n) => n.childIds ?? []));
+  const byNode = new Map(elements.map((e) => [e.backendNodeId, e]));
+  const lines: string[] = [];
+  let texts: string[] = [];
+  const flush = () => {
+    // Not the brackets and separators between links.
+    if (texts.some((s) => /[\p{L}\p{N}]/u.test(s))) lines.push(`text ${quoted(texts.join(' | '), limits.maxLineChars)}`);
+    texts = [];
+  };
+  const seen = new Set<string>();
+  // An explicit stack: a page can nest deeper than the call stack.
+  const stack: Array<AxNode | 'line'> = nodes.filter((n) => !children.has(n.nodeId)).reverse();
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (node === 'line') { flush(); continue; }
+    if (seen.has(node.nodeId) || isProtected(node)) continue;
+    seen.add(node.nodeId);
+    const role = axString(node.role);
+    if (!node.ignored) {
+      const el = node.backendDOMNodeId === undefined ? undefined : byNode.get(node.backendDOMNodeId);
+      if (el) {
+        flush();
+        lines.push(`${el.index}. ${el.role} ${quoted(el.name, MENU_LIMITS.maxNameChars)}`);
+        continue;
+      }
+      if (INTERACTIVE_ROLES.has(role)) continue;
+      if (role === 'StaticText') {
+        const text = oneLine(axString(node.name)).trim();
+        if (text) texts.push(text);
+        continue;
+      }
+    }
+    const line = !node.ignored && LINE_ROLES.has(role);
+    if (line) { flush(); stack.push('line'); }
+    for (const id of [...(node.childIds ?? [])].reverse()) {
+      const child = byId.get(id);
+      if (child) stack.push(child);
+    }
+  }
+  flush();
+
+  let size = 0;
+  const kept = lines.findIndex((l) => (size += l.length + 1) > limits.maxChars);
+  return kept < 0 ? lines.join('\n') : [...lines.slice(0, kept), '(the rest of this page is not shown)'].join('\n');
 }
 
 function axString(v: unknown): string {
@@ -111,6 +179,7 @@ export async function perceive(runId: string, tabId: number): Promise<Perception
     title: layout.result?.value?.title ?? '',
     elements,
     menu,
+    readable: formatReadable(nodes, elements),
     roleDepths,
     rawNodes: nodes.length,
     latencyMs: performance.now() - t0,

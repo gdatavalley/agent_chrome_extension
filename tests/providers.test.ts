@@ -160,6 +160,31 @@ describe('a key goes only to its own provider', () => {
   });
 });
 
+describe('a request field that only some models accept', () => {
+  const refuse = (param: string) => json({ error: { code: 'invalid_parameter', type: 'invalid_request_error', param, message: 'x' } }, 400);
+
+  it('is left out for a model that refuses it, from then on', async () => {
+    provider((n) => (n === 1 ? refuse('prompt_cache_options') : answer()));
+    const llm = ownKeyProvider(PROVIDERS.openai, 'sk-x', noWait);
+    const old = args({ ...DEFAULT_MODEL, model: 'gpt-5.4-nano' });
+    expect((await llm.call(old)).action.action).toBe('done');
+    await llm.call(old);
+    await llm.call(args());
+    expect(sent.map((s) => [s.body.model, 'prompt_cache_options' in s.body, s.body.store])).toEqual([
+      ['gpt-5.4-nano', true, false], ['gpt-5.4-nano', false, false], ['gpt-5.4-nano', false, false], ['gpt-6-luna', true, false],
+    ]);
+  });
+
+  it('a field the model needs still ends in "choose another model", without a loop', async () => {
+    provider(() => refuse('response_format'));
+    expect(await outcome(ownKeyProvider(PROVIDERS.openai, 'sk-x', noWait).call(args()))).toBe('key:model');
+    expect(sent).toHaveLength(1);
+    provider(() => refuse('prompt_cache_options')); // refused even when it isn't there
+    await outcome(ownKeyProvider(PROVIDERS.openai, 'sk-x', noWait).call(args()));
+    expect(sent).toHaveLength(2);
+  });
+});
+
 describe('models and prices', () => {
   it('each provider keeps its own model; OpenAI takes over the old shared setting', async () => {
     expect((await getModelChoice('openai')).model).toBe(PROVIDERS.openai.startModel);
@@ -169,12 +194,15 @@ describe('models and prices', () => {
     expect((await getModelChoice('openai')).model).toBe('gpt-6-luna');
   });
 
-  it('credits always use the default model, whatever an own-key user chose', async () => {
+  it('credits ignore the model an own-key user chose, and never carry a name', async () => {
     settings.set('llm.mode', 'hosted');
     settings.set('backend.workerUrl', 'https://api.test');
     settings.set('model.openai', { model: 'gpt-6.3-astra', reasoningEffort: 'high' });
     settings.set('model.config', { ...DEFAULT_MODEL, model: 'gpt-6.3-astra' });
-    expect((await resolveLlm()).model).toEqual(DEFAULT_MODEL);
+    expect((await resolveLlm()).model).toEqual({ ...DEFAULT_MODEL, model: 'credits' });
+    // Prices come from our server; a name saved by an older version is dropped.
+    settings.set('model.hosted', { model: 'gpt-6-luna', inputPer1M: 0.2 });
+    expect((await resolveLlm()).model).toEqual({ ...DEFAULT_MODEL, inputPer1M: 0.2, model: 'credits' });
   });
 
   it('prices follow the model, a dated snapshot included', () => {

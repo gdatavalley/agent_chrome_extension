@@ -4,7 +4,8 @@
 // the extension's reports from the offscreen loop host.
 //
 //   default   read-write task completes: dismiss → click → paginate → done
-//   replay    the same automation again, renamed → remembered path, 0 credits
+//   replay    the same automation again, renamed → remembered path, one model
+//             call for a fresh result (replay-more: the page needs more work)
 //             (needs `default` first in the same session)
 //   stuck    [stuck] task hands off at tier 5 → stopped:stuck
 //   gate      [gate] task parks on a confirm gate → approved → completes
@@ -20,6 +21,8 @@
 //   hostile   prompt injection: pages that tell a completely fooled model to do
 //             harm, in automations, conversations and the label call, about
 //             three minutes (scripts/hostile.mjs)
+//   hostile-real  the same page against a real model, about $0.02 on the .env
+//             key. Never part of "all".
 //   limit     a conversation over its token limit is archived; sending more
 //             is refused
 //   shots     not a test: drives the Collect data and limit flows and saves
@@ -36,7 +39,7 @@ import { profilesNow, removeNewProfiles } from './temp-profiles.mjs';
 import { existsSync, rmSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
-import { runHostile } from './hostile.mjs';
+import { runHostile, runHostileReal } from './hostile.mjs';
 
 const RESULTS = resolve('spike-results.json');
 const HARNESS = 'http://localhost:8899';
@@ -58,22 +61,36 @@ const CDP_PORT = await new Promise((resolvePort) => {
 });
 const CDP = `http://127.0.0.1:${CDP_PORT}`;
 
+const MOCK_CALL = 9060; // tokens of one mock call (src/llm/providers/mock.ts)
+
 const SCENARIOS = {
   default: {
     command: { kind: 'start', task: { id: 'e2e-download-invoices', title: 'Download invoices', site: `${HARNESS}/spike.html`, readOnly: false } },
     expect: (r) => r.run.state === 'complete' && r.run.creditsUsed > 0 && r.steps.some((s) => s.verb === 'Done'),
   },
   // Runs after "default" in the same browser session: the second run of the
-  // same automation replays the remembered path (tier 1) with zero model
-  // calls. Paths are keyed by automation id, so the rename in between must
-  // not lose it.
+  // same automation replays the remembered path (tier 1). One model call, at
+  // the end, reads the page and writes the result: never the words of the
+  // first run. Paths are keyed by automation id, so the rename in between
+  // must not lose it.
   replay: {
     command: { kind: 'start', task: { id: 'e2e-download-invoices', title: 'Download all invoices', site: `${HARNESS}/spike.html`, readOnly: false } },
     expect: (r) =>
       r.run.state === 'complete' &&
-      r.run.creditsUsed === 0 &&
+      r.run.tokens === MOCK_CALL &&
+      /^Read again after [1-9]\d* repeated steps$/.test(r.run.outcome) &&
       r.steps.some((s) => s.tier === 1) &&
+      r.run.tier === 1 &&
       r.steps.some((s) => /Replaying a remembered path/.test(s.verb)),
+  },
+  // Needs "default" first too. The page says the repeated steps weren't
+  // enough: the agent goes on from there, with the steps in its history.
+  'replay-more': {
+    command: { kind: 'start', task: { id: 'e2e-download-invoices', title: '[more] Download invoices', site: `${HARNESS}/spike.html`, readOnly: false } },
+    expect: (r) =>
+      r.run.state === 'complete' && r.run.tier === 2 && r.run.tokens >= 2 * MOCK_CALL &&
+      r.steps.some((s) => s.verbMsg == null && s.verb === 'Remembered path broke' && s.noteMsg?.key === 'log.replayNotEnough') &&
+      !/^Read again/.test(r.run.outcome),
   },
   escalate: {
     command: { kind: 'start', task: { title: '[escalate] Download invoices', site: `${HARNESS}/spike.html`, readOnly: false } },
@@ -819,7 +836,7 @@ await ensureServer();
 // The dev build holds the .env OpenAI key only for the paid `real` scenario
 // (wxt.config.ts); the test profiles made here are removed at the end.
 const profilesBefore = profilesNow();
-const wantsKey = SCENARIO === 'all' || SCENARIO.split(',').map((s) => s.trim()).includes('real');
+const wantsKey = SCENARIO === 'all' || SCENARIO.split(',').some((s) => ['real', 'hostile-real'].includes(s.trim()));
 const wxt = spawn('npx', ['wxt'], {
   shell: true,
   env: { ...process.env, SPIKE_CDP_PORT: String(CDP_PORT), ...(wantsKey ? { E2E_REAL_KEY: '1' } : {}) },
@@ -854,6 +871,8 @@ try {
       allPass = (await runGeneralCollect()) && allPass;
     } else if (name === 'hostile') {
       allPass = (await runHostile({ pushCommand, unwrap, sleep, HARNESS, RESULTS })) && allPass;
+    } else if (name === 'hostile-real') {
+      allPass = (await runHostileReal({ pushCommand, unwrap, sleep, HARNESS, RESULTS })) && allPass;
     } else if (name === 'limit') {
       allPass = (await runLimit()) && allPass;
     } else if (name === 'shots') {

@@ -210,8 +210,6 @@ export const tasks = {
   'tasks.runs.manual': 'manual',
   'tasks.runs.watch': 'Watch',
   'tasks.runs.done': 'Done',
-  // {outcome} is the run's result sentence, e.g. "Saved 2 new rows."
-  'tasks.runs.noModelCalls': '{outcome}, no model calls',
 
   // The selected run's details.
   'tasks.run.title': 'Run on {date}, {time}',

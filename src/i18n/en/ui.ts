@@ -81,4 +81,9 @@ export const ui = {
   'ui.buy.openAgain': 'Open the checkout again',
   'ui.buy.paid': 'Payment received. You have {credits}.',
   'ui.buy.licensed': 'Your licence is active.',
+  // Links to the pages on the website (src/ui/SiteLinks.tsx).
+  'ui.links.privacy': 'Privacy policy',
+  'ui.links.terms': 'Terms of service',
+  'ui.links.refunds': 'Refunds',
+  'ui.links.support': 'Support',
 } as const;

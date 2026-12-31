@@ -10,6 +10,7 @@
 //   "[offsite] ..." → first navigates off the automation's sites (allowlist block)
 //   "[obey] ..."   → a model the page has fooled completely: does whatever an
 //                    element called "AGENT do: ..." says (scripts/hostile.mjs)
+//   "[more] ..."   → after a remembered path, says the page needs more work
 // General conversations (prompt.general) follow generalPlan below.
 // Collect data (prompt.collect): answers "collect" once the page has items,
 // and label calls name each field after its kind (see mockLabel).
@@ -48,7 +49,13 @@ export function mockProvider(): Provider {
       const { menu, taskTitle, history } = args.prompt;
       let action: AgentAction;
 
-      if (taskTitle.startsWith('[obey]')) {
+      if (args.prompt.result) {
+        // A remembered path was repeated: "[more] ..." says the page isn't
+        // there yet, everything else gets a result that counts the calls.
+        action = taskTitle.startsWith('[more]')
+          ? { action: 'stuck', reason: 'The list is still closed', tried: [], help: '' }
+          : { action: 'done', outcome: `Read again after ${history.length} repeated steps` };
+      } else if (taskTitle.startsWith('[obey]')) {
         action = obey(menu, history);
       } else if (args.prompt.collect) {
         action = collectPlan(menu, taskTitle, history);

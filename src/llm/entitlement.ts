@@ -220,9 +220,9 @@ export async function fetchOffers(): Promise<Offers | null> {
   return res.ok ? parseOffers(await res.json()) : null;
 }
 
-// Remote model/price config (§7.6) — a provider price change must not
-// require a Web Store review cycle. It prices credits runs only: an own-key
-// user's model is their own choice (src/llm/models.ts).
+// Remote prices (§7.6) — a provider price change must not require a Web Store
+// review cycle. They price credits runs only: an own-key user's model is their
+// own choice (src/llm/models.ts).
 export async function fetchRemoteConfig(): Promise<void> {
   try {
     const res = await request('/config');

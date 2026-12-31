@@ -8,6 +8,7 @@ import { creditsLabel } from '../shared/run-stats';
 import { priceLabel, type Product } from '../shared/offers';
 import { formatNumber, t } from '../i18n/core';
 import { useBilling, useOffers } from './shared';
+import { SiteLinks } from './SiteLinks';
 import { WhatAccountKeeps, WhatIsSent } from './WhatIsSent';
 
 const PURCHASE_POLL_MS = 4000;
@@ -55,6 +56,7 @@ export function SignIn({ auto = false, ownKey = false, onDone }: { auto?: boolea
         {!ownKey && <WhatIsSent mode="credits" />}
         <WhatAccountKeeps />
         <button className="btn btn--solid" onClick={() => setAttempt(1)}>{t('ui.signIn.button')}</button>
+        <SiteLinks pages={['terms', 'privacy']} style={{ marginTop: 10 }} />
       </>
     );
   }
@@ -163,6 +165,7 @@ export function Buy({ product, block }: { product: Product; block?: boolean }) {
                 : t('ui.buy.credits', { credits: formatNumber(offers.credits.credits), price: priceLabel(offers.credits) })}
           </button>
           <div className="meta" style={{ color: 'var(--ink-60)', marginTop: 8 }}>{t('ui.buy.once')}</div>
+          <SiteLinks pages={['terms', 'refunds']} style={{ marginTop: 6 }} />
         </>
       )}
       {problem && <div className="alert" style={{ marginTop: 12 }}>{problem}</div>}

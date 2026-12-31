@@ -1,6 +1,6 @@
 # What is left before submitting
 
-Updated 28 December 2026. The texts are ready in
+Updated 31 December 2026. The texts are ready in
 [submission-pack.md](submission-pack.md).
 
 ## Waiting for the name and the icon
@@ -22,10 +22,13 @@ the store's developer account.
 
 ## Waiting for a decision or a lawyer
 
-- [ ] Privacy policy: the own-key paragraph, the Limited Use sentence, the
-      effective date and contact, the list of companies
-- [ ] Terms of sale: credits don't expire, and a full refund within 14 days if
-      none were used
+- [ ] Privacy policy (`privacy-policy.md`): the lawyer checks the list of
+      companies and the parts marked for them. The own-key paragraph and the
+      Limited Use sentence are in, approved by the user
+- [ ] Terms (`terms.md`), refunds (`refunds.md`) and support (`support.md`):
+      drafts, to be read by the user and the lawyer
+- [ ] Then fill in `website/details.json` and publish
+      ([PROJECT.md](../../PROJECT.md), "The website")
 - [ ] The three borderline boxes in [data-disclosure.md](data-disclosure.md)
 
 ## The last hour
@@ -33,7 +36,9 @@ the store's developer account.
 - [ ] Version `1.0.0` in `package.json`; every later upload needs a higher one
 - [ ] The build points at the live server, and the live server at Paddle's live
       account
-- [ ] `npm run zip` passes: it fails on the placeholder name, version or icon
+- [ ] `npm run zip` passes, with `WXT_WORKER_URL` and `WXT_SITE_URL` set: it
+      fails on the placeholder name, version or icon, and if a page of the
+      website doesn't open
 - [ ] `node scripts/prod-check.mjs` passes on that build
 - [ ] The zip installed by hand in a clean Chrome profile: sign in, one task,
       one purchase

@@ -19,6 +19,13 @@ export const DEFAULT_WORKER_URL: string =
   (import.meta.env.WXT_WORKER_URL as string | undefined)
   || (import.meta.env.DEV ? 'http://localhost:8787' : '');
 
+/**
+ * The public website (privacy policy, terms, refunds, support), from
+ * WXT_SITE_URL at build time. Empty until it is online: links to it then don't
+ * show (src/ui/SiteLinks.tsx), and `npm run zip` refuses to package the build.
+ */
+export const SITE_URL: string = ((import.meta.env.WXT_SITE_URL as string | undefined) ?? '').replace(/\/+$/, '');
+
 /** The mode to run with. A stored 'mock' (left from a dev install) can't run in production. */
 export function effectiveMode(stored: string | null | undefined): BillingTier {
   if (stored === 'byok' || stored === 'hosted') return stored;

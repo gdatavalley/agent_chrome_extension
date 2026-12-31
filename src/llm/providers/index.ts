@@ -30,6 +30,9 @@ export interface ProviderSpec {
   headers(key: string): Record<string, string>;
   // Request fields only this provider's address takes.
   body?: Record<string, unknown>;
+  // Fields of `body` that only some models accept. A model that refuses one is
+  // asked again without it (router.ts).
+  optional?: string[];
   // How the reasoning effort is sent. Unset: OpenAI's `reasoning_effort`.
   effort?(effort: Effort): Record<string, unknown>;
   // Each answer says what the call cost in dollars (`usage.cost`), so runs
@@ -255,6 +258,8 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
       // step (PROGRESS.md, pricing check).
       prompt_cache_options: { mode: 'explicit' },
     },
+    // Models before gpt-5.6 answer it with a 400, and don't bill storing.
+    optional: ['prompt_cache_options'],
     keyPlaceholder: 'sk-…',
     keyPage: 'https://platform.openai.com/api-keys',
     // The best computer-use score of OpenAI's cheap models, at half the price

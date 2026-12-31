@@ -8,6 +8,7 @@ import { PROVIDER_IDS, PROVIDERS } from '../../src/llm/providers';
 import type { ProviderId } from '../../src/shared/types';
 import { setLlmMode } from '../../src/llm/resolve';
 import { OwnKeySignIn, SignIn } from '../../src/ui/Purchase';
+import { SiteLinks } from '../../src/ui/SiteLinks';
 import { KeyTip } from '../../src/ui/KeyTip';
 import { BillingCheck } from '../../src/ui/BillingCheck';
 import { useBilling, useOffers } from '../../src/ui/shared';
@@ -118,6 +119,7 @@ function ProviderChoice({ onPick }: { onPick: (p: 'hosted' | 'byok') => void }) 
         }, { price: priceLabel(offers.licence) })}
       </p>
       <p className="meta" style={{ color: 'var(--ink-60)', margin: '16px 0 0' }}>{t('onboarding.provider.private')}</p>
+      <SiteLinks pages={['terms', 'privacy']} style={{ marginTop: 10 }} />
     </>
   );
 }
